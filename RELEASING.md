@@ -6,7 +6,10 @@
 
 1. Every change that affects a package adds a changeset (`pnpm changeset`, see [docs/architecture.md](docs/architecture.md#changes)).
 2. Each push to `main` runs [`release.yml`](.github/workflows/release.yml). While changesets are pending, [`changesets/action`](https://github.com/changesets/action) opens or updates the `chore: release` PR with the version bumps and changelogs.
-3. Merge that PR. The same workflow then runs `pnpm run release`: it builds `@ugas/runtime` and runs `changeset publish`, which publishes the new version with provenance, then pushes the git tag and creates the GitHub release.
+3. Merge that PR. The same workflow then runs `pnpm run release`: it builds `@ugas/runtime` and runs `changeset publish`, which sends the new version to npm with provenance, then pushes the git tag and creates the GitHub release.
+4. npm holds that version as a staged publish: it is not installable yet. Once npm's own checks pass, the package owner approves it with 2FA on the [staged packages page](https://www.npmjs.com/settings/jbltx/staged-packages), and the version goes live.
+
+The git tag and the GitHub release exist as soon as step 3 ends, so they can be ahead of npm for a while. The version can also be listed on the registry before its tarball can be downloaded.
 
 npm auth is [trusted publishing](https://docs.npmjs.com/trusted-publishers/) (OIDC). No npm token is used.
 
