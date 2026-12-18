@@ -34,7 +34,7 @@ The viewer and runtime apply these without any authoring.
 - **Physics.** Rapier runs in the viewer at 1/60 s. Placements are dynamic bodies with locked rotation. After each step the viewer reports every body pose as an anchor.
 - **Mover.**
   - The controlled instance is the enabled placement with `PlayerIndex: 0` (§11.9, §18.2). There is one local player. A scene without such a placement has no controlled instance and receives no input. A placement with another `PlayerIndex` receives no input. Two enabled placements with one `PlayerIndex` are refused at load.
-  - It reads the `Axis2D` action named `Move`. Keys come from the game's input mapping with `Platform: PC` (`CompositeInputs` Up/Down/Left/Right). Without one, WASD.
+  - It reads the `Axis2D` action named `Move`: the value of its binding in the active sets after its modifiers, from the raw input as set. Any binding works: a composite (Up/Down/Left/Right), two single-axis inputs or a stick. A game with no `Move` binding uses WASD.
   - Speed is the base value of `MoveSpeed`, default 5.
   - `intent.velocity = [x, 0, -y] * speed`, diagonal normalised. Forward is -z. The runtime only publishes the intent; the host moves the body.
 - **Teams.** An instance's `Team` is its placement's `Team`, else its controller configuration's, else none (§17.2). `Affiliation` reads teams, not tags.

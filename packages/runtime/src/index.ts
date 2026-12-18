@@ -46,7 +46,7 @@ export { distance, nearest, overlapSphere, passesFilter, withinRange } from './g
 export type { SpatialFilter } from './gc/spatial.ts';
 export type { AbilitySnapshot, RefusedAbilitySnapshot } from './snapshot.ts';
 export {
-  InputRouter,
+  InputRouter, vectorModifierStep,
   type ActionDefinition, type ActionEdge, type ActionSetDefinition, type RefusedBinding, type TriggerBehavior,
 } from './input.ts';
 export {
