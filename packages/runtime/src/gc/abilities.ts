@@ -1,6 +1,6 @@
 // Gameplay Abilities (§8) and their data-authored task sequences (§10.7, §10.8).
-import { errorCode, rethrown, UgasError, type RuntimeErrorCode } from '../errors.ts';
-import type { EffectHandle, GameplayController } from './controller.ts';
+import { errorCode, rethrown, UgasError, type DataErrorCode } from '../errors.ts';
+import { sameInstant, type EffectHandle, type GameplayController } from './controller.ts';
 import type { EffectDefinition } from './effects.ts';
 import { tagAndParents } from './tags.ts';
 import { nearest, overlapSphere, passesFilter, withinRange, type Affiliation } from './spatial.ts';
@@ -71,7 +71,7 @@ export function normalizeAbility(raw: unknown): AbilityDefinition {
   if (!isObj(raw)) throw new UgasError('data-refused', `ability must be an object, got ${JSON.stringify(raw)}`);
   const name = raw.Name;
   if (typeof name !== 'string' || !name) throw new UgasError('data-refused', `ability has no Name: ${JSON.stringify(raw)}`);
-  const fail = (field: string, why: string, code: RuntimeErrorCode = 'data-refused'): never => {
+  const fail = (field: string, why: string, code: DataErrorCode = 'data-refused'): never => {
     throw new UgasError(code, `ability ${JSON.stringify(name)}: ${field}: ${why}`);
   };
   for (const key of Object.keys(raw)) if (!KNOWN.has(key) && !IGNORED.has(key)) fail(key, 'unknown field');
@@ -117,7 +117,7 @@ export function normalizeAbility(raw: unknown): AbilityDefinition {
   return def;
 }
 
-function normalizeTask(t: unknown, field: string, fail: (field: string, why: string, code?: RuntimeErrorCode) => never): TaskDefinition {
+function normalizeTask(t: unknown, field: string, fail: (field: string, why: string, code?: DataErrorCode) => never): TaskDefinition {
   if (!isObj(t)) return fail(field, 'must be an object');
   for (const k of Object.keys(t)) if (!TASK_FIELDS.has(k)) fail(`${field}.${k}`, 'unknown field');
   const type = t.Type;
@@ -212,7 +212,7 @@ export interface GrantedAbility { handle: AbilityHandle; ability: string; level:
  * A grant the runtime refused (§4.3): the ability, whether this runtime does not implement it or the
  * specification refuses it, and the reason. The controller exists without the ability.
  */
-export interface RefusedGrant { ability: string; code: RuntimeErrorCode; reason: string }
+export interface RefusedGrant { ability: string; code: DataErrorCode; reason: string }
 
 interface Grant { handle: AbilityHandle; def: AbilityDefinition; level: number; inputId?: string }
 
@@ -236,7 +236,79 @@ interface Attempt {
   state: 'active' | 'ended';
   wait?: Wait;
   ownedTags: EffectHandle | null;
+  /** The asynchronous request this attempt committed from (§8.8), if any. */
+  request?: AsyncRequest;
 }
+
+// ------------------------------------------------------------ asynchronous validation (§8.8 Path A)
+
+/** A request to activate an ability through `PendingConfirmation` (§8.8.1, §8.8.3). */
+export interface AsyncActivationRequest {
+  /** The immutable attempt ID, distinct from the grant handle; the request's identity. */
+  attemptId: string;
+  /** The ability, by name: the first current grant of it is the one activated. */
+  ability: string;
+  /** `TimeoutMs`, in the controller's time unit; finite and above zero. Default: the controller's `defaultTimeout`. */
+  timeout?: number;
+}
+
+/** Where an attempt is: waiting for its validation result, committed and running, or over. */
+export type AttemptPhase = 'PendingConfirmation' | 'Active' | 'Ended';
+/** The one terminal result of a request (§8.8.2). An accepted attempt stays `Accepted` after its activation ends. */
+export type AttemptOutcome = 'Accepted' | 'Rejected' | 'Cancelled';
+/** Why an attempt was rejected: a §8.3 check (at start or at the recheck), a failed result, the deadline, or the §8.4 transaction (`Commit`). */
+export type RejectionReason = ActivationCheck | 'Validation' | 'Deadline';
+
+export interface AttemptStatus {
+  attemptId: string;
+  ability: string;
+  phase: AttemptPhase;
+  outcome?: AttemptOutcome;
+  /** On rejection, why. */
+  rejected?: RejectionReason;
+  /** The deadline on the controller's clock: start time + timeout. */
+  deadline: number;
+  /** Whether its `ActivationOwnedTags` effect is held. */
+  holdsOwnedTags: boolean;
+}
+
+/**
+ * One transition of an asynchronous attempt, in the order they happened: `pending` (entered
+ * PendingConfirmation), `rejected` (at start, by result, by recheck, by a failed commit or by the
+ * deadline), `accepted` (committed), `cancelled` (cancelled or retired while pending), `ended` (a
+ * committed activation ended, by cancellation, ungrant or its own tasks).
+ */
+export interface AttemptEvent {
+  event: 'pending' | 'rejected' | 'accepted' | 'cancelled' | 'ended';
+  attemptId: string;
+  at: number;
+  rejected?: RejectionReason;
+}
+
+export interface AsyncValidationOptions {
+  /** The `TimeoutMs` of a request that gives none, in the controller's time unit. Default 5 (seconds when the controller runs in seconds). */
+  defaultTimeout?: number;
+  /** How many attempt IDs the controller knows at most; a request with a new ID beyond it throws. Default 64. */
+  maxAttemptIds?: number;
+}
+
+interface AsyncRequest {
+  id: string;
+  ability: string;
+  timeout: number;
+  deadline: number;
+  /** Start order on this controller, shared with synchronous activations (`Attempt.id`). */
+  started: number;
+  /** Ordering key among same-instant deadlines across the group: the group's sequence at start. */
+  key: number;
+  grant?: Grant;
+  phase: AttemptPhase;
+  outcome?: AttemptOutcome;
+  rejected?: RejectionReason;
+  attempt?: Attempt;
+}
+
+const positiveFinite = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x) && x > 0;
 
 /** `MatchesTag` between a held (or listed-by-another-ability) tag and a queried one (§7.3). */
 const tagMatches = (held: string, query: string): boolean => held === query || held.startsWith(`${query}.`);
@@ -260,13 +332,23 @@ export class AbilitySystem {
   private nextHandle = 1;
   private nextAttempt = 1;
   private settling = false;
+  /** Every attempt ID this controller knows (§8.8.1), in start order. */
+  private readonly requests = new Map<string, AsyncRequest>();
+  private readonly attemptLog: AttemptEvent[] = [];
+  private readonly defaultTimeout: number;
+  private readonly maxAttemptIds: number;
 
   private readonly owner: GameplayController;
   private readonly order: () => number;
 
-  constructor(owner: GameplayController, order: () => number) {
+  constructor(owner: GameplayController, order: () => number, options: AsyncValidationOptions = {}) {
     this.owner = owner;
     this.order = order;
+    const { defaultTimeout = 5, maxAttemptIds = 64 } = options;
+    if (!positiveFinite(defaultTimeout)) throw new UgasError('invalid-timeout', `defaultTimeout must be finite and above zero, got ${defaultTimeout} (§8.8.1)`);
+    if (!Number.isInteger(maxAttemptIds) || maxAttemptIds < 0) throw new Error(`maxAttemptIds must be an integer >= 0, got ${maxAttemptIds}`);
+    this.defaultTimeout = defaultTimeout;
+    this.maxAttemptIds = maxAttemptIds;
   }
 
   /**
@@ -305,12 +387,27 @@ export class AbilitySystem {
     return g.handle;
   }
 
-  /** Removes a grant; an active attempt is cancelled first (§8.6 case 5). */
+  /** Removes a grant; its active attempts are cancelled and its pending ones retired first (§8.6 case 5, §8.8.1). */
   ungrant(handle: AbilityHandle): boolean {
-    if (!this.grants.has(handle)) return false;
-    this.cancel(handle);
-    this.grants.delete(handle);
-    return true;
+    return this.ungrantAll([handle]) > 0;
+  }
+
+  /**
+   * Removes several grants at once (owner teardown is all of them). Their attempts, active or
+   * pending, are retired in the order they were started, across the grants: an active one is
+   * cancelled (§8.6), a pending one terminalizes as `Cancelled` (§8.8.2). Returns how many grants went.
+   */
+  ungrantAll(handles: readonly AbilityHandle[]): number {
+    const gone = new Set(handles.map((h) => this.grants.get(h)).filter((g): g is Grant => !!g));
+    const retiring: { started: number; retire: () => void }[] = [];
+    for (const a of this.active)
+      if (gone.has(a.grant)) retiring.push({ started: a.id, retire: () => { if (a.state === 'active') this.end(a, true); } });
+    for (const r of this.requests.values())
+      if (r.phase === 'PendingConfirmation' && r.grant && gone.has(r.grant))
+        retiring.push({ started: r.started, retire: () => { if (r.phase === 'PendingConfirmation') this.terminalize(r, 'Cancelled'); } });
+    for (const x of retiring.sort((p, q) => p.started - q.started)) x.retire();
+    for (const g of gone) this.grants.delete(g.handle);
+    return gone.size;
   }
 
   list(): GrantedAbility[] {
@@ -332,28 +429,51 @@ export class AbilitySystem {
       return { activated: false, failed };
     };
     if (!grant) return reject('Granted');
+    const failed = this.check(grant, target);
+    if (failed) return reject(failed);
+    // Activation is synchronous, so the recheck before Commit is the checks above.
+    const attempt = this.commit(grant, target, this.nextAttempt++);
+    return attempt ? { activated: true, attempt: attempt.id } : reject('Commit');
+  }
+
+  /** §8.3 checks 2 to 8 in order; the first that fails, or undefined. `current` is excluded from the pending conflict (§8.4). */
+  private check(grant: Grant, target?: GameplayController, current?: AsyncRequest): ActivationCheck | undefined {
     const def = grant.def;
     const gc = this.owner;
-    if (def.instancing === 'Single' && this.isActive(handle)) return reject('ConflictingActivation');
-    if (!def.activationRequiredTags.every((t) => gc.allTagCount(t) > 0)) return reject('RequiredTags');
-    if (def.activationBlockedTags.some((t) => gc.allTagCount(t) > 0)) return reject('BlockedTags');
+    if (def.instancing === 'Single' && (this.isActive(grant.handle) || this.hasPending(grant, current))) return 'ConflictingActivation';
+    if (!def.activationRequiredTags.every((t) => gc.allTagCount(t) > 0)) return 'RequiredTags';
+    if (def.activationBlockedTags.some((t) => gc.allTagCount(t) > 0)) return 'BlockedTags';
     // Check 5 counts other grants only: a grant never blocks its own attempts (§8.3).
     if (this.active.some((o) => o.grant !== grant && o.grant.def.blockAbilitiesWithTags.some((b) => def.abilityTags.some((a) => tagMatches(a, b)))))
-      return reject('BlockedByAbility');
+      return 'BlockedByAbility';
     const cooldown = def.cooldown === undefined ? undefined : this.cooldownDefinition(def);
-    if (cooldown && cooldown.grantedTags.some((t) => gc.allTagCount(t) > 0)) return reject('Cooldown');
-    if (def.cost !== undefined && !gc.canAfford(def.cost)) return reject('Cost');
+    if (cooldown && cooldown.grantedTags.some((t) => gc.allTagCount(t) > 0)) return 'Cooldown';
+    if (def.cost !== undefined && !gc.canAfford(def.cost)) return 'Cost';
     // §8.3 check 8 and §17.3: an instigator or target without an anchor is out of range.
-    if (target && def.maxRange > 0 && !withinRange(gc, target, def.maxRange)) return reject('Range');
+    if (target && def.maxRange > 0 && !withinRange(gc, target, def.maxRange)) return 'Range';
+    return undefined;
+  }
 
-    // Commit (§8.4). Activation is synchronous, so the recheck is the checks above. Nothing is
-    // applied unless every staged application would be accepted: a failed commit leaves nothing.
+  private hasPending(grant: Grant, except?: AsyncRequest): boolean {
+    for (const r of this.requests.values()) if (r !== except && r.grant === grant && r.phase === 'PendingConfirmation') return true;
+    return false;
+  }
+
+  /**
+   * Commit (§8.4), right after a passing check, then the task sequence (§10.7). Nothing is applied
+   * unless every staged application would be accepted: a failed commit leaves nothing and returns
+   * null. `accepted` runs once the commit is durable, before the tasks start.
+   */
+  private commit(grant: Grant, target: GameplayController | undefined, id: AttemptId, accepted?: (a: Attempt) => void): Attempt | null {
+    const def = grant.def;
+    const gc = this.owner;
+    const cooldown = def.cooldown === undefined ? undefined : this.cooldownDefinition(def);
     const cost = def.cost === undefined ? undefined : gc.effectDefinition(def.cost);
-    if (cost && !gc.wouldAccept(cost)) return reject('Commit');
-    if (cooldown && !gc.wouldAccept(cooldown)) return reject('Commit');
+    if (cost && !gc.wouldAccept(cost)) return null;
+    if (cooldown && !gc.wouldAccept(cooldown)) return null;
     if (cost) gc.applyEffect(cost);
     if (cooldown) gc.applyEffect(cooldown);
-    const attempt: Attempt = { id: this.nextAttempt++, grant, cursor: 0, state: 'active', ownedTags: null };
+    const attempt: Attempt = { id, grant, cursor: 0, state: 'active', ownedTags: null };
     if (target) attempt.target = target;
     this.active.push(attempt);
     if (def.activationOwnedTags.length)
@@ -367,8 +487,130 @@ export class AbilitySystem {
       if (other.grant !== grant && other.state === 'active' &&
         def.cancelAbilitiesWithTags.some((c) => other.grant.def.abilityTags.some((a) => tagMatches(a, c))))
         this.end(other, true);
+    accepted?.(attempt);
     this.run(attempt);
-    return { activated: true, attempt: attempt.id };
+    return attempt;
+  }
+
+  // ------------------------------------------------ asynchronous validation (§8.8 Path A)
+
+  /**
+   * `StartAsyncActivation` (§8.8.3) at the current time. A known attempt ID with the same payload
+   * (ability and effective timeout) is a retransmission: nothing happens and its status is returned,
+   * whatever became of it. Otherwise the §8.3 checks run at once: a failure rejects the attempt; a
+   * pass enters `PendingConfirmation` with a deadline of now + timeout. Nothing is consumed while
+   * pending. Every new ID is kept for the controller's lifetime, whatever its outcome.
+   * Throws `invalid-timeout`, `request-identity-reused` or `request-budget-exhausted`, changing nothing.
+   */
+  startAsync(request: AsyncActivationRequest): AttemptStatus {
+    const timeout = request.timeout ?? this.defaultTimeout;
+    if (!positiveFinite(timeout)) throw new UgasError('invalid-timeout', `attempt ${JSON.stringify(request.attemptId)}: timeout must be finite and above zero, got ${timeout} (§8.8.1)`);
+    const known = this.requests.get(request.attemptId);
+    if (known) {
+      if (known.ability !== request.ability || known.timeout !== timeout)
+        throw new UgasError('request-identity-reused', `attempt ${JSON.stringify(request.attemptId)} is known with another payload (§8.8.1)`);
+      return this.status(known);
+    }
+    if (this.requests.size >= this.maxAttemptIds)
+      throw new UgasError('request-budget-exhausted', `attempt ${JSON.stringify(request.attemptId)}: the controller already knows ${this.maxAttemptIds} attempt IDs`);
+    const now = this.owner.time;
+    const grant = [...this.grants.values()].find((g) => g.def.name === request.ability);
+    const r: AsyncRequest = {
+      id: request.attemptId, ability: request.ability, timeout, deadline: now + timeout,
+      started: this.nextAttempt++, key: this.order(), phase: 'PendingConfirmation',
+    };
+    if (grant) r.grant = grant;
+    this.requests.set(r.id, r);
+    const failed = grant ? this.check(grant, undefined, r) : 'Granted';
+    if (failed) this.terminalize(r, 'Rejected', failed);
+    else this.log('pending', r);
+    return this.status(r);
+  }
+
+  /**
+   * Delivers the validation result of an attempt (`ResolveValidation`, §8.8.3). Ignored unless the
+   * attempt is pending. It commits only when `ok`, before the deadline, with every §8.3 requirement
+   * still holding (the attempt itself excluded from the conflict check) and the §8.4 transaction
+   * succeeding; otherwise the attempt is rejected. A result at the deadline is a failure even when
+   * the deadline has not been processed yet.
+   */
+  resolveAsync(attemptId: string, ok: boolean): void {
+    const r = this.requests.get(attemptId);
+    if (!r || r.phase !== 'PendingConfirmation') return;
+    const now = this.owner.time;
+    if (!ok) return this.terminalize(r, 'Rejected', 'Validation');
+    if (now >= r.deadline || sameInstant(now, r.deadline)) return this.terminalize(r, 'Rejected', 'Deadline');
+    const grant = r.grant!;
+    const failed = this.check(grant, undefined, r);
+    if (failed) return this.terminalize(r, 'Rejected', failed);
+    const attempt = this.commit(grant, undefined, r.started, (a) => {
+      a.request = r;
+      r.attempt = a;
+      this.terminalize(r, 'Accepted');
+    });
+    if (!attempt) this.terminalize(r, 'Rejected', 'Commit');
+  }
+
+  /**
+   * Cancels an attempt by ID (§8.8.5): a pending one terminalizes as `Cancelled` and consumes
+   * nothing; an active one is cancelled as §8.6 says, keeping its cost and cooldown. Ignored for
+   * an unknown or ended attempt.
+   */
+  cancelAttempt(attemptId: string): void {
+    const r = this.requests.get(attemptId);
+    if (!r) return;
+    if (r.phase === 'PendingConfirmation') this.terminalize(r, 'Cancelled');
+    else if (r.phase === 'Active' && r.attempt?.state === 'active') this.end(r.attempt, true);
+  }
+
+  /** Every known attempt ID's status, in start order. */
+  attempts(): AttemptStatus[] {
+    return [...this.requests.values()].map((r) => this.status(r));
+  }
+
+  get attemptEvents(): readonly AttemptEvent[] {
+    return this.attemptLog;
+  }
+
+  private status(r: AsyncRequest): AttemptStatus {
+    return {
+      attemptId: r.id, ability: r.ability, phase: r.phase, deadline: r.deadline,
+      ...(r.outcome && { outcome: r.outcome }), ...(r.rejected && { rejected: r.rejected }),
+      holdsOwnedTags: !!r.attempt && r.attempt.ownedTags !== null,
+    };
+  }
+
+  /** Terminalizes a pending attempt exactly once (§8.8.2). */
+  private terminalize(r: AsyncRequest, outcome: AttemptOutcome, rejected?: RejectionReason, at = this.owner.time): void {
+    r.outcome = outcome;
+    r.phase = outcome === 'Accepted' ? 'Active' : 'Ended';
+    if (rejected) r.rejected = rejected;
+    this.log(outcome === 'Accepted' ? 'accepted' : outcome === 'Rejected' ? 'rejected' : 'cancelled', r, at);
+  }
+
+  private log(event: AttemptEvent['event'], r: AsyncRequest, at = this.owner.time): void {
+    this.attemptLog.push({ event, attemptId: r.id, at, ...(event === 'rejected' && r.rejected && { rejected: r.rejected }) });
+  }
+
+  private dueDeadline(instant: number, same: (a: number, b: number) => boolean): AsyncRequest | undefined {
+    let first: AsyncRequest | undefined;
+    for (const r of this.requests.values())
+      if (r.phase === 'PendingConfirmation' && same(r.deadline, instant) && (!first || r.key < first.key)) first = r;
+    return first;
+  }
+
+  /** The ordering key (start order across the group) of the earliest-started pending deadline due at `instant`. */
+  dueDeadlineKey(instant: number, same: (a: number, b: number) => boolean): number | undefined {
+    return this.dueDeadline(instant, same)?.key;
+  }
+
+  /** Rejects the earliest-started pending attempt whose deadline is `instant`; false when none is. */
+  expireDueDeadline(instant: number, same: (a: number, b: number) => boolean): boolean {
+    const r = this.dueDeadline(instant, same);
+    if (!r) return false;
+    // At the deadline itself, as an expiry is logged at its due time.
+    this.terminalize(r, 'Rejected', 'Deadline', r.deadline);
+    return true;
   }
 
   /** `CancelAbility` (§8.6): every active attempt of the grant, in activation order. */
@@ -395,10 +637,11 @@ export class AbilitySystem {
     return this.heldInputs.has(inputId);
   }
 
-  /** The earliest due `WaitDelay`, or undefined. */
+  /** The earliest due `WaitDelay` or pending deadline, or undefined. */
   get nextDue(): number | undefined {
     let first = Infinity;
     for (const a of this.active) if (a.wait?.due !== undefined) first = Math.min(first, a.wait.due);
+    for (const r of this.requests.values()) if (r.phase === 'PendingConfirmation') first = Math.min(first, r.deadline);
     return first === Infinity ? undefined : first;
   }
 
@@ -567,6 +810,10 @@ export class AbilitySystem {
     if (a.ownedTags !== null) this.owner.removeEffect(a.ownedTags);
     a.ownedTags = null;
     this.owner.group.observer?.ability(this.owner, { event: cancelled ? 'cancelled' : 'ended', ability: a.grant.def.name, at: this.owner.time });
+    if (a.request) {
+      a.request.phase = 'Ended';
+      this.log('ended', a.request);
+    }
   }
 
   private cooldownDefinition(def: AbilityDefinition): EffectDefinition {

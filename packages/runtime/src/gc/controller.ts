@@ -1,12 +1,12 @@
 // The Gameplay Controller (§4): one owner of attributes, tags and active effects, and its clock.
-import { errorCode, UgasError, type RuntimeErrorCode } from '../errors.ts';
+import { errorCode, isDataErrorCode, UgasError, type DataErrorCode } from '../errors.ts';
 import { Attributes, type AttributeDefinition, type BoundModifier, type ResolvedModifier } from './attributes.ts';
 import { evaluateAttributeBased, normalizeEffect, type AttributeBasedMagnitude, type EffectDefinition, type EffectModifier } from './effects.ts';
 import { TagContainer } from './tags.ts';
 import {
   AbilitySystem, normalizeAbility,
   type AbilityDefinition, type AbilityHandle, type ActivationResult, type GrantedAbility, type GrantOptions,
-  type RefusedGrant,
+  type AsyncActivationRequest, type AsyncValidationOptions, type AttemptEvent, type AttemptStatus, type RefusedGrant,
 } from './abilities.ts';
 
 /**
@@ -79,6 +79,8 @@ export interface ControllerOptions {
   anchor?: Vec3 | (() => Vec3 | null | undefined);
   /** The controller's `Team` (§17.2 team model): a non-empty string, fixed for its lifetime. */
   team?: string;
+  /** Asynchronous activation (§8.8): the default timeout and the bound on known attempt IDs. */
+  asyncValidation?: AsyncValidationOptions;
 }
 
 /** A position in engine units (§17.1); the frame is the host's. */
@@ -236,7 +238,7 @@ export class GameplayController {
   private readonly resolveEffect?: (name: string) => unknown;
   private readonly abilityRegistry = new Map<string, AbilityDefinition>();
   /** Abilities given to the constructor that cannot be read: refused when granted (§4.3). */
-  private readonly unreadableAbilities = new Map<string, { code: RuntimeErrorCode; reason: string }>();
+  private readonly unreadableAbilities = new Map<string, { code: DataErrorCode; reason: string }>();
   private readonly refused: RefusedGrant[] = [];
   private readonly resolveAbility?: (name: string) => unknown;
   private readonly abilities: AbilitySystem;
@@ -260,7 +262,7 @@ export class GameplayController {
     this.group = options.group ?? new ControllerGroup();
     this.now = this.group.time;
     this.group.join(this);
-    this.abilities = new AbilitySystem(this, () => this.group.nextOrder());
+    this.abilities = new AbilitySystem(this, () => this.group.nextOrder(), options.asyncValidation);
     for (const raw of options.effects ?? []) this.register(raw);
     for (const raw of options.abilities ?? []) {
       // An ability that cannot be read is refused when granted, not when registered (§4.3).
@@ -269,7 +271,7 @@ export class GameplayController {
       } catch (e) {
         const code = errorCode(e);
         const name = (raw as { Name?: unknown } | null)?.Name;
-        if (!code || typeof name !== 'string' || this.abilityRegistry.has(name) || this.unreadableAbilities.has(name)) throw e;
+        if (!isDataErrorCode(code) || typeof name !== 'string' || this.abilityRegistry.has(name) || this.unreadableAbilities.has(name)) throw e;
         this.unreadableAbilities.set(name, { code, reason: (e as Error).message });
       }
     }
@@ -486,7 +488,7 @@ export class GameplayController {
       return this.abilities.grant(typeof ability === 'string' ? this.abilityDefinition(ability) : ability, options);
     } catch (e) {
       const code = errorCode(e);
-      if (!code) throw e;
+      if (!isDataErrorCode(code)) throw e;
       this.refused.push({ ability: name, code, reason: (e as Error).message });
       return null;
     }
@@ -497,7 +499,7 @@ export class GameplayController {
     return this.refused.map((r) => ({ ...r }));
   }
 
-  /** Removes a grant, cancelling its active attempts (§8.6 case 5). */
+  /** Removes a grant, cancelling its active attempts and retiring its pending ones (§8.6 case 5, §8.8.1). */
   ungrantAbility(handle: AbilityHandle): boolean {
     return this.abilities.ungrant(handle);
   }
@@ -525,6 +527,41 @@ export class GameplayController {
   /** Every grant, in grant order. */
   grantedAbilities(): GrantedAbility[] {
     return this.abilities.list();
+  }
+
+  /** Removes several grants at once; their attempts, active or pending, are retired in start order (§8.6, §8.8.1). */
+  ungrantAbilities(handles: readonly AbilityHandle[]): number {
+    return this.abilities.ungrantAll(handles);
+  }
+
+  /**
+   * `StartAsyncActivation` (§8.8.3): the §8.3 checks now, then `PendingConfirmation` until a
+   * validation result, a cancellation, an ungrant or the deadline (now + timeout on this clock).
+   * A retransmitted request (known ID, same payload) changes nothing. Throws a `UgasError` coded
+   * `invalid-timeout`, `request-identity-reused` or `request-budget-exhausted`, changing nothing.
+   */
+  startAsyncActivation(request: AsyncActivationRequest): AttemptStatus {
+    return this.abilities.startAsync(request);
+  }
+
+  /** Delivers the validation result of a pending attempt (§8.8.3); ignored for any other. */
+  resolveAsyncValidation(attemptId: string, ok: boolean): void {
+    this.abilities.resolveAsync(attemptId, ok);
+  }
+
+  /** Cancels an attempt by ID: pending (§8.8.5) or active (§8.6). Ignored for an unknown or ended one. */
+  cancelAttempt(attemptId: string): void {
+    this.abilities.cancelAttempt(attemptId);
+  }
+
+  /** Every asynchronous attempt this controller knows, in start order. */
+  attempts(): AttemptStatus[] {
+    return this.abilities.attempts();
+  }
+
+  /** Every asynchronous attempt transition so far, in order. */
+  get attemptEvents(): readonly AttemptEvent[] {
+    return this.abilities.attemptEvents;
   }
 
   /** Delivers a gameplay event to this controller (§10.8 `WaitGameplayEvent`). */
@@ -652,6 +689,9 @@ export class GameplayController {
       if (due !== undefined && sameInstant(due, instant)) return { rank: 1, key: i.order };
     }
     for (const i of this.active) if (i.expireAt !== undefined && sameInstant(i.expireAt, instant)) return { rank: 2, key: i.order };
+    // Validation deadlines (§8.8.1) come last at an instant, in start order.
+    const deadline = this.abilities.dueDeadlineKey(instant, sameInstant);
+    if (deadline !== undefined) return { rank: 3, key: deadline };
     return undefined;
   }
 
@@ -669,8 +709,9 @@ export class GameplayController {
         this.execute(ticking, due);
         return;
       }
-      const expiring = this.active.find((i) => i.expireAt !== undefined && sameInstant(i.expireAt, first))!;
-      this.end(expiring, 'expired', expiring.expireAt!);
+      const expiring = this.active.find((i) => i.expireAt !== undefined && sameInstant(i.expireAt, first));
+      if (expiring) this.end(expiring, 'expired', expiring.expireAt!);
+      else this.abilities.expireDueDeadline(first, sameInstant);
     }
   }
 
