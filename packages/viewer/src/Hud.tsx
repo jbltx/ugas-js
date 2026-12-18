@@ -13,7 +13,7 @@ export function Hud({ port, feed, game }: { port: ViewerPort; feed: CueFeed; gam
       <h1>{game} / {s.scene}</h1>
       <div className="muted">tick {s.tick} · t {f(s.time)}s</div>
       {s.actionSets.length > 0 && <div className="muted">action sets {s.actionSets.join(', ')}</div>}
-      {s.refusedBindings.length > 0 && <div className="muted">refused bindings {s.refusedBindings.map((r) => `${r.set}/${r.action} (${r.code})`).join(', ')}</div>}
+      {s.refusedBindings.length > 0 && <div className="muted">refused bindings {s.refusedBindings.map((r) => `${r.set}${r.action === undefined ? "" : `/${r.action}`} (${r.code})`).join(', ')}</div>}
       {s.instances.map((i) => (
         <div key={i.id} className={i.controlled ? 'inst controlled' : 'inst'}>
           <div>{i.controlled ? '▶ ' : ''}{i.id} <span className="muted">({i.controller}{i.team !== null && `, team ${i.team}`})</span></div>

@@ -907,6 +907,57 @@ describe('hold order and the set latch (§10.7, §11.10)', () => {
     expect(hits(w)).toBe(10); // A2's binding is declared first
   });
 
+  const noPlatform = (m: string) => m.replace('Platform: PC\n', '');
+
+  test('in one set the PC mapping comes before the one with no Platform, whatever the load order', () => {
+    const w = world({
+      actions: action('A1', 'OnPressed') + '\n' + action('A2', 'OnPressed') + '\n' + extra,
+      sets: set('Main', ['A1', 'A2']),
+      // The mapping with no Platform loads first; the PC one still comes first.
+      mappings: noPlatform(rawMapping('Main', [['A1', 'Key.1']])) + '\n' + rawMapping('Main', [['A2', 'Key.1']]),
+      grants: grant('Set10', 'A1') + grant('Add1', 'A2'),
+    });
+    expect(w.getSnapshot().refusedBindings).toEqual([]);
+    w.setRawInput('Key.1', 1);
+    w.advance(0.25);
+    expect(hits(w)).toBe(10); // Add1 (A2, PC), then Set10 (A1); load order would give 11
+  });
+
+  test('two holds started by one call in one set: the PC mapping first, then the one with no Platform', () => {
+    const w = world({
+      actions: action('H1', 'OnPressed') + '\n' + action('H2', 'OnPressed') + '\n' + extra,
+      sets: set('Main', ['H1', 'H2']),
+      mappings: noPlatform(rawMapping('Main', [['H1', 'Key.1', hold(0.25)]])) + '\n' + rawMapping('Main', [['H2', 'Key.1', hold(0.25)]]),
+      grants: grant('Set10', 'H1') + grant('Add1', 'H2'),
+    });
+    w.setRawInput('Key.1', 1);
+    w.advance(0.25);
+    w.advance(1);
+    expect(hits(w)).toBe(10);
+  });
+
+  for (const [label, repeat] of [['PC', (m: string) => m], ['no Platform', noPlatform]] as const) {
+    test(`a repeated (ActionSet, ${label}) pair gives no bindings and is refused; the other mapping of the set works`, () => {
+      const other = label === 'PC' ? noPlatform : (m: string) => m;
+      const w = world({
+        actions: action('A1', 'OnPressed') + '\n' + action('A2', 'OnPressed') + '\n' + extra,
+        sets: set('Main', ['A1', 'A2']),
+        mappings: repeat(rawMapping('Main', [['A1', 'Key.1']])) + '\n' + other(rawMapping('Main', [['A2', 'Key.2']])) + '\n'
+          + repeat(rawMapping('Main', [['A1', 'Key.3']])),
+        grants: grant('Set10', 'A1') + grant('Add1', 'A2'),
+      });
+      expect(w.getSnapshot().refusedBindings).toEqual([{
+        set: 'Main', code: 'data-refused',
+        reason: `2 mappings for set "Main" with ${label === 'PC' ? 'Platform PC' : 'no Platform'}: none applies`,
+      }]);
+      for (const k of ['Key.1', 'Key.3']) { w.setRawInput(k, 1); w.advance(0.25); w.setRawInput(k, 0); w.advance(0.25); }
+      expect(hits(w)).toBe(0);
+      w.setRawInput('Key.2', 1);
+      w.advance(0.25);
+      expect(hits(w)).toBe(1);
+    });
+  }
+
   test('an input held when its set becomes active starts no hold there; the next press does', () => {
     const w = world({
       actions: action('Act', 'OnPressed'),
