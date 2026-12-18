@@ -10,8 +10,11 @@ export interface ViewerPort {
   advance(dt: number): void;
   /** Seam 1: report an instance's pose (§17.1). */
   setAnchorPose(id: string, position: Vec3, rotation?: Quat): void;
-  /** Seam 2: raw input value, e.g. setRawInput('Key.W', 1); `player`: the local player it feeds (§11.9), 0 by default. */
-  setRawInput(input: string, value: number, player?: number): void;
+  /**
+   * Seam 2: raw input value, e.g. setRawInput('Key.W', 1), or a vector Device Input in one call,
+   * setRawInput('Gamepad.LeftStick', [x, y]) (§11.10 "Vector inputs"); `player`: the local player it feeds (§11.9), 0 by default.
+   */
+  setRawInput(input: string, value: number | readonly number[], player?: number): void;
   /** The cues triggered since the last call (or since load), in processing order; presentation only (§12). */
   drainCues(): CueSnapshot[];
   /** The looping cues that are on, each an `Add` at the current time with its count (§12.4 `GetActiveCues`); instances in placement order, each instance's cues in the order their first instances became active. */

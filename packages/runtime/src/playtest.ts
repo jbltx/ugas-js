@@ -1,12 +1,15 @@
 import type { CueSnapshot, Snapshot } from './snapshot.ts';
 
-/** A `set` step feeds local player `player` (§11.9), 0 when absent. */
-export type PlaytestStep = { set: Record<string, number>; player?: number } | { advance: number } | { observe: string };
+/**
+ * A `set` step feeds local player `player` (§11.9), 0 when absent. A value of 2 or 3 numbers sets a
+ * vector Device Input in one call (§11.10 "Vector inputs").
+ */
+export type PlaytestStep = { set: Record<string, number | number[]>; player?: number } | { advance: number } | { observe: string };
 export interface PlaytestScript {
   steps: PlaytestStep[];
 }
 export interface PlaytestHost {
-  set(input: string, value: number, player?: number): void;
+  set(input: string, value: number | readonly number[], player?: number): void;
   advance(seconds: number): void | Promise<void>;
   snapshot(): Snapshot;
   /** The cues since the last call, if the host has them (§12); an observation then lists the cues since the previous one. */
@@ -27,14 +30,18 @@ export function parseScript(json: unknown): PlaytestScript {
       throw new Error(`${at}: must be an object with exactly one of "set", "advance", "observe" (a "set" may add "player")`);
     }
     if ('set' in step) {
-      if (!isObject(step.set)) throw new Error(`${at}.set: must be an object of input name -> number`);
+      if (!isObject(step.set)) throw new Error(`${at}.set: must be an object of input name -> number or vector`);
+      const set: Record<string, number | number[]> = {};
       for (const [k, v] of Object.entries(step.set)) {
-        if (typeof v !== 'number' || !Number.isFinite(v)) throw new Error(`${at}.set["${k}"]: must be a finite number`);
+        const finite = (c: unknown) => typeof c === 'number' && Number.isFinite(c);
+        if (finite(v)) set[k] = v as number;
+        else if (Array.isArray(v) && (v.length === 2 || v.length === 3) && v.every(finite)) set[k] = [...(v as number[])];
+        else throw new Error(`${at}.set["${k}"]: must be a finite number or an array of 2 or 3 finite numbers`);
       }
-      if (!('player' in step)) return { set: { ...(step.set as Record<string, number>) } };
+      if (!('player' in step)) return { set };
       const player = step.player;
       if (typeof player !== 'number' || !Number.isInteger(player) || player < 0) throw new Error(`${at}.player: must be an integer from 0`);
-      return { set: { ...(step.set as Record<string, number>) }, player };
+      return { set, player };
     }
     if ('advance' in step) {
       const s = step.advance;

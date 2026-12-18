@@ -35,7 +35,7 @@ The viewer and runtime apply these without any authoring.
 - **Mover.**
   - A controlled instance is an enabled placement with a `PlayerIndex` (§11.9, §18.2): local player n controls the placement with `PlayerIndex: n`. A placement without one is not controlled and receives no input. Two enabled placements with one `PlayerIndex` are refused at load.
   - Player 0 is the default: `setRawInput` without a player, the viewer's keyboard, and the snapshot's `actions` and `actionSets`. A scene with no `PlayerIndex: 0` placement gives player 0 nothing to control.
-  - It moves each controlled instance from its own player's input. It reads the `Axis2D` action named `Move`: the value of its binding in the active sets after its modifiers, from the raw input as set. Any binding works: a composite (Up/Down/Left/Right), two single-axis inputs or a stick. A game with no `Move` binding uses WASD.
+  - It moves each controlled instance from its own player's input. It reads the `Axis2D` action named `Move`: the value of its binding in the active sets after its modifiers, from the raw input as set. Any binding works: a composite (Up/Down/Left/Right), two single-axis inputs or a stick. With several bindings on, the highest `Priority` gives the value; values are never summed. A stick can be set in one call, `setRawInput('Gamepad.LeftStick', [x, y])`. A game with no `Move` binding uses WASD.
   - Speed is the base value of `MoveSpeed`, default 5.
   - `intent.velocity = [x, 0, -y] * speed`, diagonal normalised. Forward is -z. The runtime only publishes the intent; the host moves the body.
 - **Teams.** An instance's `Team` is its placement's `Team`, else its controller configuration's, else none (§17.2). `Affiliation` reads teams, not tags.
