@@ -5,8 +5,18 @@
 // host hands `receive` the update already decoded.
 //
 // Rolled back on an update: the owning controller's gameplay state, through its checkpoint. Not
-// rolled back: request identities, terminal outcomes, the watermark, the revision, cancelled
-// presentation records, the event logs, the group's monotonic clock and ordering sequence.
+// rolled back: request identities, terminal outcomes, the watermark, the revision, cancellation
+// records, the event logs, the group's monotonic clock and ordering sequence.
+//
+// Cancellation (§8.8.5): `cancel` ends the request's predicted attempts as §8.6 does, inside the
+// speculation (cost and cooldown stay), and records their attempt IDs. A record is not undone by a
+// rollback: whenever the attempt is replayed, and whenever an installed checkpoint still holds it
+// active (`AttemptState.attemptId`), it is ended again, without cues. A record is retired once the
+// watermark has passed its Base and an installed checkpoint no longer holds the attempt active, or
+// on reconnect. A node's attempt ID is `predictedAttemptId(base, sub)`.
+//
+// Cues (§13.8.5): the first prediction and the first cancellation emit cues; a replay, an installed
+// checkpoint and a re-applied cancellation emit none.
 //
 // The group clock: the predicted controller's group must have `monotonicClock: 'host'`, and the
 // client moves only the controller's own clock (`gc.advance`, `gc.advanceUntil`), never the
@@ -84,6 +94,9 @@ type Action =
   | { kind: 'step'; dt: number; simStart: number; simEnd: number; since: Since };
 interface JournalRecord { frame: number; actions: Action[] }
 
+/** The attempt ID of node `sub` of request `base` (§8.8.1), as a predicted attempt and a checkpoint carry it. */
+export const predictedAttemptId = (base: number, sub: number): string => `${base}:${sub}`;
+
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 const fail = (code: PredictionErrorCode | 'request-identity-reused' | 'request-budget-exhausted' | 'time-backwards', message: string): never => {
   throw new UgasError(code, message);
@@ -114,7 +127,8 @@ export class PredictionClient {
   /** The last authoritative state (at first: the controller as given), installed when speculation is discarded. */
   private baseline: ControllerCheckpoint;
   private overlayLabels = new Set<string>();
-  private readonly presentationRetired = new Set<string>();
+  /** Attempt IDs of locally cancelled nodes (§8.8.5). */
+  private readonly cancelled = new Set<string>();
   private current = '';
 
   constructor(gc: GameplayController, o: PredictionOptions) {
@@ -211,12 +225,13 @@ export class PredictionClient {
     if (subs.length) this.record({ kind: 'request', base: req.base, subs, since: { ms: this.now, frame: this.frame } });
   }
 
-  private speculate<T>(run: () => T): T {
+  private speculate<T>(run: () => T, quiet = false): T {
     this.gc.speculation = {
       // An AuthoritativeOnly application is not shown either (§13.7).
       overlay: (_attempt, _target, def) => {
-        if (!def.authoritativeOnly && !this.presentationRetired.has(this.current)) this.overlayLabels.add(this.current);
+        if (!def.authoritativeOnly && !this.cancelled.has(this.current)) this.overlayLabels.add(this.current);
       },
+      quiet,
     };
     try {
       return run();
@@ -233,8 +248,8 @@ export class PredictionClient {
       let ok = node.parent === null || applied.includes(node.parent);
       if (ok) {
         const handle = this.gc.grantedAbilities().find((g) => g.ability === node.ability)?.handle ?? null;
-        this.current = `${req.base}:${node.sub}`;
-        ok = this.gc.tryActivateAbility(handle, node.target == null ? undefined : this.resolveTarget(node.target)).activated;
+        this.current = predictedAttemptId(req.base, node.sub);
+        ok = this.gc.tryActivateAbility(handle, node.target == null ? undefined : this.resolveTarget(node.target), { attemptId: this.current }).activated;
       }
       if (!ok) {
         this.events.push({ type: 'ineligible', base: req.base, sub: node.sub });
@@ -242,8 +257,15 @@ export class PredictionClient {
       }
       applied.push(node.sub);
     }
+    // A cancelled request is ended again once all its nodes are replayed, in Sub order (§8.8.5).
+    if (replay) for (const node of req.nodes) if (this.cancelled.has(predictedAttemptId(req.base, node.sub))) this.gc.cancelAttempt(predictedAttemptId(req.base, node.sub));
     if (applied.length) this.events.push({ type: replay ? 'replay' : 'predict', base: req.base });
     return applied;
+  }
+
+  /** Ends every active attempt with a cancellation record (§8.6), in record order. */
+  private endCancelled(): void {
+    for (const id of this.cancelled) this.gc.cancelAttempt(id);
   }
 
   private record(action: Action): void {
@@ -263,7 +285,10 @@ export class PredictionClient {
   }
 
   private discard(reason: 'expired' | 'resync' | 'reconnect'): void {
-    this.gc.restoreState(this.baseline, { at: this.gc.time });
+    this.speculate(() => {
+      this.gc.restoreState(this.baseline, { at: this.gc.time });
+      this.endCancelled();
+    }, true);
     this.overlayLabels.clear();
     this.journal = [];
     this.ready = false;
@@ -299,14 +324,24 @@ export class PredictionClient {
     if (!this.requests.has(base)) fail('unknown-request', `receipt: unknown Base ${base}`);
   }
 
-  /** Retires a request's presentation: its overlays go and do not come back on a replay. */
+  /**
+   * Cancels a request locally (§8.8.5): each node's attempt, in Sub order, ends as §8.6 ends an
+   * active ability (cleanup tasks run, owned tags go, cost and cooldown stay) and its overlays go.
+   * The cancellation is recorded and applied again on every replay and every installed checkpoint
+   * that holds the attempt active. Ignored for an unknown Base (also one at or below the watermark).
+   * The host sends the authority the cancel; the authority decides between cancel and commit.
+   */
   cancel(base: number): void {
     const req = this.requests.get(base);
     if (!req) return;
     for (const n of req.nodes) {
-      this.presentationRetired.add(`${base}:${n.sub}`);
-      this.overlayLabels.delete(`${base}:${n.sub}`);
+      const id = predictedAttemptId(base, n.sub);
+      this.cancelled.add(id);
+      this.overlayLabels.delete(id);
     }
+    this.speculate(() => {
+      for (const n of req.nodes) this.gc.cancelAttempt(predictedAttemptId(base, n.sub));
+    });
     this.events.push({ type: 'cancel', base });
   }
 
@@ -319,7 +354,7 @@ export class PredictionClient {
     if (owner !== undefined) this.owner = owner;
     this.requests.clear();
     this.terminal.clear();
-    this.presentationRetired.clear();
+    this.cancelled.clear();
     this.revision = this.watermark = 0;
     this.nextBase = 1;
     this.discard('reconnect');
@@ -329,8 +364,9 @@ export class PredictionClient {
    * An authoritative update. Another epoch or owner, or an old revision, is ignored. An invalid one
    * discards speculation and answers `resync` with the reason. Otherwise the checkpoint is
    * installed and the journal replayed on top of it: a step if its frame is after the checkpoint
-   * frame, a request unless its Base has an outcome or is in `includedBases`; each node is rechecked by a real
-   * activation, and a dropped one stays dropped.
+   * frame, a request unless its Base has an outcome or is in `includedBases`; each node runs every §8.3
+   * check again through a real activation (its own pending attempt is no conflict), and a dropped
+   * one stays dropped. Cancelled attempts are ended again, and nothing installed or replayed emits a cue.
    */
   receive(u: PredictionUpdate): UpdateResult {
     if (u.epoch !== this.epoch || u.owner !== this.owner || u.revision <= this.revision) return { status: 'ignored' };
@@ -364,12 +400,15 @@ export class PredictionClient {
     this.overlayLabels.clear();
     const incorporated = new Set([...u.includedBases, ...resolved.keys()]);
     for (const [base, accepted] of resolved) this.terminal.set(base, accepted);
-    for (const [base, req] of [...this.requests]) {
+    for (const base of [...this.requests.keys()]) {
       if (base > u.resolvedThrough) continue;
       this.requests.delete(base);
       this.terminal.delete(base);
-      for (const n of req.nodes) this.presentationRetired.delete(`${base}:${n.sub}`);
     }
+    // A record stays while its Base is above the watermark or the checkpoint holds the attempt active.
+    const held = new Set(u.state.abilities.active.flatMap((a) => (a.attemptId === undefined ? [] : [a.attemptId])));
+    for (const id of [...this.cancelled])
+      if (Number(id.split(':')[0]) <= u.resolvedThrough && !held.has(id)) this.cancelled.delete(id);
     if (!u.completeHistory) {
       this.discard('resync');
       return { status: 'resync', reason: 'history-gap' };
@@ -379,9 +418,12 @@ export class PredictionClient {
     // Installed at the local game time the first replayed step started from, so the replayed
     // suffix ends at the present; with nothing to replay, at the present.
     const first = this.journal.flatMap((r) => (r.frame > u.checkpointFrame ? r.actions.filter((a) => a.kind === 'step') : []))[0];
-    this.gc.restoreState(u.state, { at: first?.kind === 'step' ? first.simStart : this.gc.time });
     const kept: JournalRecord[] = [];
+    // The checkpoint is installed and the journal replayed without cues (§13.8.5); a cancelled
+    // attempt the checkpoint holds active is ended again first.
     this.speculate(() => {
+      this.gc.restoreState(u.state, { at: first?.kind === 'step' ? first.simStart : this.gc.time });
+      this.endCancelled();
       for (const rec of this.journal) {
         const actions: Action[] = [];
         for (const a of rec.actions) {
@@ -398,7 +440,7 @@ export class PredictionClient {
         }
         if (actions.length) kept.push({ frame: rec.frame, actions });
       }
-    });
+    }, true);
     this.journal = kept;
     this.events.push({ type: 'update', revision: u.revision });
     return { status: 'applied' };

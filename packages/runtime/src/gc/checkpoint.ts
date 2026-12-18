@@ -48,8 +48,12 @@ export interface GrantState { handle: number; ability: string | AbilityDefinitio
 /** What a waiting task waits for; `began` is its ordering key, `due` a delay's due time. */
 export interface WaitState { began: number; due?: number; tagAdded: string[]; tagRemoved: string[]; events: string[]; inputs: string[] }
 
-/** One active attempt. `target` is the supplied target's id in the group; `request` the attempt ID it committed from. */
-export interface AttemptState { id: number; grant: number; cursor: number; wait?: WaitState; ownedTags: number | null; target?: number; request?: string }
+/**
+ * One active attempt. `target` is the supplied target's id in the group; `request` the attempt ID it
+ * committed from; `attemptId` the attempt ID a synchronous activation was given (a predicted node's
+ * `(base, sub)`, §13.8.5).
+ */
+export interface AttemptState { id: number; grant: number; cursor: number; wait?: WaitState; ownedTags: number | null; target?: number; request?: string; attemptId?: string }
 
 /** One known asynchronous attempt ID. `deadline` is on the group's monotonic clock (ms). `grant`: the grant's handle when it is still granted. */
 export interface AsyncRequestState {

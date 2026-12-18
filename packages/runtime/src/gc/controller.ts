@@ -316,6 +316,8 @@ export class ControllerGroup {
 export interface Speculation {
   /** An application the attempt `attempt` would make on `target`, recorded instead of applied. */
   overlay(attempt: number, target: GameplayController, def: EffectDefinition): void;
+  /** True while replaying what was already shown (§13.8.5): no cue is recorded. */
+  quiet?: boolean;
 }
 
 export interface AbilityEvent { event: 'activated' | 'rejected' | 'ended' | 'cancelled'; ability: string; at: number }
@@ -815,10 +817,10 @@ export class GameplayController {
    * the task sequence up to its first wait (§10.7). On rejection nothing changed and `failed`
    * names the first check that failed.
    */
-  tryActivateAbility(handle: AbilityHandle | null, target?: GameplayController): ActivationResult {
+  tryActivateAbility(handle: AbilityHandle | null, target?: GameplayController, options: { attemptId?: string } = {}): ActivationResult {
     // The invalid handle of a refused grant fails the Granted check (§4.3, §8.3 check 1).
     if (handle === null) return { activated: false, failed: 'Granted' };
-    return this.abilities.tryActivate(handle, target);
+    return this.abilities.tryActivate(handle, target, options.attemptId);
   }
 
   /** `CancelAbility` (§8.6): cancels the grant's active attempts. */
@@ -856,7 +858,7 @@ export class GameplayController {
     this.abilities.resolveAsync(attemptId, ok);
   }
 
-  /** Cancels an attempt by ID: pending (§8.8.5) or active (§8.6). Ignored for an unknown or ended one. */
+  /** Cancels an attempt by ID: pending (§8.8.5) or active (§8.6), also an active one a synchronous activation was given that ID. Ignored for an unknown or ended one. */
   cancelAttempt(attemptId: string): void {
     this.abilities.cancelAttempt(attemptId);
   }
@@ -1089,6 +1091,7 @@ export class GameplayController {
   }
 
   private cue(cue: string, type: CueType, def: EffectDefinition, at: number, level: number, source: GameplayController | null): void {
+    if (this.speculation?.quiet) return;
     this.group.recordCue(this, { cue, type, effect: def.name, level, at, source });
   }
 

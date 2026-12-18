@@ -239,6 +239,8 @@ interface Attempt {
   ownedTags: EffectHandle | null;
   /** The asynchronous request this attempt committed from (§8.8), if any. */
   request?: AsyncRequest;
+  /** The attempt ID a synchronous activation was given (§8.8.1), e.g. a predicted node's `(base, sub)`; absent when none. */
+  attemptId?: string;
 }
 
 // ------------------------------------------------------------ asynchronous validation (§8.8 Path A)
@@ -425,18 +427,22 @@ export class AbilitySystem {
     return this.active.some((a) => a.grant.handle === handle);
   }
 
-  /** §8.3 checks in order, then Commit (§8.4), then the task sequence (§10.7). */
-  tryActivate(handle: AbilityHandle, target?: GameplayController): ActivationResult {
+  /**
+   * §8.3 checks in order, then Commit (§8.4), then the task sequence (§10.7). `attemptId` names the
+   * attempt: a pending request with that ID is the same attempt, not a conflicting activation
+   * (§13.8.5), and the active attempt carries it, so `cancelAttempt` can end it.
+   */
+  tryActivate(handle: AbilityHandle, target?: GameplayController, attemptId?: string): ActivationResult {
     const grant = this.grants.get(handle);
     const reject = (failed: ActivationCheck): ActivationResult => {
       if (grant) this.owner.group.observer?.ability(this.owner, { event: 'rejected', ability: grant.def.name, at: this.owner.time });
       return { activated: false, failed };
     };
     if (!grant) return reject('Granted');
-    const failed = this.check(grant, target);
+    const failed = this.check(grant, target, attemptId === undefined ? undefined : this.requests.get(attemptId));
     if (failed) return reject(failed);
     // Activation is synchronous, so the recheck before Commit is the checks above.
-    const attempt = this.commit(grant, target, this.nextAttempt++);
+    const attempt = this.commit(grant, target, this.nextAttempt++, attemptId === undefined ? undefined : (a) => { a.attemptId = attemptId; });
     return attempt ? { activated: true, attempt: attempt.id } : reject('Commit');
   }
 
@@ -558,14 +564,16 @@ export class AbilitySystem {
 
   /**
    * Cancels an attempt by ID (§8.8.5): a pending one terminalizes as `Cancelled` and consumes
-   * nothing; an active one is cancelled as §8.6 says, keeping its cost and cooldown. Ignored for
-   * an unknown or ended attempt.
+   * nothing; an active one is cancelled as §8.6 says, keeping its cost and cooldown. An active
+   * attempt a synchronous activation was given that ID is cancelled too (§8.6). Ignored for an
+   * unknown or ended attempt.
    */
   cancelAttempt(attemptId: string): void {
     const r = this.requests.get(attemptId);
-    if (!r) return;
-    if (r.phase === 'PendingConfirmation') this.terminalize(r, 'Cancelled');
-    else if (r.phase === 'Active' && r.attempt?.state === 'active') this.end(r.attempt, true);
+    if (r?.phase === 'PendingConfirmation') this.terminalize(r, 'Cancelled');
+    else if (r?.phase === 'Active' && r.attempt?.state === 'active') this.end(r.attempt, true);
+    const a = this.active.find((x) => x.attemptId === attemptId && x.state === 'active');
+    if (a) this.end(a, true);
   }
 
   /** Every known attempt ID's status, in start order. */
@@ -687,6 +695,7 @@ export class AbilitySystem {
         ...(a.wait && { wait: { ...a.wait, tagAdded: [...a.wait.tagAdded], tagRemoved: [...a.wait.tagRemoved], events: [...a.wait.events], inputs: [...a.wait.inputs] } }),
         ...(a.target && { target: ref.id(a.target) }),
         ...(a.request && { request: a.request.id }),
+        ...(a.attemptId !== undefined && { attemptId: a.attemptId }),
       })),
       requests: [...this.requests.values()].map((r) => ({
         id: r.id, ability: r.ability, timeoutMs: r.timeoutMs, deadline: r.deadline, started: r.started, key: r.key, phase: r.phase,
@@ -724,6 +733,7 @@ export class AbilitySystem {
     this.active = cp.active.map((x) => {
       const a: Attempt = { id: x.id, grant: this.grants.get(x.grant)!, cursor: x.cursor, state: 'active', ownedTags: x.ownedTags };
       if (x.target !== undefined) a.target = ref.member(x.target);
+      if (x.attemptId !== undefined) a.attemptId = x.attemptId;
       if (x.wait) a.wait = { ...x.wait, tagAdded: [...x.wait.tagAdded], tagRemoved: [...x.wait.tagRemoved], events: [...x.wait.events], inputs: [...x.wait.inputs],
         ...(x.wait.due !== undefined && { due: x.wait.due + shift }) };
       const r = x.request === undefined ? undefined : this.requests.get(x.request);
