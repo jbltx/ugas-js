@@ -59,7 +59,7 @@ export {
 } from './gc/rng.ts';
 export { errorCode, isDataErrorCode, SceneRefusedError, UgasError, type DataErrorCode, type PredictionErrorCode, type RuntimeErrorCode } from './errors.ts';
 export {
-  PredictionClient,
+  PredictionClient, predictedAttemptId,
   type ActivationRequest, type PredictionEvent, type PredictionOptions, type PredictionUpdate, type RequestNode, type UpdateResult,
 } from './gc/prediction.ts';
 export type { ControllerState, RunTrace, TraceEvent, TraceState } from './scenario/driver.ts';

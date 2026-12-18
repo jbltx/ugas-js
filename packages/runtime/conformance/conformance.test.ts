@@ -31,6 +31,17 @@ describe('scoreboard', () => {
     expect(passing(report.engine)).toEqual([...baseline.engine].sort());
   });
 
+  test('a superseded scenario fails in its pinned form and is listed nowhere else', () => {
+    const superseded = (baseline.superseded ?? []).map((s) => s.id);
+    for (const s of baseline.superseded ?? []) expect(s.reason).not.toBe('');
+    for (const id of superseded) {
+      expect([...baseline.core, ...baseline.behavior, ...baseline.engine]).not.toContain(id);
+      expect([...report.core, ...report.behavior, ...report.engine].find((r) => r.id === id)?.status).toBe('fail');
+    }
+    const passingReport = { ...report, behavior: report.behavior.map((r) => (superseded.includes(r.id) ? { ...r, status: 'pass' as const } : r)) };
+    if (superseded.length) expect(baselineDiff(passingReport, baseline)).not.toEqual([]);
+  });
+
   test('no engine scenario fails; those needing unsupported parts are unsupported', () => {
     expect(report.engine.filter((r) => r.status === 'fail').map((r) => r.id)).toEqual([]);
   });

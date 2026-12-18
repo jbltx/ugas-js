@@ -28,7 +28,12 @@ export interface Report {
   observedEngine: Record<string, CoreObservation[]>;
   observedBehavior: Record<string, BehaviorObservation[]>;
 }
-export interface Baseline { core: string[]; behavior: string[]; engine: string[] }
+/**
+ * The scenarios expected to pass, per corpus. `superseded`: pinned scenarios that spec main has
+ * since edited; each is expected to fail in its pinned form (its edited form is played from
+ * test/fixtures/spec-main by its own test). Remove an entry at the pin bump that ships the edit.
+ */
+export interface Baseline { core: string[]; behavior: string[]; engine: string[]; superseded?: { id: string; reason: string }[] }
 
 const readJson = (path: string): unknown => JSON.parse(readFileSync(fileUrl(path), 'utf8'));
 
@@ -82,29 +87,41 @@ export const passing = (results: CaseResult[]): string[] =>
 /** Differences between the passing sets and the baseline; empty means as expected. */
 export function baselineDiff(report: Report, baseline: Baseline): string[] {
   const out: string[] = [];
+  const superseded = new Set((baseline.superseded ?? []).map((s) => s.id));
   for (const key of ['core', 'behavior', 'engine'] as const) {
     const now = new Set(passing(report[key]));
     const want = new Set(baseline[key]);
     for (const id of want) if (!now.has(id)) out.push(`${key}: ${id} regressed (listed in baseline.json, no longer passes)`);
-    for (const id of now) if (!want.has(id)) out.push(`${key}: ${id} now passes; add it to conformance/baseline.json`);
+    for (const id of now)
+      if (superseded.has(id)) out.push(`${key}: ${id} passes in its pinned form but is listed as superseded in conformance/baseline.json`);
+      else if (!want.has(id)) out.push(`${key}: ${id} now passes; add it to conformance/baseline.json`);
+  }
+  const all = [...report.core, ...report.behavior, ...report.engine];
+  for (const id of superseded) {
+    const r = all.find((x) => x.id === id);
+    if (!r) out.push(`superseded: ${id} is in no corpus`);
+    else if (r.status !== 'fail') out.push(`superseded: ${id} is ${r.status}, expected to fail in its pinned form`);
   }
   return out;
 }
 
-function table(title: string, results: CaseResult[]): string[] {
-  const bySeries = new Map<string, Record<Status, number>>();
+/** A failing scenario listed as superseded counts as `superseded`, not as `fail`. */
+function table(title: string, results: CaseResult[], superseded: Set<string>): string[] {
+  type Row = Record<Status | 'superseded', number>;
+  const bySeries = new Map<string, Row>();
   for (const r of results) {
-    const row = bySeries.get(r.series) ?? { pass: 0, fail: 0, unsupported: 0 };
-    row[r.status]++;
+    const row = bySeries.get(r.series) ?? { pass: 0, fail: 0, unsupported: 0, superseded: 0 };
+    row[r.status === 'fail' && superseded.has(r.id) ? 'superseded' : r.status]++;
     bySeries.set(r.series, row);
   }
-  const fmt = (name: string, s: Record<Status, number>) =>
-    `  ${name.padEnd(6)} ${String(s.pass).padStart(4)} pass ${String(s.fail).padStart(4)} fail ${String(s.unsupported).padStart(4)} unsupported`;
-  const total = { pass: 0, fail: 0, unsupported: 0 };
+  const fmt = (name: string, s: Row) =>
+    `  ${name.padEnd(6)} ${String(s.pass).padStart(4)} pass ${String(s.fail).padStart(4)} fail ${String(s.unsupported).padStart(4)} unsupported` +
+    (s.superseded ? ` ${String(s.superseded).padStart(4)} superseded` : '');
+  const total: Row = { pass: 0, fail: 0, unsupported: 0, superseded: 0 };
   const lines = [`${title} (${results.length})`];
   for (const [series, s] of [...bySeries].sort(([a], [b]) => a.localeCompare(b))) {
     lines.push(fmt(series, s));
-    for (const k of ['pass', 'fail', 'unsupported'] as const) total[k] += s[k];
+    for (const k of ['pass', 'fail', 'unsupported', 'superseded'] as const) total[k] += s[k];
   }
   lines.push(fmt('total', total));
   return lines;
@@ -143,17 +160,21 @@ function main(argv: string[]): number {
     return 2;
   }
   const report = runAll();
+  const baseline = loadBaseline();
+  const superseded = new Map((baseline.superseded ?? []).map((s) => [s.id, s.reason]));
+  const ids = new Set(superseded.keys());
   const accepted = report.schema.filter((s) => s.shouldPass);
   const rejected = report.schema.filter((s) => !s.shouldPass);
   const lines = [
     `schema corpus: ${accepted.filter((s) => s.ok).length}/${accepted.length} valid accepted, ` +
       `${rejected.filter((s) => s.ok).length}/${rejected.length} invalid rejected`,
-    ...table('core conformance', report.core),
-    ...table('behaviour conformance', report.behavior),
-    ...table('engine conformance', report.engine),
+    ...table('core conformance', report.core, ids),
+    ...table('behaviour conformance', report.behavior, ids),
+    ...table('engine conformance', report.engine, ids),
   ];
   for (const r of [...report.core, ...report.behavior, ...report.engine].filter((x) => x.status === 'fail'))
-    lines.push(`FAIL ${r.id}`, ...r.problems.map((p) => `  ${p}`));
+    if (superseded.has(r.id)) lines.push(`SUPERSEDED ${r.id}: ${superseded.get(r.id)}; fails in its pinned form as expected`);
+    else lines.push(`FAIL ${r.id}`, ...r.problems.map((p) => `  ${p}`));
 
   const outDir = new URL('./out/', import.meta.url);
   mkdirSync(outDir, { recursive: true });
@@ -173,7 +194,7 @@ function main(argv: string[]): number {
     }
   }
 
-  const problems = baselineDiff(report, loadBaseline());
+  const problems = baselineDiff(report, baseline);
   for (const s of report.schema.filter((x) => !x.ok))
     problems.push(`schema: ${s.path} was ${s.shouldPass ? 'rejected' : 'accepted'}`);
   lines.push(problems.length ? `baseline: MISMATCH\n${problems.map((p) => `  ${p}`).join('\n')}` : 'baseline: ok');

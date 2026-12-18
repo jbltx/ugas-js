@@ -129,7 +129,6 @@
     "N2-replay-unaffordable-root",
     "N3-child-failure",
     "N3-invalid-child-success",
-    "N3-numeric-representation",
     "N3-replay-ineligible-branch",
     "N3-unknown-or-duplicate-group",
     "N4-clock-only-expiry",
@@ -144,7 +143,6 @@
     "N4-window-time",
     "N5-history-gap",
     "N5-late-duplicate-and-reconnect",
-    "N5-reconnect-clears-identities",
     "N5-reconnect-keeps-owner",
     "N6-authoritative-only",
     "N6-cross-gc-overlay",
@@ -192,5 +190,15 @@
     "E05-wait-is-due-at-its-own-time",
     "E06-wait-completes-before-the-executions-of-its-instant",
     "E07-executions-of-every-controller-precede-expiries"
+  ],
+  "superseded": [
+    {
+      "id": "N3-numeric-representation",
+      "reason": "edited on spec main by jbltx/ugas#202"
+    },
+    {
+      "id": "N5-reconnect-clears-identities",
+      "reason": "edited on spec main by jbltx/ugas#202"
+    }
   ]
 }

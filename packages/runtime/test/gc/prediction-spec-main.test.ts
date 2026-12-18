@@ -1,4 +1,4 @@
-// Behaviour fixtures of model `prediction` from spec main that the pinned package does not ship yet
+// Behaviour fixtures of model `prediction` from spec main that the pinned package does not ship yet, or ships in an older form
 // (test/fixtures/README.md), played through the adapter's prediction model.
 import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
@@ -29,8 +29,11 @@ function equal(actual: Json | undefined, expected: Json, path: string): boolean 
 }
 
 describe('prediction fixtures of spec main', () => {
-  test('N9 is among them', () => {
-    expect(fixtures.map((f) => f.id)).toContain('N9-watermark-allocation-boundary');
+  test('N9 and the fixtures of jbltx/ugas#202 are among them', () => {
+    expect(fixtures.map((f) => f.id).sort()).toEqual([
+      'N1-blocked-at-prediction', 'N2-replay-rechecks-blocking-state', 'N3-numeric-representation',
+      'N5-reconnect-clears-identities', 'N6-cancel-ends-local-activation', 'N6-cancel-wins', 'N9-watermark-allocation-boundary',
+    ]);
   });
 
   test.each(fixtures.map((f) => [f.id, f] as const))('%s', (_id, fixture) => {

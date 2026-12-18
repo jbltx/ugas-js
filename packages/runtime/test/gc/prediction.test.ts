@@ -8,6 +8,9 @@ import type { ControllerCheckpoint } from '../../src/gc/checkpoint.ts';
 const effects: Record<string, unknown> = {
   Cost10: { Name: 'Cost10', DurationPolicy: 'Instant', Modifiers: [{ Attribute: 'Mana', Operation: 'Add', Magnitude: -10 }] },
   Hit: { Name: 'Hit', DurationPolicy: 'Instant', Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -1 }] },
+  CostCast: { Name: 'CostCast', DurationPolicy: 'Instant', GameplayCues: ['GameplayCue.Cast'], Modifiers: [{ Attribute: 'Mana', Operation: 'Add', Magnitude: -10 }] },
+  CooldownGuard: { Name: 'CooldownGuard', DurationPolicy: 'Infinite', GrantedTags: ['Cooldown.Guard'] },
+  Shield: { Name: 'Shield', DurationPolicy: 'Infinite', GameplayCues: ['GameplayCue.Shield'] },
   HitAO: { Name: 'HitAO', DurationPolicy: 'Instant', EffectTags: ['Gameplay.Effect.AuthoritativeOnly'], Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -1 }] },
 };
 const wait = { Type: 'WaitGameplayEvent', Params: { EventTag: 'Event.Never' } };
@@ -15,6 +18,11 @@ const abilities: Record<string, unknown> = {
   Fire: { Name: 'Fire', Cost: 'Cost10', Tasks: [wait] },
   Bolt: { Name: 'Bolt', Cost: 'Cost10', Tasks: [wait] },
   Strike: { Name: 'Strike', Tasks: [{ Type: 'ApplyEffectToTarget', Params: { EffectClass: 'Hit' } }, wait] },
+  // Cue on its cost, a cued effect while active, removed by its cleanup task when cancelled (§8.6).
+  Guard: {
+    Name: 'Guard', Cost: 'CostCast', Cooldown: 'CooldownGuard', Tags: { ActivationOwnedTags: ['State.Guarding'] },
+    Tasks: [{ Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Shield' } }, wait, { Type: 'RemoveEffectFromOwner', Params: { EffectClass: 'Shield' } }],
+  },
   StrikeAO: { Name: 'StrikeAO', Tasks: [{ Type: 'ApplyEffectToTarget', Params: { EffectClass: 'HitAO' } }, wait] },
 };
 
@@ -187,3 +195,131 @@ describe('PredictionClient', () => {
     expect(codeOf(() => client.checkClock(-1))).toBe('time-backwards');
   });
 });
+
+// §8.8.5 and §13.8.5 as jbltx/ugas#202 states them.
+describe('PredictionClient: cancellation and replay checks', () => {
+  const cues = (group: ControllerGroup) => group.drainCues().map((c) => `${c.cue.cue}:${c.cue.type}`);
+
+  test('cancel ends the predicted activation; cost and cooldown stay; a replay ends it again and emits no cue', () => {
+    const { client, fire, update, gc, group, mana } = setup();
+    const before = gc.captureState();
+    fire(1, 'Guard');
+    expect(cues(group)).toEqual(['GameplayCue.Cast:Execute', 'GameplayCue.Shield:Add']);
+    client.cancel(1);
+    // §8.6: the cleanup task ran (the shield went, with its cue), the owned tag went.
+    expect(cues(group)).toEqual(['GameplayCue.Shield:Remove']);
+    expect(gc.allTagCount('State.Guarding')).toBe(0);
+    expect(gc.allTagCount('Cooldown.Guard')).toBe(1);
+    expect(mana()).toBe(90);
+    expect(client.journalBases()).toEqual([1]);
+    client.receive(update({ revision: 1, state: before }));
+    expect(client.events.slice(-2)).toEqual([{ type: 'replay', base: 1 }, { type: 'update', revision: 1 }]);
+    expect(mana()).toBe(90);
+    expect(gc.allTagCount('Cooldown.Guard')).toBe(1);
+    expect(gc.allTagCount('State.Guarding')).toBe(0);
+    expect(gc.captureState().abilities.active).toEqual([]);
+    expect(cues(group)).toEqual([]);
+  });
+
+  test('a replay emits no cue the first prediction already emitted', () => {
+    const { client, fire, update, gc, group } = setup();
+    const before = gc.captureState();
+    fire(1, 'Guard');
+    expect(cues(group)).toHaveLength(2);
+    client.step(10, 10);
+    client.receive(update({ revision: 1, state: before }));
+    expect(gc.allTagCount('State.Guarding')).toBe(1);
+    expect(cues(group)).toEqual([]);
+  });
+
+  test('a cancelled attempt an installed state holds active is ended again; the record goes once the watermark passed and no state holds it', () => {
+    const { client, fire, update, gc, group } = setup();
+    fire(1, 'Guard');
+    const held = gc.captureState();
+    expect(held.abilities.active.map((a) => a.attemptId)).toEqual(['1:0']);
+    client.cancel(1);
+    group.drainCues();
+    // Commit won: State holds the attempt active.
+    client.receive(update({ revision: 1, resolvedThrough: 1, outcomes: [{ base: 1, accepted: [true] }], state: held }));
+    expect(gc.allTagCount('State.Guarding')).toBe(0);
+    expect(gc.allTagCount('Cooldown.Guard')).toBe(1);
+    expect(cues(group)).toEqual([]);
+    client.receive(update({ revision: 2, resolvedThrough: 1, state: held }));
+    expect(gc.allTagCount('State.Guarding')).toBe(0);
+    // The authority ended it too: the record is retired, so a later state holding it is shown.
+    const ended = gc.captureState();
+    client.receive(update({ revision: 3, resolvedThrough: 1, state: ended }));
+    client.receive(update({ revision: 4, resolvedThrough: 1, state: held }));
+    expect(gc.allTagCount('State.Guarding')).toBe(1);
+  });
+
+  test('a record above the watermark is kept although the state does not hold the attempt', () => {
+    const { client, fire, update, gc } = setup();
+    const before = gc.captureState();
+    fire(1, 'Guard');
+    const held = gc.captureState();
+    client.cancel(1);
+    client.receive(update({ revision: 1, includedBases: [1], state: before }));
+    client.receive(update({ revision: 2, includedBases: [1], state: held }));
+    expect(gc.allTagCount('State.Guarding')).toBe(0);
+  });
+
+  test('a discarded speculation shows its baseline with the cancelled attempt ended', () => {
+    const { client, fire, update, gc } = setup({ maxFrames: 2 });
+    fire(1, 'Guard');
+    const held = gc.captureState();
+    client.receive(update({ revision: 1, includedBases: [1], state: held }));
+    expect(gc.allTagCount('State.Guarding')).toBe(1);
+    client.cancel(1);
+    client.step(1, 1);
+    client.step(1, 1);
+    client.step(1, 1);
+    expect(client.ready).toBe(false);
+    expect(gc.allTagCount('State.Guarding')).toBe(0);
+  });
+
+  test('replay runs every activation check: a blocking state makes a request ineligible', () => {
+    const { client, fire, update, gc, mana } = setup();
+    const before = gc.captureState();
+    fire(1, 'Guard');
+    // The authority's state already has Guard on cooldown (another source): the replay is refused.
+    const cooling = structuredClone(before);
+    cooling.effects.push({ handle: cooling.nextEffectHandle, effect: 'CooldownGuard', state: 'active', level: 1, start: 0, ticks: 0, order: -1, modifiers: [] });
+    cooling.nextEffectHandle++;
+    client.receive(update({ revision: 1, state: cooling }));
+    expect(client.events.slice(-2)).toEqual([{ type: 'ineligible', base: 1, sub: 0 }, { type: 'update', revision: 1 }]);
+    expect(mana()).toBe(100);
+    expect(client.journalBases()).toEqual([]);
+  });
+
+  test('a cancelled attempt replayed while the state holds it pending under its own ID is ended again', () => {
+    const { client, fire, update, gc } = setup();
+    const before = gc.captureState();
+    gc.startAsyncActivation({ attemptId: '1:0', ability: 'Guard' });
+    const pending = gc.captureState();
+    gc.restoreState(before);
+    fire(1, 'Guard');
+    client.cancel(1);
+    client.receive(update({ revision: 1, state: pending }));
+    expect(client.events.slice(-2)).toEqual([{ type: 'replay', base: 1 }, { type: 'update', revision: 1 }]);
+    expect(gc.allTagCount('State.Guarding')).toBe(0);
+    expect(gc.allTagCount('Cooldown.Guard')).toBe(1);
+    expect(gc.captureState().abilities.active).toEqual([]);
+  });
+
+  test('the attempt being replayed is no conflicting activation with itself, pending under its own ID', () => {
+    for (const [id, replayed] of [['1:0', true], ['other', false]] as const) {
+      const { client, fire, update, gc, mana } = setup();
+      const before = gc.captureState();
+      gc.startAsyncActivation({ attemptId: id, ability: 'Fire' });
+      const pending = gc.captureState();
+      gc.restoreState(before);
+      fire(1);
+      expect(mana()).toBe(90);
+      client.receive(update({ revision: 1, state: pending }));
+      expect(client.events.at(-2)).toEqual(replayed ? { type: 'replay', base: 1 } : { type: 'ineligible', base: 1, sub: 0 });
+      expect(mana()).toBe(replayed ? 90 : 100);
+    }
+  });
+});
+

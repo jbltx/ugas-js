@@ -11,6 +11,12 @@
 // - A `target` is an enemy controller in the same group, never advanced, that the ability's
 //   `ApplyEffectToTarget` hits (`Hit`, or `HitAuthorityOnly` tagged `Gameplay.Effect.AuthoritativeOnly` for `authority_only`); while
 //   predicting, the client turns it into an overlay and the enemy is never changed.
+// - `blocked_by`: the node's ability lists `ActivationBlockedTags`, so its real §8.3 check refuses
+//   it (BlockedTags) while the controller holds any of them. A label `b:s` blocks through the tag
+//   of node b:s's cooldown and owned tags; any label also blocks through `Held.E<i>`, the tag every
+//   effect of that name in a `state` grants (i numbers the names as first met).
+// - A node's attempt carries its attempt ID `b:s`, also in the checkpoints built from a `state`, so
+//   the client recognises an attempt that an update still holds active.
 // - `predictable: false`: a request with no seed. `local_failure`: the last node also applies an
 //   effect the runtime refuses (`data-refused`); `late_nonpredictable`: one it does not implement
 //   (an `Executions` field, `not-implemented`); the client unwinds the request on either.
@@ -60,6 +66,13 @@ export function runPredictionFixture(f: BehaviorFixture): BehaviorObservation[] 
   const abilities = new Map<string, Obj>();
   const cooldownTag = (label: string) => `Cooldown.N${label.replace(':', '.S')}`;
   const ownedTag = (label: string) => `Active.N${label.replace(':', '.S')}`;
+  const held = new Map<string, string>(); // effect name -> the tag it grants
+  const heldTag = (name: string) => {
+    if (!held.has(name)) held.set(name, `Held.E${held.size}`);
+    return held.get(name)!;
+  };
+  const blockersOf = (labels: string[]) =>
+    labels.flatMap((l) => [...(/^\d+:\d+$/.test(l) ? [cooldownTag(l), ownedTag(l)] : []), heldTag(l)]);
   const marker = (name: string, grantedTags: string[] = []) => ({
     name, durationPolicy: 'Infinite' as const, modifiers: [], grantedTags, requiredTags: [], blockedTags: [], executionPolicy: 'RunInParallel' as const, priority: 0,
   });
@@ -68,12 +81,13 @@ export function runPredictionFixture(f: BehaviorFixture): BehaviorObservation[] 
   const abilityOf = (base: number, node: Obj, flags: { local?: boolean; late?: boolean }): string => {
     const label = `${base}:${node.sub}`;
     const cost = node.cost as number;
-    const name = `${label}@${cost}${node.target ? `>${node.target}` : ''}${node.authority_only ? '!' : ''}${flags.local ? '+local' : ''}${flags.late ? '+late' : ''}`;
+    const blockedBy = (node.blocked_by as string[] | undefined) ?? [];
+    const name = `${label}@${cost}${node.target ? `>${node.target}` : ''}${node.authority_only ? '!' : ''}${flags.local ? '+local' : ''}${flags.late ? '+late' : ''}${blockedBy.length ? `#${JSON.stringify(blockedBy)}` : ''}`;
     if (!abilities.has(name)) {
       effects.set(`Cost@${cost}`, { Name: `Cost@${cost}`, DurationPolicy: 'Instant', Modifiers: [{ Attribute: 'Mana', Operation: 'Add', Magnitude: -cost }] });
       effects.set(cooldownTag(label), { Name: cooldownTag(label), DurationPolicy: 'Infinite', GrantedTags: [cooldownTag(label)] });
       abilities.set(name, {
-        Name: name, Cost: `Cost@${cost}`, Cooldown: cooldownTag(label), Tags: { ActivationOwnedTags: [ownedTag(label)] },
+        Name: name, Cost: `Cost@${cost}`, Cooldown: cooldownTag(label), Tags: { ActivationOwnedTags: [ownedTag(label)], ...(blockedBy.length && { ActivationBlockedTags: blockersOf(blockedBy) }) },
         Tasks: [
           ...(node.target ? [{ Type: 'ApplyEffectToTarget', Params: { EffectClass: node.authority_only ? 'HitAuthorityOnly' : 'Hit' } }] : []),
           ...(flags.local ? [{ Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Broken' } }] : []),
@@ -142,9 +156,9 @@ export function runPredictionFixture(f: BehaviorFixture): BehaviorObservation[] 
       const tasks = ability ? (abilities.get(ability)!.Tasks as Json[]).length : 0;
       const owned = inst(marker(ability ? activationOwnedTagsEffect(ability) : `<ActivationOwnedTags ${label}>`, [ownedTag(label)]));
       if (ability)
-        cp.abilities.active.push({ id: attempt++, grant: handles.get(ability)!, cursor: tasks - 1, ownedTags: owned, wait: { began: 0, tagAdded: [], tagRemoved: [], events: ['Event.Never'], inputs: [] } });
+        cp.abilities.active.push({ id: attempt++, grant: handles.get(ability)!, cursor: tasks - 1, ownedTags: owned, wait: { began: 0, tagAdded: [], tagRemoved: [], events: ['Event.Never'], inputs: [] }, attemptId: label });
     }
-    for (const name of state.effects as string[]) inst(marker(name));
+    for (const name of state.effects as string[]) inst(marker(name, [heldTag(name)]));
     cp.nextEffectHandle = h;
     cp.abilities.nextAttempt = attempt;
     return cp;
