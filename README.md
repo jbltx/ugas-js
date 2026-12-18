@@ -2,24 +2,29 @@
 
 The JavaScript/TypeScript implementation of [UGAS](https://github.com/jbltx/ugas).
 
-A small engine: a headless runtime, a three.js viewer, a sample game and an agent playtest loop.
+A small engine: a headless runtime, a three.js viewer, two sample games and an agent playtest loop.
 
 ## Status
 
-Milestone 2. Implemented:
+Milestone 3. Implemented:
 
 - Attributes (§5, §6), Gameplay Tags (§7) and Gameplay Effects (§9), on one Gameplay Controller per placed instance (`packages/runtime/src/gc/`). Modifier magnitudes are static `ScalableFloat` values or `AttributeBased` (§9.4.2).
 - Effect scheduling by due time. Results do not depend on the host's update step.
 - Scene regions (§17.4) apply and remove their effects and `GrantedTags` as instances enter and leave.
+- Abilities (§8): grant, activation checks, commit with cost and cooldown, cancel, tag relationships (`src/gc/abilities.ts`).
+- Ability tasks (§10.7, §10.8): the core tasks, with waits scheduled by due time.
+- Effects applied from one controller to another, and one order of events for all controllers at one instant (§9.3).
+- Spatial queries and the default team model (§17.1 to §17.3, `src/gc/spatial.ts`).
+- Input routing (§11, `src/input.ts`): mappings, action sets, `OnPressed`, `OnReleased` and `WhileHeld`, routing to grants by `InputID`.
 
-Not implemented: abilities, the input pillar beyond the mover, cues, spatial queries beyond region membership, persistence, networking, and the §9.5.1 random generator.
+Not implemented: cues, asynchronous validation, prediction, persistence, networking, and the §9.5.1 random generator.
 
 ## Rules
 
 - `@ugas/runtime` is headless. It has no three.js and no React, and runs in Node and in the browser. A test enforces this.
 - `@ugas/viewer` is fixed code. It only reads runtime state (the snapshot). It writes to the runtime through exactly two seams:
   - spatial anchors (§17.1): `setAnchorPose(id, position, rotation)`;
-  - raw input: `setRawInput('Key.D', 1)`.
+  - raw input: `setRawInput('Key.D', 1)`. The viewer forwards keys, and the left, right and middle mouse buttons pressed on the canvas (`Mouse.LeftButton`). It releases them all when the window loses focus.
 - Agents write UGAS data only, under `games/<name>/entities/`. No code per game.
 
 ## Layout
@@ -49,6 +54,10 @@ Open `http://localhost:5173/?game=arena`. Query parameters:
 
 If a game fails to load, the page lists the issues instead of the scene.
 
+The HUD lists each instance's abilities, with their `InputID` in brackets and a dot while active, and the active action sets.
+
+`games/duel` has a player and a training dummy. Open `http://localhost:5173/?game=duel`, move with WASD and press Space to cast `Strike`: 20 Mana, 1 s cooldown, it hits the nearest other controller within 3 units 0.3 s after the press.
+
 ## Conventions
 
 The viewer and runtime apply these without any authoring.
@@ -60,9 +69,15 @@ The viewer and runtime apply these without any authoring.
   - It reads the `Axis2D` action named `Move`. Keys come from the game's input mapping with `Platform: PC` (`CompositeInputs` Up/Down/Left/Right). Without one, WASD.
   - Speed is the base value of `MoveSpeed`, default 5.
   - `intent.velocity = [x, 0, -y] * speed`, diagonal normalised. Forward is -z. The runtime only publishes the intent; the host moves the body.
+- **Input to abilities.**
+  - The runtime uses the game's input mapping with `Platform: PC`, or the one with no `Platform`.
+  - Action sets are active by the tags of the controlled instance (§11.3).
+  - An action edge activates the controlled instance's grants whose `InputID` equals the action `Name`.
+  - No target is supplied, so tasks that need one pick the nearest.
+  - Raw input set between two ticks is processed at the next tick, in call order.
 - **Key names** (`packages/viewer/src/keys.ts`, from `KeyboardEvent.code`). Both name key positions on a US QWERTY layout:
   - Used by the pinned spec's examples and genre packs: `Key.<Letter>` (`Key.W`), the digit row as `Key.0`..`Key.9`, `Key.Space`, `Key.LeftShift`, `Key.Escape`.
-  - The rest follows the keyboard catalogue for §11.4 from [jbltx/ugas#162](https://github.com/jbltx/ugas/pull/162), merged but not released yet: `Key.F1`..`Key.F12`, `Key.Enter`, `Key.Tab`, `Key.Backspace`, `Key.Delete`, `Key.Insert`, `Key.Home`, `Key.End`, `Key.PageUp`, `Key.PageDown`, `Key.CapsLock`, Left/Right `Shift`, `Ctrl`, `Alt`, `Meta` (`Key.LeftCtrl`), `Key.UpArrow` and the other arrows, `Key.Minus`, `Key.Equals`, `Key.LeftBracket`, `Key.RightBracket`, `Key.Backslash`, `Key.Semicolon`, `Key.Quote`, `Key.Comma`, `Key.Period`, `Key.Slash`, `Key.Backquote`, `Key.Numpad0`..`Key.Numpad9`, `Key.NumpadAdd`, `Key.NumpadSubtract`, `Key.NumpadMultiply`, `Key.NumpadDivide`, `Key.NumpadDecimal`, `Key.NumpadEnter`.
+  - The rest follows the keyboard catalogue for §11.4 from [jbltx/ugas#162](https://github.com/jbltx/ugas/pull/162), in draft.17 and not on npm yet: `Key.F1`..`Key.F12`, `Key.Enter`, `Key.Tab`, `Key.Backspace`, `Key.Delete`, `Key.Insert`, `Key.Home`, `Key.End`, `Key.PageUp`, `Key.PageDown`, `Key.CapsLock`, Left/Right `Shift`, `Ctrl`, `Alt`, `Meta` (`Key.LeftCtrl`), `Key.UpArrow` and the other arrows, `Key.Minus`, `Key.Equals`, `Key.LeftBracket`, `Key.RightBracket`, `Key.Backslash`, `Key.Semicolon`, `Key.Quote`, `Key.Comma`, `Key.Period`, `Key.Slash`, `Key.Backquote`, `Key.Numpad0`..`Key.Numpad9`, `Key.NumpadAdd`, `Key.NumpadSubtract`, `Key.NumpadMultiply`, `Key.NumpadDivide`, `Key.NumpadDecimal`, `Key.NumpadEnter`.
   - Any other key is ignored.
 
 ## Agent playtest
@@ -93,18 +108,19 @@ Script format, shared by both hosts:
 ] }
 ```
 
-A snapshot has `tick`, `time`, `scene`, `instances[]`, `regions[]`, `spawnPoints[]` and `actions`. Each instance has:
+A snapshot has `tick`, `time`, `scene`, `instances[]`, `regions[]`, `spawnPoints[]`, `actions` and `actionSets` (the controlled instance's active action sets, in declaration order). Each instance has:
 
 - `id`, `controller`, `position`, `rotation`, `controlled`, `intent.velocity`;
 - `attributes`: Current Values;
 - `base`: Base Values;
 - `tags`: the tags the controller holds;
 - `effects`: active effect names, in application order;
-- `regions`: names of the scene regions it is inside.
+- `regions`: names of the scene regions it is inside;
+- `abilities`: granted abilities in grant order, each `{ ability, level, inputId?, active }`.
 
 Assert on gameplay state (`attributes`, `tags`, `effects`, `regions`), not on positions. Positions differ between hosts and, in the browser, by a few hundredths.
 
-### Sample game workflow
+### Sample game workflows
 
 ```sh
 pnpm -s validate games/arena
@@ -127,6 +143,20 @@ In the browser, `window.ugasReady` becomes `true` once the scene renders. Then `
 - `advance(seconds)`: resolves after `round(seconds * 60)` physics steps;
 - `run(script)`: same format, resolves to `{ <label>: snapshot }`.
 
+Duel:
+
+```sh
+pnpm -s play games/duel games/duel/playtests/strike.json
+```
+
+Expect, for `player-1` and `dummy-1`:
+
+- `casting`: Mana 80, tag `Cooldown.Strike`, `Strike` active; the dummy still at Health 100.
+- `hit`: the dummy at Health 85, `Strike` no longer active.
+- `on-cooldown`: a second press does nothing; Mana stays 80.
+- `walked-away`: the cooldown has ended.
+- `out-of-range`: the cast commits (Mana 60) but the dummy is out of range and keeps Health 85.
+
 Use `?paused=1` for browser playtests so that `advance` steps physics exactly.
 
 ## Determinism
@@ -144,11 +174,14 @@ Use `?paused=1` for browser playtests so that `advance` steps physics exactly.
 pnpm -s conformance
 ```
 
-It runs the three corpora shipped in `@ugas/spec` and prints a scoreboard per series:
+It runs the three corpora shipped in `@ugas/spec`, plus the vendored engine corpus, and prints a scoreboard per series:
 
 - schema (`conformance`): the loader's validator must accept every `valid/` file and reject every `invalid/` file. This one is gating.
 - core (`core-conformance`): run through the adapter in `packages/runtime/conformance/adapter.ts`. All 87 scenarios pass, including the 16 that build their controller from a genre pack (`conformance/pack.ts`). A test also runs the corpus at four update step sizes and expects the same results (`conformance/step-size.test.ts`).
-- behaviour (`behavioral-conformance`): async activation, prediction and RNG. All 90 scenarios are `unsupported`.
+- engine (series E: several controllers, source and target, ability activation): 7/7 pass. The pinned package does not ship it, so it is vendored from spec `main` at `09112fa` (`conformance/vendor/engine/VENDORED.md`). The folder goes at the pin bump.
+- behaviour (`behavioral-conformance`): async validation, prediction and RNG are not implemented. All 90 scenarios are `unsupported`.
+
+All supported scenarios run at four update step sizes.
 
 `baseline.json` lists the core and behaviour scenarios expected to pass. The run fails on a regression or on a pass that is not listed, so the list only grows. The last line reads `baseline: ok`.
 
@@ -161,6 +194,9 @@ What the harness does not do: it does not run the official Python runners. It wr
 The runtime throws, naming the field, instead of ignoring what it cannot model (`src/gc/effects.ts`, `normalizeEffect`; `src/gc/from-config.ts`):
 
 - effect fields `Executions`, `Area`, `GrantedAbilities`, and any unknown field;
+- a grant of an ability with an extension task type (§10.7) or `AsyncValidation.Required` (§8.8);
+- a cooldown effect that is not durational or grants no `Cooldown.*` tag (§8.3);
+- an `OnTap` or `OnDoubleTap` action on a granted `InputID`, at world creation;
 - magnitude types other than `ScalableFloat` and `AttributeBased` on a modifier, such as `SetByCaller` and `CustomCalculation`;
 - a `ScalableFloat` with a `Curve`, or any field beyond `Value`;
 - an `AttributeBased` `Period`;
@@ -184,6 +220,13 @@ Where the spec leaves room, the runtime does this:
 - Within one region evaluation, all applications run before all removals.
 - Startup (§18.2): `AttributeOverrides` are applied as Base Values before the configuration's `ActiveEffects`.
 - Everything evaluated at application (§9.4.2: a `Duration`, a `Snapshot` magnitude) is evaluated when the application is made. A queued `RunInSequence` instance keeps those values; only its clocks wait for it to start.
+- Ability `Level` is kept but unused: there is no curve format.
+- A `WaitDelay` of 0 completes at once.
+- A `WaitAny` child must be a wait or a presentation task.
+- Commit tests cost and cooldown before applying either.
+- `CancelAbility` cancels every active attempt of the grant.
+- Ties in spatial queries break by creation order, which is placement order in a scene.
+- An owner without an anchor affects nobody. With `MaxRange` absent or 0, no distance is measured.
 - Generated effects have names in angle brackets, which no entity can use: `<OwnedTags>`, `<StartupTags>`, `<Region NAME GrantedTags>`.
 
 ## Versions
@@ -196,25 +239,24 @@ All pins live in the `catalog:` of `pnpm-workspace.yaml`, with an override forci
 
 - Scene `Extends` is ignored.
 - Placements with `Enabled: false` are skipped.
-- Effects are only self-applied, so `Source` and `Target` in an `AttributeBased` magnitude read the same controller. There is no instigator and no effect level.
+- There is no effect level.
+- Input buffering, modifiers on Digital actions, `ConsumeInput`, rebinding and more than one local player are not implemented.
 - The headless host has no gravity and no collisions.
 - The mover is the only movement. Bodies pushed by the player keep sliding for a while; there is no damping.
 - The viewer bundle is one large chunk (about 3.5 MB); Vite warns on build.
 
 ## Spec status
 
-The pin stays on the latest released `@ugas/spec` (1.0.0-draft.16). Spec fixes land upstream between releases. ugas-js already follows these answers, all merged on `jbltx/ugas` main and not released yet:
+`1.0.0-draft.17` is released on GitHub. It includes [jbltx/ugas#161](https://github.com/jbltx/ugas/pull/161), [jbltx/ugas#162](https://github.com/jbltx/ugas/pull/162) and [jbltx/ugas#164](https://github.com/jbltx/ugas/pull/164) to [jbltx/ugas#174](https://github.com/jbltx/ugas/pull/174). `@ugas/spec` on npm is still draft.16, so the pin stays.
 
-- Keyboard names for §11.4: [jbltx/ugas#162](https://github.com/jbltx/ugas/pull/162).
-- Capsule regions (§17.4): `P0` and `P1` are offsets from `Origin`. [jbltx/ugas#161](https://github.com/jbltx/ugas/pull/161).
-- Base Values are not clamped at construction, and a queued instance is ordered from when it starts running: [jbltx/ugas#164](https://github.com/jbltx/ugas/pull/164).
-- Skipped modifiers, rejected applications, evaluation of a queued application when it is made, `AttributeOverrides` on an unregistered attribute as a load error, and the arena example registering Health: [jbltx/ugas#165](https://github.com/jbltx/ugas/pull/165).
-- Startup order (§18.2), a shape's surface is inside, entries before exits in one region evaluation, and region filters test every tag held: [jbltx/ugas#166](https://github.com/jbltx/ugas/pull/166).
-- A cost that cannot be worked out is not affordable (§8.3): the cost check answers false, without throwing, for a cost modifier on an unregistered attribute or a magnitude it cannot evaluate. And two regions, or a region and an ability, applying the same `RunInMerge` effect share one instance, so the first exit removes it for both; regions that can overlap should use `RunInParallel`. [jbltx/ugas#170](https://github.com/jbltx/ugas/pull/170).
+Until the pin moves:
 
-The core corpus on spec main has 91 scenarios (the pinned package has 87). All 91 pass when run from a spec checkout; the baseline follows the pinned package.
+- The engine corpus is vendored.
+- `Team` and `PlayerIndex` are not read from game data, because the pinned schema rejects them. Teams exist only in code and scenarios. The controlled instance is still found by the `Faction.Player` convention.
+- The arena fireball cannot be cast; the castable version is in draft.17. This is why `games/duel` exists.
+- Our arena copy predates the upstream fix of the example. Re-copy it at the pin bump. Draft.17 also removes the standalone `attribute` entity type ([jbltx/ugas#169](https://github.com/jbltx/ugas/pull/169)), which makes `games/arena/entities/mana_attribute.yaml` invalid; the re-copy covers it.
 
-Still open:
+Open and not followed yet:
 
-- Our arena copy predates the upstream fix of the example. Re-copy it at the next pin bump. The next draft also removes the standalone `attribute` entity type ([jbltx/ugas#169](https://github.com/jbltx/ugas/pull/169)), which makes `games/arena/entities/mana_attribute.yaml` invalid; the re-copy covers it.
-- Series E (`conformance/engine` on spec main: several controllers, source and target, ability activation) is not run. It needs abilities and cross-controller applications.
+- [jbltx/ugas#175](https://github.com/jbltx/ugas/pull/175): a grant never blocks its own attempts, a bad cost or cooldown is refused at grant, `WaitAny` children.
+- [jbltx/ugas#177](https://github.com/jbltx/ugas/pull/177): the GC identifier is creation order, which is what this runtime does.

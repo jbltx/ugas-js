@@ -1,6 +1,6 @@
 import type { Entity, Game } from './game.ts';
 import { AnchorStore } from './anchors.ts';
-import { moveKeys, RawInput, type MoveKeys } from './input.ts';
+import { InputRouter, moveKeys, RawInput, type MoveKeys } from './input.ts';
 import type { ViewerPort } from './port.ts';
 import { containsPoint, type RegionShape } from './region-geometry.ts';
 import {
@@ -12,7 +12,7 @@ import {
   type SpawnPointSnapshot,
   type Vec3,
 } from './snapshot.ts';
-import { GameplayController, type EffectHandle } from './gc/controller.ts';
+import { ControllerGroup, GameplayController, type EffectHandle } from './gc/controller.ts';
 import type { EffectDefinition } from './gc/effects.ts';
 import { controllerFromConfig } from './gc/from-config.ts';
 
@@ -72,6 +72,15 @@ function regionShape(r: Entity, where: string): RegionShape {
   }
 }
 
+/**
+ * A placement's `Team` (§17.2, §18.2), replacing its configuration's. The pinned schema has
+ * neither field yet, so no team is read from game data: every placement has none (Neutral to all).
+ * When the schema gains `Team`, read it here.
+ */
+function placementTeam(_placement: Entity): string | undefined {
+  return undefined;
+}
+
 /** Load a scene (§18.3: regions, then placements in declaration order, then spawn points). */
 export function createWorld(game: Game, sceneName?: string): World {
   const scenes = game.byType.scene ?? {};
@@ -108,7 +117,11 @@ export function createWorld(game: Game, sceneName?: string): World {
     };
   });
 
-  // 2. Placements, in declaration order, each with its controller and startup state (§18.2).
+  // 2. Placements, in declaration order, each with its controller and startup state (§18.2). All
+  // their controllers share one group: one clock and order of events (§9.3 rule 4), and the
+  // candidates of each other's spatial queries (§17.2). Anchors are the poses the world stores.
+  const group = new ControllerGroup();
+  const anchors = new AnchorStore();
   const instances: Instance[] = [];
   const byId = new Map<string, Instance>();
   let hasControlled = false;
@@ -127,7 +140,10 @@ export function createWorld(game: Game, sceneName?: string): World {
         throw new Error(`${where} ("${id}"): AttributeOverrides names attribute "${attr}", which controller "${p.Controller}" does not register`);
       }
     }
-    const gc = controllerFromConfig(game, p.Controller, { baseValues: overrides });
+    const gc = controllerFromConfig(game, p.Controller, {
+      baseValues: overrides, group, team: placementTeam(p),
+      anchor: () => anchors.get(id)?.position ?? p.Position ?? null,
+    });
     // StartupTags: one generated Infinite effect, separate from the OwnedTags one.
     if (p.StartupTags?.length) gc.applyEffect(tagsEffect(STARTUP_TAGS_EFFECT, p.StartupTags));
     // StartupEffects, in listed order.
@@ -165,8 +181,44 @@ export function createWorld(game: Game, sceneName?: string): World {
   freeze(spawnPoints);
 
   const keys: MoveKeys = moveKeys(game);
-  const anchors = new AnchorStore();
   const input = new RawInput();
+  // Input to abilities (§11). Only the controlled instance receives input (§11.9 rule 4); the
+  // controlled one is the convention above (first placement with Faction.Player), one local player.
+  const router = new InputRouter(game);
+  for (const inst of instances) {
+    for (const g of inst.gc.grantedAbilities()) {
+      const trigger = g.inputId === undefined ? undefined : router.actions.get(g.inputId)?.trigger;
+      if (trigger && InputRouter.UNSUPPORTED.includes(trigger)) {
+        throw new Error(`Instance "${inst.id}": ability ${g.ability} is bound to action "${g.inputId}", whose TriggerBehavior ${trigger} is not implemented`);
+      }
+    }
+  }
+  const controlledInst = instances.find((i) => i.controlled);
+  const activeSetsOf = (inst: Instance | undefined) =>
+    inst ? router.activeSets((t) => inst.gc.allTagCount(t) > 0) : [];
+  /** Raw input changes since the last advance, in call order; processed at the next instant. */
+  let pending: [string, number][] = [];
+
+  /**
+   * Routes the recorded input at the current instant, as outside calls (§11.9): each trigger
+   * attempts, in grant order and with no target, every grant of the controlled instance whose
+   * InputID is the action's Name; held changes go to setInputHeld (WaitInputRelease).
+   */
+  function processInput(): void {
+    const changes = pending;
+    pending = [];
+    const inst = controlledInst;
+    if (!inst) return;
+    router.process(changes, () => activeSetsOf(inst), (edge) => {
+      if (edge.kind === 'held') {
+        inst.gc.setInputHeld(edge.action, edge.held);
+        return;
+      }
+      for (const g of inst.gc.grantedAbilities()) {
+        if (g.inputId === edge.action) inst.gc.tryActivateAbility(g.handle);
+      }
+    });
+  }
   const listeners = new Set<() => void>();
   let tick = 0;
   let time = 0;
@@ -222,7 +274,7 @@ export function createWorld(game: Game, sceneName?: string): World {
   // Load at t = 0: regions exist before placements, so instances spawned inside get their effects
   // on the first evaluation, before the first snapshot.
   evaluateRegions();
-  for (const inst of instances) inst.gc.flush();
+  group.flush();
 
   function build(): Snapshot {
     const move = input.move(keys);
@@ -252,6 +304,9 @@ export function createWorld(game: Game, sceneName?: string): World {
         regions: regionList.filter((r) => r.members.has(inst.id)).map((r) => r.name),
         controlled: inst.controlled,
         intent,
+        abilities: gc.grantedAbilities().map((g) => ({
+          ability: g.ability, level: g.level, ...(g.inputId !== undefined && { inputId: g.inputId }), active: g.active,
+        })),
       };
     });
     return freeze({
@@ -262,6 +317,7 @@ export function createWorld(game: Game, sceneName?: string): World {
       regions: regionSnapshots,
       spawnPoints,
       actions: { Move: move },
+      actionSets: activeSetsOf(controlledInst).map((s) => s.name),
     });
   }
 
@@ -285,10 +341,12 @@ export function createWorld(game: Game, sceneName?: string): World {
       tick += 1;
       time += dt;
       // The host rule at one instant: every controller up to t, then region applications and
-      // removals at t, then the events due at t.
-      for (const inst of instances) inst.gc.advanceUntil(time);
+      // removals at t, then the events due at t. Input recorded since the last tick is routed at
+      // t, after the controllers reach t and before the regions.
+      group.advanceUntil(time);
+      processInput();
       evaluateRegions();
-      for (const inst of instances) inst.gc.flush();
+      group.flush();
       snapshot = null;
       for (const l of [...listeners]) l();
     },
@@ -299,6 +357,7 @@ export function createWorld(game: Game, sceneName?: string): World {
     },
     setRawInput(name, value) {
       input.set(name, value);
+      pending.push([name, value]);
       snapshot = null;
     },
   };

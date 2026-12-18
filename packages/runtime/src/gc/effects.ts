@@ -11,7 +11,7 @@ export type ExecutionPolicy = 'RunInParallel' | 'RunInSequence' | 'RunInMerge';
 export interface AttributeBasedMagnitude {
   type: 'AttributeBased';
   backingAttribute: string;
-  /** Which GC the backing attribute is read from. This runtime applies effects to their own controller only, so both read it. */
+  /** Which GC the backing attribute is read from: `Source` the instigator (default), `Target` the GC the effect is on. */
   source: 'Source' | 'Target';
   coefficient: number;
   preMultiplyAdditive: number;

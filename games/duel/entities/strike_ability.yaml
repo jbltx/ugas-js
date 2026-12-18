@@ -1,0 +1,20 @@
+# Strike: a short melee hit on the nearest other controller within 3 units, 0.3 s after the press.
+
+$schema: https://ugas.jbltx.com/v1.0.0-draft.16/schemas/gameplay_ability.json
+Name: StrikeAbility
+Tags:
+  AbilityTags:
+    - Ability.Melee.Strike
+Cost: StrikeManaCost
+Cooldown: StrikeCooldown
+Tasks:
+  - Type: WaitDelay
+    Params:
+      Duration: 0.3
+  - Type: ApplyEffectToTarget
+    Params:
+      EffectClass: StrikeDamage
+      Affiliation: ExcludeSelf
+      MaxRange: 3
+Metadata:
+  DisplayName: Strike

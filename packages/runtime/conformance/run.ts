@@ -17,10 +17,13 @@ export interface Report {
   schema: SchemaResult[];
   core: CaseResult[];
   behavior: CaseResult[];
+  /** Series E, from the vendored engine corpus. */
+  engine: CaseResult[];
   observedCore: Record<string, CoreObservation[]>;
+  observedEngine: Record<string, CoreObservation[]>;
   observedBehavior: Record<string, BehaviorObservation[]>;
 }
-export interface Baseline { core: string[]; behavior: string[] }
+export interface Baseline { core: string[]; behavior: string[]; engine: string[] }
 
 const readJson = (path: string): unknown => JSON.parse(readFileSync(fileUrl(path), 'utf8'));
 
@@ -28,6 +31,13 @@ export const loadCore = (): CoreScenario[] =>
   files({ kind: 'core-conformance' }).map((r) => readJson(r.path) as CoreScenario);
 export const loadBehavior = (): BehaviorFixture[] =>
   files({ kind: 'behavioral-conformance' }).map((r) => readJson(r.path) as BehaviorFixture);
+
+/** The engine corpus (series E), vendored from the spec's main branch until a release ships it (vendor/engine/VENDORED.md). */
+export function loadEngine(): CoreScenario[] {
+  const dir = new URL('./vendor/engine/', import.meta.url);
+  const manifest = JSON.parse(readFileSync(new URL('manifest.json', dir), 'utf8')) as { scenarios: string[] };
+  return manifest.scenarios.map((id) => JSON.parse(readFileSync(new URL(`${id}.json`, dir), 'utf8')) as CoreScenario);
+}
 
 export function loadBaseline(): Baseline {
   return JSON.parse(readFileSync(new URL('./baseline.json', import.meta.url), 'utf8')) as Baseline;
@@ -59,7 +69,9 @@ export function runAll(adapter: ConformanceAdapter = defaultAdapter): Report {
   const observedBehavior: Record<string, BehaviorObservation[]> = {};
   const core = loadCore().map((s) => judge(s, (x) => adapter.core(x), compareCore, observedCore));
   const behavior = loadBehavior().map((f) => judge(f, (x) => adapter.behavior(x), compareBehavior, observedBehavior));
-  return { schema, core, behavior, observedCore, observedBehavior };
+  const observedEngine: Record<string, CoreObservation[]> = {};
+  const engine = loadEngine().map((s) => judge(s, (x) => adapter.core(x), compareCore, observedEngine));
+  return { schema, core, behavior, engine, observedCore, observedBehavior, observedEngine };
 }
 
 export const passing = (results: CaseResult[]): string[] =>
@@ -68,7 +80,7 @@ export const passing = (results: CaseResult[]): string[] =>
 /** Differences between the passing sets and the baseline; empty means as expected. */
 export function baselineDiff(report: Report, baseline: Baseline): string[] {
   const out: string[] = [];
-  for (const key of ['core', 'behavior'] as const) {
+  for (const key of ['core', 'behavior', 'engine'] as const) {
     const now = new Set(passing(report[key]));
     const want = new Set(baseline[key]);
     for (const id of want) if (!now.has(id)) out.push(`${key}: ${id} regressed (listed in baseline.json, no longer passes)`);
@@ -105,16 +117,18 @@ function main(): number {
       `${rejected.filter((s) => s.ok).length}/${rejected.length} invalid rejected`,
     ...table('core conformance', report.core),
     ...table('behaviour conformance', report.behavior),
+    ...table('engine conformance (vendored, spec main 09112fa)', report.engine),
   ];
-  for (const r of [...report.core, ...report.behavior].filter((x) => x.status === 'fail'))
+  for (const r of [...report.core, ...report.behavior, ...report.engine].filter((x) => x.status === 'fail'))
     lines.push(`FAIL ${r.id}`, ...r.problems.map((p) => `  ${p}`));
 
   const outDir = new URL('./out/', import.meta.url);
   mkdirSync(outDir, { recursive: true });
   writeFileSync(new URL('observed-core.json', outDir), JSON.stringify(report.observedCore, null, 2) + '\n');
   writeFileSync(new URL('observed-behavior.json', outDir), JSON.stringify(report.observedBehavior, null, 2) + '\n');
+  writeFileSync(new URL('observed-engine.json', outDir), JSON.stringify(report.observedEngine, null, 2) + '\n');
   lines.push(
-    `wrote ${fileURLToPath(outDir)}observed-{core,behavior}.json (supported scenarios only; ` +
+    `wrote ${fileURLToPath(outDir)}observed-{core,behavior,engine}.json (supported scenarios only; ` +
       `the official runners' --results needs every scenario, so they pass only once all are supported)`,
   );
 

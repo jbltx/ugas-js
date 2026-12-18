@@ -1,7 +1,7 @@
 // A Gameplay Controller created from a `gameplay_controller` configuration (§4.3, §4.6, §6.2).
 import type { Entity, Game } from '../game.ts';
 import type { AttributeDefinition } from './attributes.ts';
-import { GameplayController } from './controller.ts';
+import { GameplayController, type ControllerOptions } from './controller.ts';
 
 export interface ControllerFromConfigOptions {
   /** Base Values applied after the configuration's own. */
@@ -13,8 +13,16 @@ export interface ControllerFromConfigOptions {
    * Without it, the game's `gameplay_effect` entities are looked up by `Name` when first applied.
    */
   effects?: readonly unknown[];
+  /** Looks up an effect missing from `effects` (used with `effects`; without `effects` the game's own are looked up). */
+  resolveEffect?: (name: string) => unknown;
+  /** Default true: grant the configuration's `GrantedAbilities`, in declared order, with their `Level` and `InputID`. */
+  grantAbilities?: boolean;
   /** Restrict the controller to these attributes. A bound on a dropped attribute throws. */
   attributes?: readonly string[];
+  /** Passed to the controller: its group, anchor and `Team` (§9.3 rule 4, §17.1, §17.2). */
+  group?: ControllerOptions['group'];
+  anchor?: ControllerOptions['anchor'];
+  team?: string;
 }
 
 const isObj = (v: unknown): v is Entity => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -26,7 +34,10 @@ const isObj = (v: unknown): v is Entity => typeof v === 'object' && v !== null &
  *    `Clamping`;
  * 2. its `OwnedTags` are one grant of a generated Infinite effect (§9.7);
  * 3. its `ActiveEffects` are applied at t = 0, in declared order (§4.6: only `EffectClass`; a
- *    `Level` changes nothing since curves are not supported; snapshot fields are ignored).
+ *    `Level` changes nothing since curves are not supported; snapshot fields are ignored);
+ * 4. its `GrantedAbilities` are granted in declared order, keeping `Level` and `InputID` on the
+ *    grant; the game's `gameplay_ability` entities are looked up by `AbilityClass`. An ability this
+ *    runtime cannot express (an extension task type, §10.7) throws.
  * Throws on anything it cannot resolve, naming the configuration.
  */
 export function controllerFromConfig(game: Game, controllerName: string, options: ControllerFromConfigOptions = {}): GameplayController {
@@ -89,13 +100,34 @@ export function controllerFromConfig(game: Game, controllerName: string, options
   if (!Array.isArray(ownedTags) || !ownedTags.every((t) => typeof t === 'string')) return fail('OwnedTags must be a list of tags');
 
   const effects = game.byType.gameplay_effect ?? {};
+  const abilities = game.byType.gameplay_ability ?? {};
   const gc = new GameplayController({
     attributes: list,
     ownedTags,
     ...(options.effects
-      ? { effects: options.effects }
+      ? { effects: options.effects, ...(options.resolveEffect && { resolveEffect: options.resolveEffect }) }
       : { resolveEffect: (name: string) => (Object.hasOwn(effects, name) ? effects[name] : undefined) }),
+    resolveAbility: (name: string) => (Object.hasOwn(abilities, name) ? abilities[name] : undefined),
+    ...(options.group && { group: options.group }),
+    ...(options.anchor && { anchor: options.anchor }),
+    ...(options.team !== undefined && { team: options.team }),
   });
+
+  if (options.grantAbilities ?? true) {
+    const granted: unknown = config.GrantedAbilities ?? [];
+    if (!Array.isArray(granted)) return fail('GrantedAbilities must be a list');
+    granted.forEach((entry: unknown, i) => {
+      if (!isObj(entry) || typeof entry.AbilityClass !== 'string') return fail(`GrantedAbilities[${i}] names no AbilityClass`);
+      const level = entry.Level ?? 1;
+      if (typeof level !== 'number' || !Number.isFinite(level)) fail(`GrantedAbilities[${i}].Level must be a number`);
+      if (entry.InputID !== undefined && typeof entry.InputID !== 'string') fail(`GrantedAbilities[${i}].InputID must be a string`);
+      try {
+        gc.grantAbility(entry.AbilityClass, { level: level as number, ...(entry.InputID !== undefined && { inputId: entry.InputID as string }) });
+      } catch (e) {
+        fail(`GrantedAbilities[${i}] (${entry.AbilityClass}): ${e instanceof Error ? e.message : String(e)}`);
+      }
+    });
+  }
 
   if (options.startupEffects ?? true) {
     const startup: unknown = config.ActiveEffects ?? [];

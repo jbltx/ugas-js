@@ -5,7 +5,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { fileUrl } from '@ugas/spec';
 import { loadGame, type Entity, type Game } from '../src/game.ts';
-import type { GameplayController } from '../src/gc/controller.ts';
+import type { ControllerOptions, GameplayController } from '../src/gc/controller.ts';
 import { controllerFromConfig } from '../src/gc/from-config.ts';
 import type { CoreScenario } from './adapter.ts';
 
@@ -46,14 +46,20 @@ export function loadPack(name: string): Game {
   return game;
 }
 
-/** Builds the scenario's controller from its pack, applying the README's rules. Throws on what the reference adapter refuses. */
-export function packController(s: CoreScenario): GameplayController {
-  const spec = s.pack as unknown as PackSpec;
+/** What the driver gives a controller it creates: its group, anchor and `team` (engine part "Several controllers"). */
+export type PackPlacement = Pick<ControllerOptions, 'group' | 'anchor' | 'team'>;
+
+/**
+ * Builds one of the scenario's controllers from its pack, applying the README's rules: the single
+ * `pack` controller, or one `pack.controllers` entry given as `spec`. Throws on what the reference
+ * adapter refuses.
+ */
+export function packController(s: CoreScenario, spec: PackSpec = s.pack as unknown as PackSpec, placement: PackPlacement = {}): GameplayController {
   const where = `${s.id}: pack ${JSON.stringify(spec.name)}`;
   const fail = (why: string): never => {
     throw new Error(`${where}: ${why}`);
   };
-  const game = loadPack(spec.name);
+  const game = loadPack(s.pack!.name);
   const config = game.byType.gameplay_controller?.[spec.controller] ?? fail(`no controller named ${JSON.stringify(spec.controller)}`);
   const startupEffects = spec.startup_effects ?? true;
   const options = {
@@ -63,7 +69,7 @@ export function packController(s: CoreScenario): GameplayController {
 
   // The attributes in scope, with their bounds and Base Values, from the runtime itself (it also
   // checks that a restriction is closed).
-  const probe = controllerFromConfig(game, spec.controller, { ...options, startupEffects: false, effects: [] });
+  const probe = controllerFromConfig(game, spec.controller, { ...options, startupEffects: false, grantAbilities: false, effects: [] });
   const scope = new Set(probe.attributeNames);
 
   const used = new Set<string>();
@@ -72,7 +78,7 @@ export function packController(s: CoreScenario): GameplayController {
       if (typeof entry?.EffectClass !== 'string') fail(`startup effect entry ${JSON.stringify(entry)} names no EffectClass`);
       used.add(entry.EffectClass);
     }
-  for (const e of s.timeline) used.add(e.apply);
+  for (const e of s.timeline) if (e.apply !== undefined) used.add(e.apply);
   for (const e of s.expect) if (e.check === 'affordable') used.add(e.cost);
 
   const effects = [...used].sort().map((name) => {
@@ -88,9 +94,10 @@ export function packController(s: CoreScenario): GameplayController {
   });
 
   // The README accepts an AttributeBased magnitude only when it is constant for the whole
-  // scenario. The runtime still evaluates it; this only refuses what the corpus cannot pin.
+  // scenario. The runtime still evaluates it; this only refuses what the corpus cannot pin. It is a
+  // limit of the reference adapter, so it does not apply to series E (README, "Engine parts").
   const written = new Set(effects.flatMap((e) => (e.Modifiers as Entity[]).map((m) => m.Attribute as string)));
-  for (const e of effects)
+  for (const e of s.series === 'E' ? [] : effects)
     for (const m of e.Modifiers as Entity[]) {
       const mag = m.Magnitude;
       if (typeof mag !== 'object' || mag === null || mag.Type !== 'AttributeBased') continue;
@@ -105,7 +112,14 @@ export function packController(s: CoreScenario): GameplayController {
         fail(`${at}: backing attribute ${JSON.stringify(mag.BackingAttribute)} has an attribute-referenced bound`);
     }
 
-  return controllerFromConfig(game, spec.controller, { ...options, startupEffects, effects });
+  // An ability's cost, cooldown and task effects (series E, "Ability activation") are the pack's
+  // own entities, looked up when first applied: the runtime throws only on what it applies.
+  const effectDocs = game.byType.gameplay_effect ?? {};
+  const activates = s.timeline.some((e) => e.activate !== undefined);
+  return controllerFromConfig(game, spec.controller, {
+    ...options, ...placement, startupEffects, effects,
+    ...(activates && { resolveEffect: (name: string) => (Object.hasOwn(effectDocs, name) ? effectDocs[name] : undefined) }),
+  });
 }
 
 /** The `Clamping` of an attribute, from the registered set that declares it. */

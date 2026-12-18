@@ -26,8 +26,16 @@ export interface PipelineModifier extends ResolvedModifier {
   priority: number;
 }
 
+/**
+ * A modifier of one application, bound to the controller its `AttributeBased` magnitude reads (§9.4.2):
+ * `from` is that controller's attributes, absent when it is the controller the effect is on.
+ */
+export interface BoundModifier extends EffectModifier {
+  from?: Attributes;
+}
+
 /** A Current-Value modifier of an active instance; an `AttributeBased` magnitude here is live (§9.4.2). */
-interface ActiveModifier extends EffectModifier {
+interface ActiveModifier extends BoundModifier {
   owner: number;
   priority: number;
 }
@@ -96,13 +104,14 @@ export class Attributes {
   /**
    * The clamped Current Value (§5.3); an attribute-referenced bound is the referenced clamped
    * Current Value (§5.4). A live `AttributeBased` modifier reads its backing attribute's Current
-   * Value now, so the value follows the backing attribute (§9.4.2).
+   * Value now, on the controller it reads, so the value follows the backing attribute (§9.4.2),
+   * also when that attribute is on another controller.
    */
   current(name: string): number {
     const s = this.get(name);
     const resolved = s.modifiers.map((m): PipelineModifier => typeof m.magnitude === 'number'
       ? (m as PipelineModifier)
-      : { ...m, magnitude: evaluateAttributeBased(m.magnitude, this.current(m.magnitude.backingAttribute)) });
+      : { ...m, magnitude: evaluateAttributeBased(m.magnitude, (m.from ?? this).current(m.magnitude.backingAttribute)) });
     return applyBounds(pipeline(s.base, resolved), this.bound(s.min), this.bound(s.max));
   }
 
@@ -113,18 +122,19 @@ export class Attributes {
 
   /**
    * Adds the Current-Value modifiers of one effect instance. An `AttributeBased` magnitude stays
-   * live. Throws, adding nothing, when a live magnitude would close a dependency cycle with other
-   * live magnitudes or attribute-referenced bounds (§9.4.2), or names an unknown attribute.
+   * live, read from `from` when the modifier has one. Throws, adding nothing, when a live magnitude
+   * would close a dependency cycle with other live magnitudes or attribute-referenced bounds
+   * (§9.4.2), on this controller or through others, or names an unknown attribute.
    */
-  addModifiers(owner: number, modifiers: readonly EffectModifier[], priority: number): void {
+  addModifiers(owner: number, modifiers: readonly BoundModifier[], priority: number): void {
     for (const m of modifiers) {
       this.get(m.attribute);
-      if (typeof m.magnitude !== 'number') this.get(m.magnitude.backingAttribute);
+      if (typeof m.magnitude !== 'number') (m.from ?? this).get(m.magnitude.backingAttribute);
     }
     for (const m of modifiers) this.get(m.attribute).modifiers.push({ ...m, owner, priority });
     if (!modifiers.some((m) => typeof m.magnitude !== 'number')) return;
     try {
-      for (const m of modifiers) this.dependencies(m.attribute);
+      for (const m of modifiers) this.checkCycle(m.attribute);
     } catch (e) {
       this.removeModifiers(owner);
       throw e;
@@ -166,13 +176,27 @@ export class Attributes {
     }
   }
 
-  /** Every attribute `name`'s bounds and live magnitudes reach, transitively. Throws on a cycle. */
+  /** Throws when the attributes `name` reads, on any controller, lead back to an attribute already on the path. */
+  private checkCycle(name: string, path: [Attributes, string][] = []): void {
+    if (path.some(([a, n]) => a === this && n === name))
+      throw new Error(`circular attribute dependency (bounds or live AttributeBased magnitudes) ${[...path.map(([, n]) => n), name].join(' -> ')}`);
+    const s = this.get(name);
+    const next = path.concat([[this, name]]);
+    for (const b of [s.min, s.max]) if (typeof b === 'string') this.checkCycle(b, next);
+    for (const m of s.modifiers)
+      if (typeof m.magnitude !== 'number') (m.from ?? this).checkCycle(m.magnitude.backingAttribute, next);
+  }
+
+  /**
+   * Every attribute of this controller that `name`'s bounds and live magnitudes reach, transitively
+   * (a magnitude read from another controller is not followed). Throws on a cycle.
+   */
   private dependencies(name: string, path: string[] = []): Set<string> {
     if (path.includes(name))
       throw new Error(`circular attribute dependency (bounds or live AttributeBased magnitudes) ${[...path, name].join(' -> ')}`);
     const out = new Set<string>();
     const s = this.get(name);
-    const live = s.modifiers.flatMap((m) => (typeof m.magnitude === 'number' ? [] : [m.magnitude.backingAttribute]));
+    const live = s.modifiers.flatMap((m) => (typeof m.magnitude === 'number' || m.from ? [] : [m.magnitude.backingAttribute]));
     for (const ref of [s.min, s.max, ...live]) {
       if (typeof ref !== 'string') continue;
       out.add(ref);

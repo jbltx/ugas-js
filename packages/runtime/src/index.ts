@@ -24,3 +24,20 @@ export {
 } from './gc/effects.ts';
 export type { PipelineModifier } from './gc/attributes.ts';
 export { controllerFromConfig, type ControllerFromConfigOptions } from './gc/from-config.ts';
+export { advanceAllUntil, flushAll } from './gc/clock.ts';
+export type { ApplyOptions } from './gc/controller.ts';
+export type { BoundModifier } from './gc/attributes.ts';
+export {
+  activationOwnedTagsEffect, normalizeAbility,
+  type AbilityDefinition, type AbilityHandle, type ActivationCheck, type ActivationResult, type Affiliation,
+  type AttemptId, type GrantedAbility, type GrantOptions, type TargetFilter, type TaskDefinition,
+} from './gc/abilities.ts';
+export { ControllerGroup, defaultTeamModel } from './gc/controller.ts';
+export type { Relation, TeamModel } from './gc/controller.ts';
+export { distance, nearest, overlapSphere, passesFilter, withinRange } from './gc/spatial.ts';
+export type { SpatialFilter } from './gc/spatial.ts';
+export type { AbilitySnapshot } from './snapshot.ts';
+export {
+  InputRouter,
+  type ActionDefinition, type ActionEdge, type ActionSetDefinition, type TriggerBehavior,
+} from './input.ts';

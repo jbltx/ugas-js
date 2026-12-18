@@ -1,7 +1,11 @@
 // The Gameplay Controller (§4): one owner of attributes, tags and active effects, and its clock.
-import { Attributes, type AttributeDefinition, type ResolvedModifier } from './attributes.ts';
-import { evaluateAttributeBased, normalizeEffect, type EffectDefinition, type EffectModifier } from './effects.ts';
+import { Attributes, type AttributeDefinition, type BoundModifier, type ResolvedModifier } from './attributes.ts';
+import { evaluateAttributeBased, normalizeEffect, type AttributeBasedMagnitude, type EffectDefinition, type EffectModifier } from './effects.ts';
 import { TagContainer } from './tags.ts';
+import {
+  AbilitySystem, normalizeAbility,
+  type AbilityDefinition, type AbilityHandle, type ActivationResult, type GrantedAbility, type GrantOptions,
+} from './abilities.ts';
 
 /**
  * Time resolution (§9.3 rule 7). Two due times are the same instant when they differ by at most
@@ -34,6 +38,15 @@ export interface ApplyResult {
   handle: EffectHandle | null;
 }
 
+export interface ApplyOptions {
+  /**
+   * The instigator (§9.9 `InstigatorGC`): the controller an `AttributeBased` magnitude with
+   * `Source: Source` reads (§9.4.2). Default: the target itself, as for a self-applied effect or
+   * one without an instigator (a region's, §17.4). Its clock must be at the target's time.
+   */
+  source?: GameplayController;
+}
+
 export interface ControllerOptions {
   attributes: readonly AttributeDefinition[];
   /** Effect definitions by `Name`, in entity-schema form or already normalised. */
@@ -46,6 +59,107 @@ export interface ControllerOptions {
   resolveEffect?: (name: string) => unknown;
   /** The controller's `OwnedTags`: one grant of a generated Infinite effect applied at t = 0 (§9.7). */
   ownedTags?: readonly string[];
+  /** Ability definitions by `Name`, in entity-schema form or already normalised (§8.7). */
+  abilities?: readonly unknown[];
+  /** Looks up an ability by `Name` that is not in `abilities`; normalised on first grant. */
+  resolveAbility?: (name: string) => unknown;
+  /**
+   * The group the controller is created into: controllers that can affect one another share one
+   * clock and one order of events (§9.3 rule 4), and spatial queries run over a group's members
+   * (§17.2). Default: a new group of its own.
+   */
+  group?: ControllerGroup;
+  /**
+   * The controller's spatial anchor position (§17.1), or a function read each time a query is
+   * evaluated, so it can follow an Avatar. Absent, or a function returning undefined or null: the
+   * controller is non-spatial and no spatial query returns it.
+   */
+  anchor?: Vec3 | (() => Vec3 | null | undefined);
+  /** The controller's `Team` (§17.2 team model): a non-empty string, fixed for its lifetime. */
+  team?: string;
+}
+
+/** A position in engine units (§17.1); the frame is the host's. */
+export type Vec3 = readonly [number, number, number];
+
+/** What a team model answers for two different controllers (§17.2). */
+export type Relation = 'Allied' | 'Hostile' | 'Neutral';
+/** A team model (§17.2, replaceable through the §15.5 seam). Only consulted for two different controllers. */
+export type TeamModel = (a: GameplayController, b: GameplayController) => Relation;
+
+/**
+ * The default team model (§17.2 "Team model"): Allied when both have a `Team` and they are equal,
+ * Hostile when both have one and they differ, Neutral when at least one has none.
+ */
+export const defaultTeamModel: TeamModel = (a, b) =>
+  a.team === undefined || b.team === undefined ? 'Neutral' : a.team === b.team ? 'Allied' : 'Hostile';
+
+/**
+ * Controllers that share one clock (§9.3 rule 4). Members are kept in creation order, which is
+ * also their identifier for deterministic tie-breaks (§17.2 rule 3). Every effect instance and
+ * every wait of every member takes its ordering key from the group's one sequence, so at one due
+ * instant the group processes every due wait, then every periodic execution, then every expiry,
+ * each in the order they began or became active across all members; creation order plays no part.
+ */
+export class ControllerGroup {
+  private readonly members: GameplayController[] = [];
+  private sequence = 0;
+  private now = 0;
+  /** The installed team model (§17.2, §15.5). */
+  teamModel: TeamModel;
+
+  constructor(options: { teamModel?: TeamModel } = {}) {
+    this.teamModel = options.teamModel ?? defaultTeamModel;
+  }
+
+  /** Members in creation order. */
+  get controllers(): readonly GameplayController[] {
+    return this.members;
+  }
+
+  get time(): number {
+    let t = this.now;
+    for (const m of this.members) t = Math.max(t, m.time);
+    return t;
+  }
+
+  /** The controller's identifier in this group: its creation index; -1 for a non-member. */
+  idOf(gc: GameplayController): number {
+    return this.members.indexOf(gc);
+  }
+
+  /** The relation of `other` to `self`: `Allied` for the controller itself, else the team model's answer. */
+  relation(self: GameplayController, other: GameplayController): Relation {
+    return self === other ? 'Allied' : this.teamModel(self, other);
+  }
+
+  /** Processes every member's events due strictly before `t`, in the one order, then sets every clock to `t`. */
+  advanceUntil(t: number): void {
+    GameplayController.advanceTogether(this.members, t);
+    this.now = Math.max(this.now, t);
+  }
+
+  /** Processes every member's events due at or before the current time, in the one order. */
+  flush(): void {
+    GameplayController.flushTogether(this.members);
+  }
+
+  /** `advanceUntil(time + dt)` then `flush()`. */
+  advance(dt: number): void {
+    if (!(dt >= 0)) throw new Error(`advance(${dt}): dt must be >= 0`);
+    this.advanceUntil(this.time + dt);
+    this.flush();
+  }
+
+  /** @internal Called by the controller constructor. */
+  join(gc: GameplayController): void {
+    this.members.push(gc);
+  }
+
+  /** @internal The group's one ordering sequence. */
+  nextOrder(): number {
+    return this.sequence++;
+  }
 }
 
 /** Name of the generated effect holding the owned tags; not a legal entity name. */
@@ -56,6 +170,8 @@ interface Instance {
   def: EffectDefinition;
   state: 'queued' | 'active' | 'ended';
   start: number;
+  /** Ordering key: when it became active, from the group's one ordering sequence. */
+  order: number;
   expireAt?: number;
   /** A HasDuration instance's duration, evaluated when it was applied; its clock starts when it starts. */
   duration?: number;
@@ -63,9 +179,10 @@ interface Instance {
   ticks: number;
   /**
    * The definition's modifiers on attributes this controller registers (the others are skipped,
-   * §9.1), with `Snapshot: true` magnitudes captured at application, also for a queued instance (§9.4.2).
+   * §9.1), with `Snapshot: true` magnitudes captured at application, also for a queued instance, and
+   * each live magnitude bound to the controller it reads (§9.4.2).
    */
-  modifiers: readonly EffectModifier[];
+  modifiers: readonly BoundModifier[];
 }
 
 /**
@@ -88,11 +205,32 @@ export class GameplayController {
   private nextHandle = 1;
   private now = 0;
   private readonly resolveEffect?: (name: string) => unknown;
+  private readonly abilityRegistry = new Map<string, AbilityDefinition>();
+  private readonly resolveAbility?: (name: string) => unknown;
+  private readonly abilities: AbilitySystem;
+  /**
+   * The group sharing this controller's clock. Effect instances take an ordering key from its one
+   * sequence when they become active, waits when they begin (§9.3 rule 4, §10.7 rules 8 and 9).
+   */
+  readonly group: ControllerGroup;
+  /** `Team` (§17.2), fixed for the controller's lifetime. */
+  readonly team: string | undefined;
+  private readonly anchorSource: Vec3 | (() => Vec3 | null | undefined) | undefined;
 
   constructor(options: ControllerOptions) {
+    if (options.team !== undefined && (typeof options.team !== 'string' || !options.team))
+      throw new Error(`team must be a non-empty string, got ${JSON.stringify(options.team)} (§17.2)`);
+    this.team = options.team;
+    this.anchorSource = options.anchor;
     this.attributes = new Attributes(options.attributes);
     this.resolveEffect = options.resolveEffect;
+    this.resolveAbility = options.resolveAbility;
+    this.group = options.group ?? new ControllerGroup();
+    this.now = this.group.time;
+    this.group.join(this);
+    this.abilities = new AbilitySystem(this, () => this.group.nextOrder());
     for (const raw of options.effects ?? []) this.register(raw);
+    for (const raw of options.abilities ?? []) this.registerAbility(raw);
     if (options.ownedTags?.length)
       this.applyEffect({
         name: OWNED_TAGS_EFFECT, durationPolicy: 'Infinite', modifiers: [], grantedTags: [...options.ownedTags],
@@ -100,22 +238,77 @@ export class GameplayController {
       });
   }
 
+  // ------------------------------------------------------------------ space
+  /** The spatial anchor position now (§17.1), or undefined for a non-spatial controller. */
+  get anchor(): Vec3 | undefined {
+    const a = typeof this.anchorSource === 'function' ? this.anchorSource() : this.anchorSource;
+    return a ?? undefined;
+  }
+
   // ------------------------------------------------------------------ clock
   get time(): number {
     return this.now;
   }
 
-  /** Processes every event due strictly before `t` (not the same instant), then sets the clock to `t`. */
-  advanceUntil(t: number): void {
-    if (!Number.isFinite(t) || (t < this.now && !sameInstant(t, this.now)))
-      throw new Error(`advanceUntil(${t}): time cannot go back from ${this.now}`);
-    this.process((due) => due < t && !sameInstant(due, t));
-    this.now = Math.max(this.now, t);
+  /**
+   * Moves several controllers that share an ordering sequence (one group) up to `t`, processing
+   * the events due strictly before `t` in the one order of §9.3 rule 4, then sets every clock to `t`.
+   */
+  static advanceTogether(controllers: readonly GameplayController[], t: number): void {
+    for (const gc of controllers)
+      if (!Number.isFinite(t) || (t < gc.now && !sameInstant(t, gc.now)))
+        throw new Error(`advanceUntil(${t}): time cannot go back from ${gc.now}`);
+    GameplayController.processTogether(controllers, (due) => due < t && !sameInstant(due, t));
+    for (const gc of controllers) gc.now = Math.max(gc.now, t);
   }
 
-  /** Processes every event due at or before the current time. */
+  /** Processes the events due at or before the controllers' current time, in the one order. */
+  static flushTogether(controllers: readonly GameplayController[]): void {
+    let now = -Infinity;
+    for (const gc of controllers) now = Math.max(now, gc.now);
+    GameplayController.processTogether(controllers, (due) => due <= now || sameInstant(due, now));
+  }
+
+  /**
+   * Runs due events by due time across controllers (§9.3 rule 4, §10.7 rule 8). At one instant:
+   * every due wait in the order they began, each with the tasks after it; then every execution;
+   * then every expiry, each in activation order across all the controllers. Every clock is at the
+   * instant while it is processed, so what a task or a read does happens then.
+   */
+  private static processTogether(controllers: readonly GameplayController[], isDue: (due: number) => boolean): void {
+    for (;;) {
+      let first = Infinity;
+      for (const gc of controllers) first = Math.min(first, gc.nextDue ?? Infinity);
+      if (first === Infinity || !isDue(first)) return;
+      for (const gc of controllers) gc.now = Math.max(gc.now, first);
+      let best: { gc: GameplayController; rank: number; key: number } | undefined;
+      for (const gc of controllers) {
+        const step = gc.dueStep(first);
+        if (step && (!best || step.rank < best.rank || (step.rank === best.rank && step.key < best.key))) best = { gc, ...step };
+      }
+      best!.gc.processInstantStep(first);
+    }
+  }
+
+  /**
+   * Processes this controller's events due strictly before `t` (not the same instant), then sets
+   * its clock to `t`. For a controller alone in its group; members of a shared group are moved
+   * together with `group.advanceUntil`.
+   */
+  advanceUntil(t: number): void {
+    GameplayController.advanceTogether([this], t);
+  }
+
+  /** Processes this controller's events due at or before its current time (see `advanceUntil`). */
   flush(): void {
-    this.process((due) => due <= this.now || sameInstant(due, this.now));
+    GameplayController.flushTogether([this]);
+  }
+
+  /** When the next scheduled execution or expiry is due, or undefined when nothing is scheduled. */
+  get nextDue(): number | undefined {
+    let first = this.abilities.nextDue ?? Infinity;
+    for (const i of this.active) first = Math.min(first, this.nextExecution(i) ?? Infinity, i.expireAt ?? Infinity);
+    return first === Infinity ? undefined : first;
   }
 
   /** `advanceUntil(time + dt)` then `flush()`. */
@@ -126,10 +319,16 @@ export class GameplayController {
   }
 
   // -------------------------------------------------------------- effects
-  /** Applies an effect, by registered `Name` or as a definition, at the current time (§9.1, §9.6). */
-  applyEffect(effect: string | EffectDefinition): ApplyResult {
+  /**
+   * Applies an effect to this controller, by registered `Name` or as a definition, at the current
+   * time (§9.1, §9.6). `options.source` is the instigator; without it the effect is self-applied.
+   */
+  applyEffect(effect: string | EffectDefinition, options: ApplyOptions = {}): ApplyResult {
     const def = this.definition(effect);
     const now = this.now;
+    const source = options.source ?? this;
+    if (!sameInstant(source.now, now))
+      throw new Error(`applyEffect(${JSON.stringify(def.name)}): the source's clock (${source.now}) is not at the target's (${now})`);
 
     // Application tag tests (§9.1), for every policy; a failed application changes nothing.
     if (!def.requiredTags.every((t) => this.tags.matches(t)) || def.blockedTags.some((t) => this.tags.matches(t)))
@@ -137,7 +336,7 @@ export class GameplayController {
 
     // Test 3 (§9.1): every magnitude that is evaluated at application, and a HasDuration
     // `Duration`, must evaluate. Modifiers on attributes this controller lacks are skipped first.
-    const evaluated = this.evaluateApplication(def);
+    const evaluated = this.evaluateApplication(def, source);
     if (!evaluated) return this.reject(def, now);
     const { modifiers, duration } = evaluated;
 
@@ -163,7 +362,7 @@ export class GameplayController {
     if (def.maxInstances !== undefined && running.length + queue.length >= def.maxInstances)
       return this.reject(def, now);
 
-    const inst: Instance = { handle: this.nextHandle++, def, state: 'queued', start: now, ticks: 0, duration, modifiers };
+    const inst: Instance = { handle: this.nextHandle++, def, state: 'queued', start: now, order: -1, ticks: 0, duration, modifiers };
     this.instances.set(inst.handle, inst);
     if (def.executionPolicy === 'RunInSequence' && running.length) {
       queue.push(inst);
@@ -187,6 +386,76 @@ export class GameplayController {
     inst.state = 'ended';
     this.emit('removed', inst.def.name, this.now, handle);
     return true;
+  }
+
+  /**
+   * Removes every active and queued instance of the effect, whoever applied it (§10.8
+   * `RemoveEffectFromOwner`), in the order they were applied. Returns how many were removed.
+   */
+  removeEffectsNamed(effect: string): number {
+    const handles = [...this.instances.values()].filter((i) => i.def.name === effect && i.state !== 'ended').map((i) => i.handle);
+    for (const h of handles) this.removeEffect(h);
+    return handles.length;
+  }
+
+  /** The registered definition of an effect, resolving it on first use. */
+  effectDefinition(effect: string): EffectDefinition {
+    return this.definition(effect);
+  }
+
+  /** Whether `applyEffect` would accept the application now (§9.1 tests, `MaxInstances`); changes nothing. */
+  wouldAccept(effect: string | EffectDefinition, options: ApplyOptions = {}): boolean {
+    const def = this.definition(effect);
+    if (!def.requiredTags.every((t) => this.tags.matches(t)) || def.blockedTags.some((t) => this.tags.matches(t))) return false;
+    if (!this.evaluateApplication(def, options.source ?? this)) return false;
+    if (def.durationPolicy === 'Instant' || def.maxInstances === undefined) return true;
+    const running = this.active.filter((i) => i.def.name === def.name).length;
+    if (def.executionPolicy === 'RunInMerge' && running) return true;
+    return running + this.queue(def.name).length < def.maxInstances;
+  }
+
+  // ------------------------------------------------------------ abilities
+  /** Grants an ability by registered `Name` or as a definition (§4.5 `GrantAbility`). */
+  grantAbility(ability: string | AbilityDefinition, options: GrantOptions = {}): AbilityHandle {
+    return this.abilities.grant(typeof ability === 'string' ? this.abilityDefinition(ability) : ability, options);
+  }
+
+  /** Removes a grant, cancelling its active attempts (§8.6 case 5). */
+  ungrantAbility(handle: AbilityHandle): boolean {
+    return this.abilities.ungrant(handle);
+  }
+
+  /**
+   * `TryActivateAbility` (§4.5) at the current time: the §8.3 checks in order, Commit (§8.4), then
+   * the task sequence up to its first wait (§10.7). On rejection nothing changed and `failed`
+   * names the first check that failed.
+   */
+  tryActivateAbility(handle: AbilityHandle, target?: GameplayController): ActivationResult {
+    return this.abilities.tryActivate(handle, target);
+  }
+
+  /** `CancelAbility` (§8.6): cancels the grant's active attempts. */
+  cancelAbility(handle: AbilityHandle): void {
+    this.abilities.cancel(handle);
+  }
+
+  isAbilityActive(handle: AbilityHandle): boolean {
+    return this.abilities.isActive(handle);
+  }
+
+  /** Every grant, in grant order. */
+  grantedAbilities(): GrantedAbility[] {
+    return this.abilities.list();
+  }
+
+  /** Delivers a gameplay event to this controller (§10.8 `WaitGameplayEvent`). */
+  sendGameplayEvent(tag: string): void {
+    this.abilities.sendEvent(tag);
+  }
+
+  /** Host-driven input state for `WaitInputRelease` (§10.8). Inputs start released. */
+  setInputHeld(inputId: string, held: boolean): void {
+    this.abilities.setInputHeld(inputId, held);
   }
 
   // ---------------------------------------------------------------- reads
@@ -270,11 +539,13 @@ export class GameplayController {
     this.attributes.addModifiers(inst.handle, cv, def.priority);
     inst.state = 'active';
     inst.start = now;
+    inst.order = this.group.nextOrder();
     if (def.durationPolicy === 'HasDuration') inst.expireAt = now + inst.duration!;
     this.active.push(inst);
     for (const t of def.grantedTags) this.tags.add(t);
     this.emit('applied', def.name, now, inst.handle);
     if (def.period?.executeOnApplication) this.execute(inst, now);
+    this.abilities.settleTagWaits();
   }
 
   private execute(inst: Instance, at: number): void {
@@ -290,12 +561,25 @@ export class GameplayController {
     return inst.expireAt !== undefined && sameInstant(due, inst.expireAt) ? inst.expireAt : due;
   }
 
-  /** Runs due events in §9.3 order: by due time; at one instant executions, then expiries, each in activation order. */
-  private process(isDue: (due: number) => boolean): void {
-    for (;;) {
-      let first = Infinity;
-      for (const i of this.active) first = Math.min(first, this.nextExecution(i) ?? Infinity, i.expireAt ?? Infinity);
-      if (first === Infinity || !isDue(first)) return;
+  /**
+   * What this controller would process next at `instant`: rank 0 a due wait, 1 an execution,
+   * 2 an expiry, with the ordering key from the group's sequence; undefined when nothing is due.
+   */
+  private dueStep(instant: number): { rank: number; key: number } | undefined {
+    const wait = this.abilities.dueWaitKey(instant, sameInstant);
+    if (wait !== undefined) return { rank: 0, key: wait };
+    for (const i of this.active) {
+      const due = this.nextExecution(i);
+      if (due !== undefined && sameInstant(due, instant)) return { rank: 1, key: i.order };
+    }
+    for (const i of this.active) if (i.expireAt !== undefined && sameInstant(i.expireAt, instant)) return { rank: 2, key: i.order };
+    return undefined;
+  }
+
+  /** Processes one event due at `first`: a wait, else an execution, else an expiry (see `dueStep`). */
+  private processInstantStep(first: number): void {
+    {
+      if (this.abilities.completeDueWait(first, sameInstant)) return;
       const ticking = this.active.find((i) => {
         const due = this.nextExecution(i);
         return due !== undefined && sameInstant(due, first);
@@ -304,7 +588,7 @@ export class GameplayController {
         const due = this.nextExecution(ticking)!;
         ticking.ticks++;
         this.execute(ticking, due);
-        continue;
+        return;
       }
       const expiring = this.active.find((i) => i.expireAt !== undefined && sameInstant(i.expireAt, first))!;
       this.end(expiring, 'expired', expiring.expireAt!);
@@ -320,6 +604,7 @@ export class GameplayController {
     // RunInSequence: the next queued application starts the instant this one ends.
     const next = this.queue(inst.def.name).shift();
     if (next) this.start(next, at);
+    this.abilities.settleTagWaits();
   }
 
   private reject(def: EffectDefinition, now: number): ApplyResult {
@@ -337,10 +622,12 @@ export class GameplayController {
     this.log.push({ event, effect, at, handle });
   }
 
-  /** A modifier with its magnitude evaluated now, against this controller (§9.4.2). */
-  private resolve(m: EffectModifier): ResolvedModifier {
-    if (typeof m.magnitude === 'number') return m as ResolvedModifier;
-    return { ...m, magnitude: evaluateAttributeBased(m.magnitude, this.attributes.current(m.magnitude.backingAttribute)) };
+  /** A modifier with its magnitude evaluated now, on the controller it reads (§9.4.2). */
+  private resolve(m: BoundModifier): ResolvedModifier {
+    if (typeof m.magnitude === 'number') return { attribute: m.attribute, operation: m.operation, magnitude: m.magnitude, ...(m.channel !== undefined && { channel: m.channel }) };
+    const from = m.from ?? this.attributes;
+    return { attribute: m.attribute, operation: m.operation, ...(m.channel !== undefined && { channel: m.channel }),
+      magnitude: evaluateAttributeBased(m.magnitude, from.current(m.magnitude.backingAttribute)) };
   }
 
   private register(raw: unknown): EffectDefinition {
@@ -358,22 +645,48 @@ export class GameplayController {
   /**
    * What one application evaluates when it is made (§9.4.2), also for an instance that then waits
    * in a RunInSequence queue: the applicable modifiers with `Snapshot: true` magnitudes captured,
-   * and a HasDuration effect's `Duration`. Null when test 3 of §9.1 fails: a magnitude reads an
-   * attribute this controller does not register, or the duration is not finite and above zero.
+   * and a HasDuration effect's `Duration`; every other `AttributeBased` magnitude is bound to the
+   * controller it reads: `Source: Source` the instigator `source`, `Target` this one. Null when
+   * test 3 of §9.1 fails: a magnitude reads an attribute that controller does not register, or the
+   * duration is not finite and above zero.
    */
-  private evaluateApplication(def: EffectDefinition): { modifiers: EffectModifier[]; duration?: number } | null {
-    const modifiers: EffectModifier[] = [];
+  private evaluateApplication(def: EffectDefinition, source: GameplayController): { modifiers: BoundModifier[]; duration?: number } | null {
+    const readFrom = (m: AttributeBasedMagnitude): Attributes => (m.source === 'Source' ? source : this).attributes;
+    const modifiers: BoundModifier[] = [];
     for (const m of this.applicable(def.modifiers)) {
-      if (typeof m.magnitude === 'number') modifiers.push(m);
-      else if (!this.attributes.has(m.magnitude.backingAttribute)) return null;
-      else modifiers.push(m.magnitude.snapshot && def.durationPolicy !== 'Instant' ? this.resolve(m) : m);
+      if (typeof m.magnitude === 'number') { modifiers.push(m); continue; }
+      const from = readFrom(m.magnitude);
+      if (!from.has(m.magnitude.backingAttribute)) return null;
+      const bound: BoundModifier = from === this.attributes ? m : { ...m, from };
+      modifiers.push(m.magnitude.snapshot && def.durationPolicy !== 'Instant' ? this.resolve(bound) : bound);
     }
     if (def.durationPolicy !== 'HasDuration') return { modifiers };
     const d = def.duration!;
     if (typeof d === 'number') return { modifiers, duration: d };
-    if (!this.attributes.has(d.backingAttribute)) return null;
-    const duration = evaluateAttributeBased(d, this.attributes.current(d.backingAttribute));
+    const from = readFrom(d);
+    if (!from.has(d.backingAttribute)) return null;
+    const duration = evaluateAttributeBased(d, from.current(d.backingAttribute));
     return Number.isFinite(duration) && duration > 0 ? { modifiers, duration } : null;
+  }
+
+  private registerAbility(raw: unknown): AbilityDefinition {
+    const def = isObjectWith(raw, 'abilityTags') ? raw as AbilityDefinition : normalizeAbility(raw);
+    if (this.abilityRegistry.has(def.name)) throw new Error(`ability ${JSON.stringify(def.name)} is registered twice`);
+    this.abilityRegistry.set(def.name, def);
+    return def;
+  }
+
+  private abilityDefinition(name: string): AbilityDefinition {
+    const known = this.abilityRegistry.get(name);
+    if (known) return known;
+    const raw = this.resolveAbility?.(name);
+    if (raw === undefined || raw === null) throw new Error(`unknown ability ${JSON.stringify(name)}`);
+    const def = this.registerAbility(raw);
+    if (def.name !== name) {
+      this.abilityRegistry.delete(def.name);
+      throw new Error(`resolveAbility(${JSON.stringify(name)}) returned ability ${JSON.stringify(def.name)}`);
+    }
+    return def;
   }
 
   private definition(effect: string | EffectDefinition): EffectDefinition {
@@ -398,4 +711,8 @@ function periodicWrites<M extends EffectModifier>(modifiers: readonly M[]): M[] 
 
 function isNormalized(v: unknown): v is EffectDefinition {
   return typeof v === 'object' && v !== null && 'durationPolicy' in v && 'name' in v;
+}
+
+function isObjectWith(v: unknown, key: string): boolean {
+  return typeof v === 'object' && v !== null && key in v;
 }

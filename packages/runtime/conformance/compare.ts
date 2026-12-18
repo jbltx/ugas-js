@@ -53,6 +53,12 @@ export function compareCoreExpectation(exp: CoreExpectation, obs: unknown): stri
     case 'affordable':
       if (obs.affordable !== exp.affordable) diff('affordable', exp.affordable, obs.affordable);
       break;
+    case 'activation':
+      if (obs.outcome !== exp.outcome) diff('outcome', exp.outcome, obs.outcome);
+      break;
+    case 'active':
+      if (obs.active !== exp.active) diff('active', exp.active, obs.active);
+      break;
   }
   return problems;
 }

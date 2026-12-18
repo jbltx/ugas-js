@@ -10,6 +10,7 @@ export function Hud({ port, game }: { port: ViewerPort; game: string }) {
     <div className="hud">
       <h1>{game} / {s.scene}</h1>
       <div className="muted">tick {s.tick} · t {f(s.time)}s</div>
+      {s.actionSets.length > 0 && <div className="muted">action sets {s.actionSets.join(', ')}</div>}
       {s.instances.map((i) => (
         <div key={i.id} className={i.controlled ? 'inst controlled' : 'inst'}>
           <div>{i.controlled ? '▶ ' : ''}{i.id} <span className="muted">({i.controller})</span></div>
@@ -29,6 +30,15 @@ export function Hud({ port, game }: { port: ViewerPort; game: string }) {
           )}
           {i.tags.length > 0 && <div className="muted">tags {i.tags.join(' ')}</div>}
           {i.effects.length > 0 && <div className="muted">effects {i.effects.join(', ')}</div>}
+          {i.abilities.length > 0 && (
+            <div>
+              {i.abilities.map((a, n) => (
+                <span key={n} className={a.active ? 'attr active' : 'attr'}>
+                  {a.active ? '● ' : ''}{a.ability}{a.inputId !== undefined && <span className="base"> [{a.inputId}]</span>}
+                </span>
+              ))}
+            </div>
+          )}
           {i.regions.length > 0 && <div className="muted">in {i.regions.join(', ')}</div>}
         </div>
       ))}

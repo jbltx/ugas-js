@@ -25,7 +25,10 @@ export function ugasKey(code: string): string | null {
   return n ? `Key.${n}` : null;
 }
 
-/** Forwards window keyboard events to `set`; releases held keys on blur. Returns a cleanup. */
+// MouseEvent.button -> UGAS mouse button name (§11.4). Back and forward buttons are not forwarded.
+const MOUSE: Record<number, string> = { 0: 'Mouse.LeftButton', 1: 'Mouse.MiddleButton', 2: 'Mouse.RightButton' };
+
+/** Forwards keyboard events and mouse buttons pressed on the canvas to `set`; releases all on blur. Returns a cleanup. */
 export function bindKeyboard(set: (input: string, value: number) => void): () => void {
   const held = new Set<string>();
   const down = (e: KeyboardEvent) => {
@@ -39,6 +42,17 @@ export function bindKeyboard(set: (input: string, value: number) => void): () =>
     if (!k || !held.delete(k)) return;
     set(k, 0);
   };
+  const mdown = (e: MouseEvent) => {
+    const b = MOUSE[e.button];
+    if (!b || !(e.target instanceof HTMLCanvasElement) || held.has(b)) return;
+    held.add(b);
+    set(b, 1);
+  };
+  const mup = (e: MouseEvent) => {
+    const b = MOUSE[e.button];
+    if (!b || !held.delete(b)) return;
+    set(b, 0);
+  };
   const blur = () => {
     for (const k of held) set(k, 0);
     held.clear();
@@ -46,10 +60,14 @@ export function bindKeyboard(set: (input: string, value: number) => void): () =>
   window.addEventListener('keydown', down);
   window.addEventListener('keyup', up);
   window.addEventListener('blur', blur);
+  window.addEventListener('mousedown', mdown);
+  window.addEventListener('mouseup', mup);
   return () => {
     blur();
     window.removeEventListener('keydown', down);
     window.removeEventListener('keyup', up);
     window.removeEventListener('blur', blur);
+    window.removeEventListener('mousedown', mdown);
+    window.removeEventListener('mouseup', mup);
   };
 }

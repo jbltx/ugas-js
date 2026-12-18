@@ -1,0 +1,20 @@
+$schema: https://ugas.jbltx.com/v1.0.0-draft.16/schemas/gameplay_tag.json
+Tags:
+  - Tag: State.Alive
+    Description: Entity is alive and active
+    AllowMultiple: false
+  - Tag: Faction.Player
+    Description: Entity is on the player's side
+    AllowMultiple: false
+  - Tag: Faction.Enemy
+    Description: Entity is hostile to the player
+    AllowMultiple: false
+  - Tag: Spawn.Player
+    Description: Spawn point usable by the player
+    AllowMultiple: false
+  - Tag: Ability.Melee.Strike
+    Description: The Strike melee ability
+    AllowMultiple: false
+  - Tag: Cooldown.Strike
+    Description: Strike is on cooldown
+    AllowMultiple: false

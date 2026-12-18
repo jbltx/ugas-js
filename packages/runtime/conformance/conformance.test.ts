@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import type { BehaviorFixture, BehaviorObservation, CoreObservation, CoreScenario } from './adapter.ts';
 import { compareBehavior, compareCore, jsonEqual } from './compare.ts';
-import { baselineDiff, loadBaseline, loadBehavior, loadCore, passing, runAll } from './run.ts';
+import { baselineDiff, loadBaseline, loadBehavior, loadCore, loadEngine, passing, runAll } from './run.ts';
 
 const core = loadCore();
 const behavior = loadBehavior();
@@ -9,7 +9,7 @@ const clone = <T>(v: T): T => structuredClone(v);
 
 describe('corpora', () => {
   test('are non-empty with unique ids', () => {
-    for (const ids of [core.map((s) => s.id), behavior.map((f) => f.id)]) {
+    for (const ids of [core.map((s) => s.id), behavior.map((f) => f.id), loadEngine().map((s) => s.id)]) {
       expect(ids.length).toBeGreaterThan(0);
       expect(new Set(ids).size).toBe(ids.length);
     }
@@ -28,6 +28,11 @@ describe('scoreboard', () => {
     expect(baselineDiff(report, baseline)).toEqual([]);
     expect(passing(report.core)).toEqual([...baseline.core].sort());
     expect(passing(report.behavior)).toEqual([...baseline.behavior].sort());
+    expect(passing(report.engine)).toEqual([...baseline.engine].sort());
+  });
+
+  test('no engine scenario fails; those needing unsupported parts are unsupported', () => {
+    expect(report.engine.filter((r) => r.status === 'fail').map((r) => r.id)).toEqual([]);
   });
 });
 
@@ -51,6 +56,8 @@ function coreObservations(s: CoreScenario): CoreObservation[] {
       case 'application': return { outcome: e.outcome };
       case 'events': return { sequence: clone(e.sequence) };
       case 'affordable': return { affordable: e.affordable };
+      case 'activation': return { outcome: e.outcome };
+      case 'active': return { active: e.active };
     }
   });
 }

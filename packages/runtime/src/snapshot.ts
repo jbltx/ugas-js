@@ -20,6 +20,17 @@ export interface InstanceSnapshot {
   readonly controlled: boolean;
   /** Movement the runtime asks the host to apply (built-in mover). Null for uncontrolled instances. */
   readonly intent: { readonly velocity: Vec3 } | null;
+  /** Granted abilities (§4.5), in grant order. */
+  readonly abilities: readonly AbilitySnapshot[];
+}
+
+export interface AbilitySnapshot {
+  readonly ability: string;
+  readonly level: number;
+  /** The Action that activates it (§11.2), when the grant names one. */
+  readonly inputId?: string;
+  /** Whether an attempt of the grant is running. */
+  readonly active: boolean;
 }
 
 export interface RegionSnapshot {
@@ -52,6 +63,8 @@ export interface Snapshot {
   readonly spawnPoints: readonly SpawnPointSnapshot[];
   /** Resolved input action values, e.g. { Move: [1, 0] }. */
   readonly actions: Readonly<Record<string, number | readonly number[]>>;
+  /** Names of the controlled instance's active Action Sets (§11.3), in declaration order; empty with none controlled. */
+  readonly actionSets: readonly string[];
 }
 
 /** Deep-freezes plain data and returns it. */
