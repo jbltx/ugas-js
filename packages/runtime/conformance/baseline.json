@@ -92,7 +92,20 @@
     "X20-queued-instance-executes-in-the-order-it-started",
     "X21-queued-instance-is-last-applied-from-its-start"
   ],
-  "behavior": [],
+  "behavior": [
+    "R1-float-and-integer",
+    "R1-raw-known-answer",
+    "R2-shared-cursor-replay",
+    "R3-child-stream",
+    "R3-numeric-representation",
+    "R5-default-integer-range",
+    "R5-integer-bounds",
+    "R5-integer-rejection",
+    "R5-threshold-equality",
+    "R6-default-stream-state",
+    "R6-state-encoding",
+    "R6-zero-seed-state"
+  ],
   "engine": [
     "E01-source-attribute-scales-an-instant",
     "E02-live-magnitude-follows-its-source",
