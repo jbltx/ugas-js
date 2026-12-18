@@ -30,6 +30,8 @@ export type { BoundModifier } from './gc/attributes.ts';
 export {
   activationOwnedTagsEffect, normalizeAbility,
   type AbilityDefinition, type AbilityHandle, type ActivationCheck, type ActivationResult, type Affiliation,
+  type AsyncActivationRequest, type AsyncValidationOptions, type AttemptEvent, type AttemptOutcome, type AttemptPhase,
+  type AttemptStatus, type RejectionReason,
   type AttemptId, type GrantedAbility, type GrantOptions, type RefusedGrant, type TargetFilter, type TaskDefinition,
 } from './gc/abilities.ts';
 export { ControllerGroup, defaultTeamModel } from './gc/controller.ts';
@@ -49,5 +51,5 @@ export {
   DEFAULT_INT_BUDGET, DeterministicRng, RNG_PROFILE, RngError,
   type RngErrorCode, type RngState,
 } from './gc/rng.ts';
-export { errorCode, UgasError, type RuntimeErrorCode } from './errors.ts';
+export { errorCode, isDataErrorCode, UgasError, type DataErrorCode, type RuntimeErrorCode } from './errors.ts';
 export type { ControllerState, RunTrace, TraceEvent, TraceState } from './scenario/driver.ts';

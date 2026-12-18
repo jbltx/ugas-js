@@ -1,12 +1,12 @@
 // The Gameplay Controller (§4): one owner of attributes, tags and active effects, and its clock.
-import { errorCode, UgasError, type RuntimeErrorCode } from '../errors.ts';
+import { errorCode, isDataErrorCode, UgasError, type DataErrorCode } from '../errors.ts';
 import { Attributes, type AttributeDefinition, type BoundModifier, type ResolvedModifier } from './attributes.ts';
 import { evaluateAttributeBased, normalizeEffect, type AttributeBasedMagnitude, type EffectDefinition, type EffectModifier } from './effects.ts';
 import { TagContainer } from './tags.ts';
 import {
   AbilitySystem, normalizeAbility,
   type AbilityDefinition, type AbilityHandle, type ActivationResult, type GrantedAbility, type GrantOptions,
-  type RefusedGrant,
+  type AsyncActivationRequest, type AsyncValidationOptions, type AttemptEvent, type AttemptStatus, type RefusedGrant,
 } from './abilities.ts';
 
 /**
@@ -79,6 +79,8 @@ export interface ControllerOptions {
   anchor?: Vec3 | (() => Vec3 | null | undefined);
   /** The controller's `Team` (§17.2 team model): a non-empty string, fixed for its lifetime. */
   team?: string;
+  /** Asynchronous activation (§8.8): the default timeout and the bound on known attempt IDs. */
+  asyncValidation?: AsyncValidationOptions;
 }
 
 /** A position in engine units (§17.1); the frame is the host's. */
@@ -109,9 +111,61 @@ export class ControllerGroup {
   private now = 0;
   /** The installed team model (§17.2, §15.5). */
   teamModel: TeamModel;
+  /** Who moves the monotonic clock: `advance` (the gameplay clock, dt × 1000 ms) or `host` (only `advanceMonotonic`). */
+  readonly monotonicClock: 'advance' | 'host';
+  private monotonic = 0;
+  /** In `advance` mode: the gameplay time the monotonic clock was last coupled to. */
+  private coupledAt = 0;
 
-  constructor(options: { teamModel?: TeamModel } = {}) {
+  /**
+   * `monotonicClock`: by default (`advance`) moving gameplay time moves the monotonic clock by
+   * dt × 1000 ms and every flush delivers the timeouts due. With `host` the host drives it alone
+   * through `advanceMonotonic`; gameplay time, pause and step size then never move it.
+   */
+  constructor(options: { teamModel?: TeamModel; monotonicClock?: 'advance' | 'host' } = {}) {
     this.teamModel = options.teamModel ?? defaultTeamModel;
+    this.monotonicClock = options.monotonicClock ?? 'advance';
+  }
+
+  /**
+   * The group's monotonic clock, in milliseconds of real time (§8.8.1). Validation deadlines are
+   * set and checked on it. The runtime reads no wall clock: the host moves it.
+   */
+  get monotonicMs(): number {
+    return this.monotonic + (this.monotonicClock === 'advance' ? this.coupledAt * 1000 : 0);
+  }
+
+  /**
+   * Moves the monotonic clock forward by `ms`, then, unless `deliver` is false, delivers the
+   * timeouts due (see `deliverTimeouts`). With `deliver: false` the clock moves and a result at or
+   * after a deadline already fails, but the timeouts are delivered by a later call.
+   * Throws `time-backwards` on a negative or non-finite `ms`.
+   */
+  advanceMonotonic(ms: number, options: { deliver?: boolean } = {}): void {
+    if (!(ms >= 0) || !Number.isFinite(ms)) throw new UgasError('time-backwards', `advanceMonotonic(${ms}): time cannot move backwards`);
+    this.monotonic += ms;
+    if (options.deliver ?? true) this.deliverTimeouts();
+  }
+
+  /**
+   * Rejects every pending attempt of every member whose deadline is at or before `monotonicMs`,
+   * in deadline order, then in the order they became pending across the group.
+   */
+  deliverTimeouts(): void {
+    const now = this.monotonicMs;
+    for (;;) {
+      let first: { gc: GameplayController; attemptId: string; deadline: number; key: number } | undefined;
+      for (const gc of this.members)
+        for (const d of gc.dueTimeouts(now))
+          if (!first || d.deadline < first.deadline || (d.deadline === first.deadline && d.key < first.key)) first = { gc, ...d };
+      if (!first) return;
+      first.gc.expireTimeout(first.attemptId);
+    }
+  }
+
+  /** @internal In `advance` mode, carries the monotonic clock along with gameplay time. */
+  coupleMonotonic(): void {
+    if (this.monotonicClock === 'advance') this.coupledAt = Math.max(this.coupledAt, this.time);
   }
 
   /** Members in creation order. */
@@ -139,6 +193,7 @@ export class ControllerGroup {
   advanceUntil(t: number): void {
     GameplayController.advanceTogether(this.members, t);
     this.now = Math.max(this.now, t);
+    this.coupleMonotonic();
   }
 
   /** Processes every member's events due at or before the current time, in the one order. */
@@ -236,7 +291,7 @@ export class GameplayController {
   private readonly resolveEffect?: (name: string) => unknown;
   private readonly abilityRegistry = new Map<string, AbilityDefinition>();
   /** Abilities given to the constructor that cannot be read: refused when granted (§4.3). */
-  private readonly unreadableAbilities = new Map<string, { code: RuntimeErrorCode; reason: string }>();
+  private readonly unreadableAbilities = new Map<string, { code: DataErrorCode; reason: string }>();
   private readonly refused: RefusedGrant[] = [];
   private readonly resolveAbility?: (name: string) => unknown;
   private readonly abilities: AbilitySystem;
@@ -260,7 +315,7 @@ export class GameplayController {
     this.group = options.group ?? new ControllerGroup();
     this.now = this.group.time;
     this.group.join(this);
-    this.abilities = new AbilitySystem(this, () => this.group.nextOrder());
+    this.abilities = new AbilitySystem(this, () => this.group.nextOrder(), options.asyncValidation);
     for (const raw of options.effects ?? []) this.register(raw);
     for (const raw of options.abilities ?? []) {
       // An ability that cannot be read is refused when granted, not when registered (§4.3).
@@ -269,7 +324,7 @@ export class GameplayController {
       } catch (e) {
         const code = errorCode(e);
         const name = (raw as { Name?: unknown } | null)?.Name;
-        if (!code || typeof name !== 'string' || this.abilityRegistry.has(name) || this.unreadableAbilities.has(name)) throw e;
+        if (!isDataErrorCode(code) || typeof name !== 'string' || this.abilityRegistry.has(name) || this.unreadableAbilities.has(name)) throw e;
         this.unreadableAbilities.set(name, { code, reason: (e as Error).message });
       }
     }
@@ -303,6 +358,7 @@ export class GameplayController {
         throw new Error(`advanceUntil(${t}): time cannot go back from ${gc.now}`);
     GameplayController.processTogether(controllers, (due) => due < t && !sameInstant(due, t));
     for (const gc of controllers) gc.now = Math.max(gc.now, t);
+    for (const g of new Set(controllers.map((gc) => gc.group))) g.coupleMonotonic();
   }
 
   /** Processes the events due at or before the controllers' current time, in the one order. */
@@ -310,6 +366,8 @@ export class GameplayController {
     let now = -Infinity;
     for (const gc of controllers) now = Math.max(now, gc.now);
     GameplayController.processTogether(controllers, (due) => due <= now || sameInstant(due, now));
+    // A timeout is not a tick-time event: the tick-time events first, then the timeouts due.
+    for (const g of new Set(controllers.map((gc) => gc.group))) if (g.monotonicClock === 'advance') g.deliverTimeouts();
   }
 
   /**
@@ -486,7 +544,7 @@ export class GameplayController {
       return this.abilities.grant(typeof ability === 'string' ? this.abilityDefinition(ability) : ability, options);
     } catch (e) {
       const code = errorCode(e);
-      if (!code) throw e;
+      if (!isDataErrorCode(code)) throw e;
       this.refused.push({ ability: name, code, reason: (e as Error).message });
       return null;
     }
@@ -497,7 +555,7 @@ export class GameplayController {
     return this.refused.map((r) => ({ ...r }));
   }
 
-  /** Removes a grant, cancelling its active attempts (§8.6 case 5). */
+  /** Removes a grant, cancelling its active attempts and retiring its pending ones (§8.6 case 5, §8.8.1). */
   ungrantAbility(handle: AbilityHandle): boolean {
     return this.abilities.ungrant(handle);
   }
@@ -525,6 +583,52 @@ export class GameplayController {
   /** Every grant, in grant order. */
   grantedAbilities(): GrantedAbility[] {
     return this.abilities.list();
+  }
+
+  /** Removes several grants at once; their attempts, active or pending, are retired in start order (§8.6, §8.8.1). */
+  ungrantAbilities(handles: readonly AbilityHandle[]): number {
+    return this.abilities.ungrantAll(handles);
+  }
+
+  /**
+   * `StartAsyncActivation` (§8.8.3): the §8.3 checks now, then `PendingConfirmation` until a
+   * validation result, a cancellation, an ungrant or the timeout: `timeoutMs` of real time on the
+   * group's monotonic clock (`ControllerGroup.monotonicMs`), never gameplay time.
+   * A retransmitted request (known ID, same payload) changes nothing. Throws a `UgasError` coded
+   * `invalid-timeout`, `request-identity-reused` or `request-budget-exhausted`, changing nothing.
+   */
+  startAsyncActivation(request: AsyncActivationRequest): AttemptStatus {
+    return this.abilities.startAsync(request);
+  }
+
+  /** Delivers the validation result of a pending attempt (§8.8.3); ignored for any other. */
+  resolveAsyncValidation(attemptId: string, ok: boolean): void {
+    this.abilities.resolveAsync(attemptId, ok);
+  }
+
+  /** Cancels an attempt by ID: pending (§8.8.5) or active (§8.6). Ignored for an unknown or ended one. */
+  cancelAttempt(attemptId: string): void {
+    this.abilities.cancelAttempt(attemptId);
+  }
+
+  /** @internal For `ControllerGroup.deliverTimeouts`. */
+  dueTimeouts(nowMs: number): { attemptId: string; deadline: number; key: number }[] {
+    return this.abilities.dueTimeouts(nowMs);
+  }
+
+  /** @internal For `ControllerGroup.deliverTimeouts`. */
+  expireTimeout(attemptId: string): void {
+    this.abilities.expireTimeout(attemptId);
+  }
+
+  /** Every asynchronous attempt this controller knows, in start order. */
+  attempts(): AttemptStatus[] {
+    return this.abilities.attempts();
+  }
+
+  /** Every asynchronous attempt transition so far, in order. */
+  get attemptEvents(): readonly AttemptEvent[] {
+    return this.abilities.attemptEvents;
   }
 
   /** Delivers a gameplay event to this controller (§10.8 `WaitGameplayEvent`). */
@@ -669,8 +773,8 @@ export class GameplayController {
         this.execute(ticking, due);
         return;
       }
-      const expiring = this.active.find((i) => i.expireAt !== undefined && sameInstant(i.expireAt, first))!;
-      this.end(expiring, 'expired', expiring.expireAt!);
+      const expiring = this.active.find((i) => i.expireAt !== undefined && sameInstant(i.expireAt, first));
+      if (expiring) this.end(expiring, 'expired', expiring.expireAt!);
     }
   }
 
