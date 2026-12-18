@@ -1,13 +1,17 @@
 import type { Entity, Game } from './game.ts';
 import { AnchorStore } from './anchors.ts';
 import { SceneRefusedError } from './errors.ts';
-import { InputRouter, moveKeys, RawInput, type ActionEdge, type MoveKeys } from './input.ts';
+import {
+  checkPlayer, InputRouter, moveKeys, RawInput,
+  type ActionEdge, type BindingConflict, type BindingInfo, type BindingOverride, type MoveKeys, type RemapOptions,
+} from './input.ts';
 import type { ViewerPort } from './port.ts';
 import { containsPoint, type RegionShape } from './region-geometry.ts';
 import {
   type CueSnapshot,
   freeze,
   type InstanceSnapshot,
+  type PlayerSnapshot,
   type Quat,
   type RegionSnapshot,
   type Snapshot,
@@ -32,7 +36,18 @@ interface Instance {
   gc: GameplayController;
   position: Vec3 | null;
   rotation: Quat;
+  /** The local player that controls it (§11.9 rule 2), from its placement's `PlayerIndex`. */
+  player: number | undefined;
   controlled: boolean;
+}
+
+/** A local player (§11.9): its raw input, its controlled instance and its input buffer (§11.7). */
+interface LocalPlayer {
+  index: number;
+  inst: Instance | undefined;
+  input: RawInput;
+  /** Input buffer (§11.7): triggers that activated nothing, with the set they came through. */
+  buffered: { action: string; set: string; at: number }[];
 }
 
 interface Region {
@@ -60,6 +75,23 @@ export interface World extends ViewerPort {
   evaluateRegions(): void;
   /** The names of the regions an instance is a member of, in declared order. */
   regionsOf(id: string): string[];
+  /** Seam 2 for local player `player` (§11.9), 0 by default. */
+  setRawInput(input: string, value: number, player?: number): void;
+  /** The bindings of an action, remaps included (§11.8 `GetBindingsForAction`). */
+  bindingsForAction(action: string): BindingInfo[];
+  /**
+   * §11.8 `RemapBinding`: every rebindable binding of `action` that uses `oldInput` uses `newInput`
+   * instead, from the next update, for every local player. Returns the other bindings of the same set
+   * that use `newInput`; with `conflict: 'swap'` they take `oldInput`. Throws, changing nothing, on a
+   * remap the runtime does not accept.
+   */
+  remapBinding(action: string, oldInput: string, newInput: string, options?: RemapOptions): BindingConflict[];
+  /** §11.8 `ResetToDefaults`: the bindings of `set` take their authored inputs again, from the next update. */
+  resetBindings(set: string): void;
+  /** The remaps, as plain data a host can store (§11.8 `SaveMappings` is the host's). */
+  getBindingOverrides(): BindingOverride[];
+  /** Gives back stored remaps, in place of the current ones, from the next update. Throws, changing nothing, on a bad entry. */
+  setBindingOverrides(overrides: readonly BindingOverride[]): void;
 }
 
 /** A region entry or exit, reported after its applications or its removals (§17.4). */
@@ -106,12 +138,6 @@ function regionShape(r: Entity, where: string): RegionShape {
 function placementTeam(placement: Entity): string | undefined {
   return placement.Team;
 }
-
-/**
- * This runtime has one local player, `PlayerIndex: 0` (§11.9 rule 1). A placement naming another
- * index is the GC of a player that does not exist here, so it receives no input (rule 4).
- */
-const LOCAL_PLAYER = 0;
 
 /** Load a scene (§18.3: regions, then placements in declaration order, then spawn points). */
 export function createWorld(game: Game, sceneName?: string, options: WorldOptions = {}): World {
@@ -213,14 +239,15 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
     });
 
     // §18.2 rule 7: the placement with `PlayerIndex` is the GC that local player controls.
-    const controlled = p.PlayerIndex === LOCAL_PLAYER;
+    const player: number | undefined = p.PlayerIndex;
     const inst: Instance = {
       id,
       controller: p.Controller,
       gc,
       position: p.Position ?? null,
       rotation: p.Rotation ?? IDENTITY,
-      controlled,
+      player,
+      controlled: player !== undefined,
     };
     instances.push(inst);
     byId.set(id, inst);
@@ -238,18 +265,28 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
   freeze(spawnPoints);
 
   const keys: MoveKeys = moveKeys(game);
-  const input = new RawInput();
-  // Input to abilities (§11). Only the controlled instance receives input (§11.9 rule 4): the
-  // placement with `PlayerIndex: 0`. A scene without one has no controlled instance.
+  // Input to abilities (§11). Each local player's input goes to the instance it controls (§11.9):
+  // the placement with its `PlayerIndex`. A player with none receives no input; nor does an
+  // instance no player controls. Player 0 always exists; another exists once it has a placement
+  // or an input call.
   const router = new InputRouter(game, () => group.nextOrder());
-  const controlledInst = instances.find((i) => i.controlled);
+  const players = new Map<number, LocalPlayer>();
+  const playerOf = (index: number): LocalPlayer => {
+    let pl = players.get(index);
+    if (!pl) players.set(index, (pl = { index, inst: undefined, input: new RawInput(), buffered: [] }));
+    return pl;
+  };
+  playerOf(0);
+  for (const inst of instances) if (inst.player !== undefined) playerOf(inst.player).inst = inst;
+  /** The players with a controlled instance, by ascending index. */
+  const live = () => [...players.values()].filter((pl) => pl.inst).sort((a, b) => a.index - b.index);
   const activeSetsOf = (inst: Instance | undefined) =>
     inst ? router.activeSets((t) => inst.gc.allTagCount(t) > 0) : [];
-  /** Raw input changes since the last advance, in call order; processed at the next instant. */
-  let pending: [string, number][] = [];
-
-  /** Input buffer (§11.7): triggers that activated nothing, with the set they came through. */
-  let buffered: { action: string; set: string; at: number }[] = [];
+  /**
+   * Outside calls since the last advance, in call order (§11.10 rule 1): raw input changes, each of
+   * one player, and binding changes (§11.8). Processed at the next instant.
+   */
+  let pending: ({ player: number; input: string; value: number } | { overrides: BindingOverride[] })[] = [];
 
   /** Attempts, in grant order and with no target, every grant whose InputID is the action's Name. */
   function fire(inst: Instance, action: string): { bound: boolean; activated: boolean } {
@@ -263,44 +300,60 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
   }
 
   /**
-   * Drains the input buffer at the current instant (§11.7), before this update's input calls:
+   * Drains a player's input buffer at the current instant (§11.7), before this update's input calls:
    * expired entries are dropped, then entries are tried in order, skipping (and dropping) those whose
    * set is no longer active; the first that activates something clears the buffer. Entries that fail
    * stay for the next update until they expire.
    */
-  function drainBuffer(inst: Instance): void {
-    if (!buffered.length) return;
+  function drainBuffer(pl: LocalPlayer): void {
+    const inst = pl.inst!;
+    if (!pl.buffered.length) return;
     const active = activeSetsOf(inst);
-    buffered = buffered.filter((e) => {
+    pl.buffered = pl.buffered.filter((e) => {
       const set = active.find((s) => s.name === e.set);
       return set?.buffer !== undefined && time - e.at < set.buffer.window;
     });
-    for (const e of buffered) {
+    for (const e of pl.buffered) {
       if (fire(inst, e.action).activated) {
-        buffered = [];
+        pl.buffered = [];
         return;
       }
     }
   }
 
   /**
-   * Routes the recorded input at the current instant, as outside calls (§11.9): each trigger
-   * attempts the controlled instance's grants for the action (`fire`); held changes go to
-   * setInputHeld (WaitInputRelease). A trigger from an input call that activates none of its grants
-   * is buffered when the set it came through has `InputBuffer` enabled; past that set's
-   * `MaxBufferSize`, the oldest entry of that set is dropped (one buffer, every set's entries).
+   * Routes the recorded calls at the current instant, as outside calls (§11.9, §11.10 rule 1): every
+   * player's buffer is drained, then the calls are processed in call order, each input change by its
+   * player, each binding change for every player; then each player's update ends. Players in
+   * ascending index wherever they are taken one by one.
    */
   function processInput(): void {
-    const changes = pending;
+    const calls = pending;
     pending = [];
-    const inst = controlledInst;
-    if (!inst) return;
-    drainBuffer(inst);
-    router.process(changes, () => activeSetsOf(inst), routeEdge(inst), time);
+    const all = live();
+    for (const pl of all) drainBuffer(pl);
+    for (const pl of all) router.beginUpdate(time, () => activeSetsOf(pl.inst), routeEdge(pl), pl.index);
+    for (const c of calls) {
+      if ('overrides' in c) {
+        router.applyOverrides(c.overrides);
+        for (const pl of all) router.rebound(() => activeSetsOf(pl.inst), routeEdge(pl), pl.index);
+        continue;
+      }
+      const pl = players.get(c.player);
+      if (pl?.inst) router.change(c.input, c.value, () => activeSetsOf(pl.inst), routeEdge(pl), pl.index);
+    }
+    for (const pl of all) router.endUpdate(() => activeSetsOf(pl.inst), routeEdge(pl), pl.index);
   }
 
-  /** Handles one edge of the router for `inst`: held changes, triggers and buffering (§11.7). */
-  function routeEdge(inst: Instance) {
+  /**
+   * Handles one edge of the router for a player's instance: held changes go to setInputHeld
+   * (WaitInputRelease); each trigger attempts the instance's grants for the action (`fire`). A
+   * trigger from an input call that activates none of its grants is buffered when the set it came
+   * through has `InputBuffer` enabled; past that set's `MaxBufferSize`, the oldest entry of that set
+   * is dropped (one buffer per player, every set's entries).
+   */
+  function routeEdge(pl: LocalPlayer) {
+    const inst = pl.inst!;
     return (edge: ActionEdge) => {
       if (edge.kind === 'held') {
         inst.gc.setInputHeld(edge.action, edge.held);
@@ -309,11 +362,21 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
       const r = fire(inst, edge.action);
       const config = edge.byInput && edge.set !== undefined ? router.sets.find((s) => s.name === edge.set)?.buffer : undefined;
       if (!config || !r.bound || r.activated) return;
-      buffered.push({ action: edge.action, set: edge.set!, at: time });
-      if (buffered.filter((e) => e.set === edge.set).length > config.max) {
-        buffered.splice(buffered.findIndex((e) => e.set === edge.set), 1);
+      pl.buffered.push({ action: edge.action, set: edge.set!, at: time });
+      if (pl.buffered.filter((e) => e.set === edge.set).length > config.max) {
+        pl.buffered.splice(pl.buffered.findIndex((e) => e.set === edge.set), 1);
       }
     };
+  }
+
+  /** The next hold of any player: the earliest due, then the lowest key (keys are shared). */
+  function nextHold(): { pl: LocalPlayer; h: { due: number; key: number } } | undefined {
+    let best: { pl: LocalPlayer; h: { due: number; key: number } } | undefined;
+    for (const pl of live()) {
+      const h = router.nextHold(pl.index);
+      if (h && (!best || h.due < best.h.due || (h.due === best.h.due && h.key < best.h.key))) best = { pl, h };
+    }
+    return best;
   }
 
   /**
@@ -321,16 +384,15 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
    * due then that began at its press: its key from the group's sequence, taken when the press was
    * routed, places it among the waits due at `d`. Holds due strictly before `until` split the
    * controllers' advance at their instant; with `until` itself (`atUpdate`), the holds due at the
-   * update, after its input calls and regions.
+   * update, after its input calls and regions. Every player's holds, in one order.
    */
   function processHolds(until: number, atUpdate: boolean): void {
-    const inst = controlledInst;
-    if (!inst) return;
-    for (let h = router.nextHold(); h && (atUpdate ? h.due <= until : h.due < until); h = router.nextHold()) {
+    for (let n = nextHold(); n && (atUpdate ? n.h.due <= until : n.h.due < until); n = nextHold()) {
+      const { pl, h } = n;
       time = h.due;
       group.advanceUntil(h.due, h.key);
-      router.processHolds(h.due, h.key, () => activeSetsOf(inst), routeEdge(inst));
-      if (!atUpdate && router.nextHold()?.due !== h.due) group.flush();
+      router.processHolds(h.due, h.key, () => activeSetsOf(pl.inst), routeEdge(pl), pl.index);
+      if (!atUpdate && nextHold()?.h.due !== h.due) group.flush();
     }
   }
   const listeners = new Set<() => void>();
@@ -406,10 +468,15 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
   collectCues();
 
   function build(): Snapshot {
-    // The mover reads the Move action (Axis2D): its binding's value after modifiers, from the raw
-    // input as set, in the controlled instance's active sets. A game with no Move binding: WASD.
-    const value = router.vectorValue('Move', activeSetsOf(controlledInst), (i) => input.get(i));
-    const move: [number, number] = value?.length === 2 ? [value[0], value[1]] : input.move(keys);
+    // The mover reads each player's Move action (Axis2D): its binding's value after modifiers, from
+    // that player's raw input as set, in its controlled instance's active sets. A game with no Move
+    // binding: WASD.
+    const moveOf = (pl: LocalPlayer): [number, number] => {
+      const value = router.vectorValue('Move', activeSetsOf(pl.inst), (i) => pl.input.get(i));
+      return value?.length === 2 ? [value[0], value[1]] : pl.input.move(keys);
+    };
+    const moves = new Map([...players.values()].map((pl) => [pl.index, moveOf(pl)] as const));
+    const move = moves.get(0)!;
     const list: InstanceSnapshot[] = instances.map((inst) => {
       const pose = anchors.get(inst.id);
       const gc = inst.gc;
@@ -420,7 +487,8 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
         base[a] = gc.baseValue(a);
       }
       let intent: InstanceSnapshot['intent'] = null;
-      if (inst.controlled) {
+      if (inst.player !== undefined) {
+        const move = moves.get(inst.player)!;
         const speed = 'MoveSpeed' in attributes ? attributes.MoveSpeed! : DEFAULT_MOVE_SPEED;
         intent = { velocity: [move[0] * speed, 0, -move[1] * speed] };
       }
@@ -443,6 +511,12 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
         refusedAbilities: gc.refusedGrants(),
       };
     });
+    // Per-player data, only when a player other than 0 controls an instance.
+    const others = live().filter((pl) => pl.index !== 0);
+    const perPlayer: PlayerSnapshot[] = others.length === 0 ? [] : [playerOf(0), ...others].map((pl) => ({
+      index: pl.index, instance: pl.inst?.id ?? null, actions: { Move: moves.get(pl.index)! }, actionSets: activeSetsOf(pl.inst).map((s) => s.name),
+    }));
+    const player0 = players.get(0)!;
     return freeze({
       tick,
       time,
@@ -451,9 +525,10 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
       regions: regionSnapshots,
       spawnPoints,
       actions: { Move: move },
-      actionSets: activeSetsOf(controlledInst).map((s) => s.name),
+      actionSets: activeSetsOf(player0.inst).map((s) => s.name),
       refusedBindings: router.refusedBindings().map((r) => ({ ...r })),
       cues: tickCues.map((c) => ({ ...c })),
+      ...(perPlayer.length > 0 && { players: perPlayer }),
     });
   }
 
@@ -514,10 +589,28 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
         tag: c.cue, type: c.type, instance: inst.id, source: c.source ? idOf.get(c.source) ?? null : null, effect: c.effect, level: c.level, at: c.at, count: c.count,
       })));
     },
-    setRawInput(name, value) {
-      input.set(name, value);
-      pending.push([name, value]);
+    setRawInput(name, value, player = 0) {
+      checkPlayer(player, 'setRawInput');
+      playerOf(player).input.set(name, value);
+      pending.push({ player, input: name, value });
       snapshot = null;
+    },
+    bindingsForAction(action) {
+      return router.bindingsForAction(action);
+    },
+    remapBinding(action, oldInput, newInput, options) {
+      const { overrides, conflicts } = router.planRemap(action, oldInput, newInput, options);
+      pending.push({ overrides });
+      return conflicts;
+    },
+    resetBindings(set) {
+      pending.push({ overrides: router.planReset(set) });
+    },
+    getBindingOverrides() {
+      return router.bindingOverrides();
+    },
+    setBindingOverrides(overrides) {
+      pending.push({ overrides: router.planOverrides(overrides) });
     },
   };
 }

@@ -9,8 +9,8 @@ export function createHeadlessHost(world: World, options?: { step?: number }): P
   const step = options?.step ?? 1 / 60;
   if (!(step > 0)) throw new Error(`createHeadlessHost: step must be positive, got ${step}`);
   return {
-    set(input, value) {
-      world.setRawInput(input, value);
+    set(input, value, player) {
+      world.setRawInput(input, value, player);
     },
     advance(seconds) {
       if (!(seconds >= 0)) throw new Error(`advance: seconds must be a non-negative number, got ${seconds}`);

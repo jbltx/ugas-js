@@ -44,10 +44,11 @@ export type {
 } from './gc/checkpoint.ts';
 export { distance, nearest, overlapSphere, passesFilter, withinRange } from './gc/spatial.ts';
 export type { SpatialFilter } from './gc/spatial.ts';
-export type { AbilitySnapshot, RefusedAbilitySnapshot } from './snapshot.ts';
+export type { AbilitySnapshot, PlayerSnapshot, RefusedAbilitySnapshot } from './snapshot.ts';
 export {
   InputRouter, vectorModifierStep,
-  type ActionDefinition, type ActionEdge, type ActionSetDefinition, type RefusedBinding, type TriggerBehavior,
+  type ActionDefinition, type ActionEdge, type ActionSetDefinition, type BindingConflict, type BindingInfo, type BindingOverride,
+  type RefusedBinding, type RemapOptions, type TriggerBehavior,
 } from './input.ts';
 export {
   gradeScenario, gradeWith, runtimeInfo,

@@ -58,3 +58,16 @@ test('duplicate observe label is rejected', async () => {
   expect(() => parseScript({ steps: [{ observe: 'a' }, { observe: 'a' }] })).toThrow(/duplicate/);
   await expect(runScript({ steps: [{ observe: 'a' }, { observe: 'a' }] }, host())).rejects.toThrow(/Duplicate/);
 });
+
+test('a set step may name a local player; absent, it feeds player 0', async () => {
+  expect(parseScript({ steps: [{ set: { 'Key.D': 1 }, player: 1 }] }).steps).toEqual([{ set: { 'Key.D': 1 }, player: 1 }]);
+  expect(parseScript({ steps: [{ set: { 'Key.D': 1 } }] }).steps).toEqual([{ set: { 'Key.D': 1 } }]);
+  for (const player of [-1, 0.5, '1', null]) expect(() => parseScript({ steps: [{ set: {}, player }] })).toThrow(/player/);
+  expect(() => parseScript({ steps: [{ advance: 1, player: 1 }] })).toThrow(Error);
+  const calls: [string, number, number | undefined][] = [];
+  const snap = {} as Snapshot;
+  await runScript(parseScript({ steps: [{ set: { 'Key.D': 1 }, player: 2 }, { set: { 'Key.A': 1 } }] }), {
+    set: (i, v, p) => void calls.push([i, v, p]), advance: () => {}, snapshot: () => snap,
+  });
+  expect(calls).toEqual([['Key.D', 1, 2], ['Key.A', 1, undefined]]);
+});
