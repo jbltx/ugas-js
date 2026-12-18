@@ -1,7 +1,7 @@
 export { loadGame, type Entity, type Game, type Issue, type SourceFile } from './game.ts';
 export { validateEntity } from './validate.ts';
 export { checkYamlPortability, portabilityProblem } from './yaml-portability.ts';
-export { createWorld, DEFAULT_MOVE_SPEED, regionTagsEffect, STARTUP_TAGS_EFFECT, type World } from './world.ts';
+export { createWorld, DEFAULT_MOVE_SPEED, regionTagsEffect, STARTUP_TAGS_EFFECT, type RegionEvent, type World, type WorldOptions } from './world.ts';
 export { containsPoint, rotateInverse, type RegionShape } from './region-geometry.ts';
 export type { ViewerPort } from './port.ts';
 export type { CueSnapshot, InstanceSnapshot, Quat, RegionSnapshot, Snapshot, SpawnPointSnapshot, Vec3 } from './snapshot.ts';
@@ -57,7 +57,7 @@ export {
   DEFAULT_INT_BUDGET, DeterministicRng, RNG_PROFILE, RngError,
   type RngErrorCode, type RngState,
 } from './gc/rng.ts';
-export { errorCode, isDataErrorCode, UgasError, type DataErrorCode, type PredictionErrorCode, type RuntimeErrorCode } from './errors.ts';
+export { errorCode, isDataErrorCode, SceneRefusedError, UgasError, type DataErrorCode, type PredictionErrorCode, type RuntimeErrorCode } from './errors.ts';
 export {
   PredictionClient,
   type ActivationRequest, type PredictionEvent, type PredictionOptions, type PredictionUpdate, type RequestNode, type UpdateResult,

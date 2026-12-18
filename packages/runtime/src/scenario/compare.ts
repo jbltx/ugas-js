@@ -102,6 +102,9 @@ export function judgeCoreExpectation(exp: CoreExpectation, obs: unknown, tol: To
     case 'active':
       exact('active', exp.active, obs.active);
       break;
+    case 'scene':
+      exact('loaded', exp.loaded, obs.loaded);
+      break;
   }
   return { diffs, problems };
 }

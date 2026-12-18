@@ -10,11 +10,21 @@ export interface CoreScenario {
   spec: string[];
   comment?: string;
   /** `curves`: the curves a magnitude may name (§9.4.2); from the spec's main branch, not yet in the pinned format schema. */
-  world?: { attributes?: Json[]; effects: Json[]; owned_tags?: string[]; controllers?: InlineController[]; curves?: Json[] };
-  pack?: { name: string; controller?: string; controllers?: Json[]; [key: string]: Json | undefined };
-  /** An `activate` entry (series E, ability activation) has no `apply`. */
+  /**
+   * `configurations` and `scene`: engine part "Scenes, regions and movement", from the spec's main
+   * branch. `scene` is a `scene` entity written inline; its placements are the controllers.
+   */
+  world?: { attributes?: Json[]; effects: Json[]; owned_tags?: string[]; controllers?: InlineController[]; curves?: Json[];
+    configurations?: InlineConfiguration[]; scene?: { [key: string]: Json } };
+  /** `scene`: a scene entity's `Name` in the pack, or a scene written inline (spec main). */
+  pack?: { name: string; controller?: string; controllers?: Json[]; scene?: string | { [key: string]: Json }; [key: string]: Json | undefined };
+  /**
+   * An `activate` entry (series E, ability activation) has no `apply`. A `move` entry sets a
+   * controller's anchor `to`, an `evaluate: "regions"` entry is one region evaluation (spec main).
+   */
   timeline: { at: number; apply?: string; activate?: string; id?: string; remove_at?: number; cancel_at?: number;
     comment?: string; source?: string; target?: string; controller?: string;
+    move?: string; to?: [number, number, number]; evaluate?: 'regions';
     /** With `apply`: the application's `Level` (§9.9), 1 when absent; from the spec's main branch. */
     level?: number }[];
   duration: number;
@@ -23,6 +33,9 @@ export interface CoreScenario {
 
 /** A controller of an inline world with several controllers (engine part "Several controllers"). */
 export interface InlineController { id: string; attributes: Json[]; owned_tags?: string[] }
+
+/** A controller configuration of an inline scene world, in the format's own keys (spec main). */
+export interface InlineConfiguration { name: string; attributes: Json[]; owned_tags?: string[]; active_effects?: string[]; team?: string }
 
 /** `controller` names the observed controller when the world has several. */
 export type CoreExpectation =
@@ -34,7 +47,9 @@ export type CoreExpectation =
   | { check: 'events'; controller?: string; effect: string; sequence: { event: string; at: number }[] }
   | { check: 'affordable'; controller?: string; at: number; cost: string; affordable: boolean }
   | { check: 'activation'; id: string; outcome: ActivationOutcome }
-  | { check: 'active'; controller?: string; at: number; ability: string; active: boolean };
+  | { check: 'active'; controller?: string; at: number; ability: string; active: boolean }
+  /** Whether the scene was loaded; the corpus only asserts `false`, a refused scene (§18.2, spec main). */
+  | { check: 'scene'; loaded: boolean };
 
 export type ActivationOutcome = 'activated' | 'rejected';
 
@@ -51,6 +66,7 @@ export interface CoreObservation {
   active?: boolean;
   sequence?: { event: string; at: number }[];
   affordable?: boolean;
+  loaded?: boolean;
 }
 
 /** What the driver returns for a scenario that uses a part it does not run. */
