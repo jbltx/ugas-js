@@ -15,6 +15,12 @@
 // watermark has passed its Base and an installed checkpoint no longer holds the attempt active, or
 // on reconnect. A node's attempt ID is `predictedAttemptId(base, sub)`.
 //
+// Random draws (§9.5, §9.5.1): each applied node owns the stream of (the request's `seed`, its
+// Sub), started again each time the node is applied (its first prediction and every replay), so a
+// replay draws the same words. `onApply` hands the host the node and its stream; `stream` finds it
+// later. A stream lives only with the speculation that applied it: an unwound prediction, a
+// rollback, an incorporated Base and a discard drop it. A cancelled node keeps its stream.
+//
 // Cues (§13.8.5): the first prediction and the first cancellation emit cues; a replay, an installed
 // checkpoint and a re-applied cancellation emit none.
 //
@@ -32,7 +38,7 @@
 import { errorCode, isDataErrorCode, UgasError, type PredictionErrorCode } from '../errors.ts';
 import type { ControllerCheckpoint } from './checkpoint.ts';
 import type { GameplayController } from './controller.ts';
-import { RNG_PROFILE } from './rng.ts';
+import { DeterministicRng, RNG_PROFILE } from './rng.ts';
 
 /** One node of an activation request: `sub` its index, `parent` an earlier node's `sub` (null for the root). */
 export interface RequestNode { sub: number; parent: number | null; ability: string; target?: string }
@@ -41,8 +47,10 @@ export interface RequestNode { sub: number; parent: number | null; ability: stri
  * An activation request (§13.4): one per independent input, sent once with all its nodes. `base`
  * is its identity, allocated 1, 2, 3, … per epoch with no gaps; a node's attempt ID on the wire is
  * `(base, sub)` (§8.8.1). Every ability this runtime accepts may be predicted: `AsyncValidation`
- * with `Required: true`, the only kind `Predicted` gates (§8.8), is refused at grant. `seed` is the request's RNG seed: without one (or with another `rngProfile`) the request is not
- * predicted and waits for the authority. Nothing in the runtime draws from it yet.
+ * with `Required: true`, the only kind `Predicted` gates (§8.8), is refused at grant. `seed` is the request's RNG seed, the server-assigned
+ * `PredictionKey.Seed` of its Base as unsigned decimal text: without one (or with another
+ * `rngProfile`) the request is not predicted and waits for the authority. Each node draws from the
+ * stream of (`seed`, its `sub`), see `PredictionOptions.onApply`.
  */
 export interface ActivationRequest { base: number; nodes: RequestNode[]; seed?: string; rngProfile?: string }
 
@@ -86,7 +94,19 @@ export interface PredictionOptions {
   maxRequests?: number;
   /** The controller a node's `target` names; unresolved targets activate with no target. */
   resolveTarget?: (id: string) => GameplayController | undefined;
+  /**
+   * Called each time a node is applied while predicting: on its first prediction and on every
+   * replay (`replay` true), after its activation. `node.rng` is the node's stream (§9.5.1), made on
+   * first read from the request's `seed` and the node's `sub`; every application starts it again.
+   * Draws belong to the speculation: nothing here may leave the client (no cue, no message).
+   */
+  onApply?: (node: AppliedNode) => void;
 }
+
+/** A node as `onApply` sees it. */
+export interface AppliedNode { base: number; sub: number; attemptId: string; replay: boolean; readonly rng: DeterministicRng }
+
+interface Stream { seed: string; sub: number; rng?: DeterministicRng }
 
 interface Since { ms: number; frame: number }
 type Action =
@@ -130,6 +150,9 @@ export class PredictionClient {
   /** Attempt IDs of locally cancelled nodes (§8.8.5). */
   private readonly cancelled = new Set<string>();
   private current = '';
+  private readonly onApply: ((node: AppliedNode) => void) | undefined;
+  /** The stream of each applied node of the current speculation, by attempt ID. */
+  private readonly streams = new Map<string, Stream>();
 
   constructor(gc: GameplayController, o: PredictionOptions) {
     const group = gc.group;
@@ -140,6 +163,7 @@ export class PredictionClient {
     this.epoch = o.epoch;
     this.owner = o.owner;
     this.resolveTarget = o.resolveTarget ?? (() => undefined);
+    this.onApply = o.onApply;
     this.baseline = gc.captureState();
   }
 
@@ -166,6 +190,16 @@ export class PredictionClient {
   overlays(): string[] {
     const key = (l: string) => l.split(':').map(Number) as [number, number];
     return [...this.overlayLabels].sort((x, y) => key(x)[0] - key(y)[0] || key(x)[1] - key(y)[1]);
+  }
+
+  /**
+   * The stream of node `sub` of request `base` in the current speculation, made on first read;
+   * undefined when the node is not applied (not predicted, unwound, rolled back or incorporated).
+   */
+  stream(base: number, sub: number): DeterministicRng | undefined {
+    const s = this.streams.get(predictedAttemptId(base, sub));
+    if (s && !s.rng) s.rng = new DeterministicRng(s.seed, s.sub);
+    return s?.rng;
   }
 
   /**
@@ -217,6 +251,7 @@ export class PredictionClient {
       const mutated = this.gc.events.length !== logged;
       this.gc.restoreState(before, { keepOrder: true });
       this.overlayLabels = overlays;
+      for (const node of req.nodes) this.streams.delete(predictedAttemptId(req.base, node.sub));
       if (!isDataErrorCode(errorCode(e))) throw e;
       if (mutated) this.events.push({ type: 'predict', base: req.base });
       this.events.push({ type: 'unwind', base: req.base });
@@ -256,6 +291,13 @@ export class PredictionClient {
         continue;
       }
       applied.push(node.sub);
+      // Started again on every application (§9.5.1): a replay draws the same words.
+      const id = predictedAttemptId(req.base, node.sub);
+      this.streams.set(id, { seed: req.seed!, sub: node.sub });
+      if (this.onApply) {
+        const stream = () => this.stream(req.base, node.sub)!;
+        this.onApply({ base: req.base, sub: node.sub, attemptId: id, replay, get rng() { return stream(); } });
+      }
     }
     // A cancelled request is ended again once all its nodes are replayed, in Sub order (§8.8.5).
     if (replay) for (const node of req.nodes) if (this.cancelled.has(predictedAttemptId(req.base, node.sub))) this.gc.cancelAttempt(predictedAttemptId(req.base, node.sub));
@@ -290,6 +332,7 @@ export class PredictionClient {
       this.endCancelled();
     }, true);
     this.overlayLabels.clear();
+    this.streams.clear();
     this.journal = [];
     this.ready = false;
     this.events.push({ type: reason });
@@ -398,6 +441,7 @@ export class PredictionClient {
     this.watermark = u.resolvedThrough;
     this.baseline = u.state;
     this.overlayLabels.clear();
+    this.streams.clear();
     const incorporated = new Set([...u.includedBases, ...resolved.keys()]);
     for (const [base, accepted] of resolved) this.terminal.set(base, accepted);
     for (const base of [...this.requests.keys()]) {

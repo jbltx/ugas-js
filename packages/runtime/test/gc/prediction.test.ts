@@ -48,6 +48,21 @@ const codeOf = (f: () => void) => {
 };
 
 describe('PredictionClient', () => {
+  test('a node draws from the stream of its seed and Sub, again from the start on replay, and still when cancelled (§9.5.1)', () => {
+    const drawn: string[] = [];
+    const { client, fire, update, gc } = setup({ onApply: (n) => drawn.push(`${n.attemptId}${n.replay ? ' replay' : ''} ${n.rng.next()}`) });
+    const before = gc.captureState();
+    fire(1, 'Fire', '42');
+    client.cancel(1);
+    expect(client.stream(1, 0)!.draws).toBe(1);
+    client.step(16, 16);
+    client.receive(update({ revision: 1, state: before }));
+    expect(drawn).toEqual(['1:0 565663470', '1:0 replay 565663470']);
+    expect(client.stream(1, 0)!.draws).toBe(1);
+    client.receive(update({ revision: 2, resolvedThrough: 1, outcomes: [{ base: 1, accepted: [true] }], state: before }));
+    expect(client.stream(1, 0)).toBeUndefined();
+  });
+
   test('predicts a request, then the authority confirms it', () => {
     const { client, fire, update, gc, mana } = setup();
     fire(1);
