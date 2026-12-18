@@ -8,7 +8,7 @@ import own from '../package.json' with { type: 'json' };
 import { errorCode } from './errors.ts';
 import type { Game, Issue } from './game.ts';
 import { expectedValue, judgeCoreExpectation, TOL } from './scenario/compare.ts';
-import { playCoreScenario, unsupportedPart, type ControllerState } from './scenario/driver.ts';
+import { playCoreScenario, unsupportedPart, type ControllerState, type RunTrace } from './scenario/driver.ts';
 import { duplicateNames } from './scenario/pack.ts';
 import { ScenarioError, UNSUPPORTED, type CoreExpectation, type CoreScenario } from './scenario/types.ts';
 
@@ -19,7 +19,10 @@ export interface GradeOptions {
   relTol?: number;
   /** Absolute tolerance for attribute values and event times; not below 1e-9 (the default). */
   absTol?: number;
-  /** Also record a state frame at every instant an event is due. Default false. */
+  /**
+   * Also give the run trace (`GradeResult.trace`) and record a state frame at every instant an
+   * event is due. Default false.
+   */
   trace?: boolean;
 }
 
@@ -49,6 +52,7 @@ export interface GradeResult {
   pass: boolean;
   observations: object[] | null;
   checks: GradeCheck[];
+  /** Provisional: replaced by `trace` once the spec releases the run trace. */
   states: { at: number; controllers: Record<string, ControllerState> }[];
   /**
    * Grants the runtime refused while creating the scenario's controllers (§4.3), in controller then
@@ -56,7 +60,13 @@ export interface GradeResult {
    * Always present, empty when none.
    */
   refusedGrants: RefusedGrantRecord[];
+  /** Provisional: replaced by `trace` once the spec releases the run trace. */
   events: { at: number; controller: string; effect: string; event: string }[];
+  /**
+   * The run trace (the spec's conformance/core/trace.schema.json): every event in processing order,
+   * each with the complete state after it. Only with `options.trace` and a run that was executed.
+   */
+  trace?: RunTrace;
   replay: {
     format: 'ugas-js/grade@1';
     scenario: unknown;
@@ -165,6 +175,6 @@ export function gradeWith(game: Game, scenario: unknown, options: GradeOptions, 
   });
   return {
     scenario: id, status: 'graded', pass: checks.every((c) => c.pass), observations: play.observations, checks,
-    states: play.states, refusedGrants, events: play.events, ...base,
+    states: play.states, refusedGrants, events: play.events, ...(play.trace && { trace: play.trace }), ...base,
   };
 }

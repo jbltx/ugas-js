@@ -46,4 +46,4 @@ export {
   type GradeCheck, type GradeError, type GradeErrorCode, type GradeOptions, type GradeResult, type GradeSource, type RefusedGrantRecord, type RuntimeInfo,
 } from './grade.ts';
 export { errorCode, UgasError, type RuntimeErrorCode } from './errors.ts';
-export type { ControllerState } from './scenario/driver.ts';
+export type { ControllerState, RunTrace, TraceEvent, TraceState } from './scenario/driver.ts';

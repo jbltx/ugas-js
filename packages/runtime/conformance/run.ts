@@ -1,14 +1,19 @@
 // Runs the three UGAS conformance corpora through the adapter and prints a scoreboard.
-// Usage: pnpm conformance. Exit code 1 when the passing set differs from baseline.json
+// Usage: pnpm conformance [--traces <dir>]. `--traces` also writes the run trace of every core and
+// engine scenario the runtime runs to <dir>/core/<id>.trace.json and <dir>/engine/<id>.trace.json,
+// one directory per corpus as the spec runner's `--traces` reads them. Exit code 1 when the passing set differs from baseline.json
 // or the schema corpus is not 100%.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fileUrl, files } from '@ugas/spec';
 import { parse } from 'yaml';
+import { playCoreScenario } from '../src/scenario/driver.ts';
 import { validateEntity } from '../src/validate.ts';
 import { adapter as defaultAdapter, UNSUPPORTED } from './adapter.ts';
 import type { BehaviorFixture, BehaviorObservation, ConformanceAdapter, CoreObservation, CoreScenario } from './adapter.ts';
 import { compareBehavior, compareCore } from './compare.ts';
+import { loadPack } from './pack.ts';
 
 export type Status = 'pass' | 'fail' | 'unsupported';
 export interface CaseResult { id: string; series: string; status: Status; problems: string[] }
@@ -105,7 +110,38 @@ function table(title: string, results: CaseResult[]): string[] {
   return lines;
 }
 
-function main(): number {
+/**
+ * Writes `<dir>/<id>.trace.json` for every scenario the runtime runs; returns the ids written and,
+ * with a reason, the ids skipped.
+ */
+export function writeTraces(dir: string, scenarios: CoreScenario[]): { written: string[]; skipped: string[] } {
+  mkdirSync(dir, { recursive: true });
+  const written: string[] = [];
+  const skipped: string[] = [];
+  for (const s of scenarios) {
+    let play;
+    try {
+      play = playCoreScenario(s, { ...(s.pack && { game: loadPack(s.pack.name) }), trace: true });
+    } catch (e) {
+      skipped.push(`${s.id}: ${String(e)}`);
+      continue;
+    }
+    if (play === UNSUPPORTED || !play.trace) {
+      skipped.push(`${s.id}: unsupported`);
+      continue;
+    }
+    writeFileSync(join(dir, `${s.id}.trace.json`), JSON.stringify(play.trace, null, 2) + '\n');
+    written.push(s.id);
+  }
+  return { written, skipped };
+}
+
+function main(argv: string[]): number {
+  const at = argv.indexOf('--traces');
+  if (at >= 0 && !argv[at + 1]) {
+    console.error('--traces needs a directory');
+    return 2;
+  }
   const report = runAll();
   const accepted = report.schema.filter((s) => s.shouldPass);
   const rejected = report.schema.filter((s) => !s.shouldPass);
@@ -129,6 +165,14 @@ function main(): number {
       `the official runners' --results needs every scenario, so they pass only once all are supported)`,
   );
 
+  if (at >= 0) {
+    for (const [corpus, scenarios] of [['core', loadCore()], ['engine', loadEngine()]] as const) {
+      const dir = resolve(argv[at + 1]!, corpus);
+      const { written, skipped } = writeTraces(dir, scenarios);
+      lines.push(`wrote ${written.length} trace(s) to ${dir}`, ...skipped.map((x) => `  no trace: ${x}`));
+    }
+  }
+
   const problems = baselineDiff(report, loadBaseline());
   for (const s of report.schema.filter((x) => !x.ok))
     problems.push(`schema: ${s.path} was ${s.shouldPass ? 'rejected' : 'accepted'}`);
@@ -137,4 +181,4 @@ function main(): number {
   return problems.length ? 1 : 0;
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) process.exitCode = main();
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) process.exitCode = main(process.argv.slice(2));

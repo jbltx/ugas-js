@@ -326,8 +326,11 @@ export class AbilitySystem {
 
   /** §8.3 checks in order, then Commit (§8.4), then the task sequence (§10.7). */
   tryActivate(handle: AbilityHandle, target?: GameplayController): ActivationResult {
-    const reject = (failed: ActivationCheck): ActivationResult => ({ activated: false, failed });
     const grant = this.grants.get(handle);
+    const reject = (failed: ActivationCheck): ActivationResult => {
+      if (grant) this.owner.group.observer?.ability(this.owner, { event: 'rejected', ability: grant.def.name, at: this.owner.time });
+      return { activated: false, failed };
+    };
     if (!grant) return reject('Granted');
     const def = grant.def;
     const gc = this.owner;
@@ -358,6 +361,7 @@ export class AbilitySystem {
         name: activationOwnedTagsEffect(def.name), durationPolicy: 'Infinite', modifiers: [],
         grantedTags: [...def.activationOwnedTags], requiredTags: [], blockedTags: [], executionPolicy: 'RunInParallel', priority: 0,
       }).handle;
+    gc.group.observer?.ability(gc, { event: 'activated', ability: def.name, at: gc.time });
     // Every active attempt of every other matching grant, in activation order (§8.4 step 4).
     for (const other of this.active.slice())
       if (other.grant !== grant && other.state === 'active' &&
@@ -562,6 +566,7 @@ export class AbilitySystem {
     }
     if (a.ownedTags !== null) this.owner.removeEffect(a.ownedTags);
     a.ownedTags = null;
+    this.owner.group.observer?.ability(this.owner, { event: cancelled ? 'cancelled' : 'ended', ability: a.grant.def.name, at: this.owner.time });
   }
 
   private cooldownDefinition(def: AbilityDefinition): EffectDefinition {

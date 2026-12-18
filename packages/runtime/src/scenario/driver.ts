@@ -5,6 +5,7 @@ import { UgasError } from '../errors.ts';
 import type { Game } from '../game.ts';
 import type { ActivationResult } from '../gc/abilities.ts';
 import type { AttributeDefinition } from '../gc/attributes.ts';
+import { activationOwnedTagsEffect } from '../gc/abilities.ts';
 import {
   ControllerGroup, GameplayController, OWNED_TAGS_EFFECT, sameInstant, type ApplyResult, type Vec3,
 } from '../gc/controller.ts';
@@ -28,18 +29,42 @@ export interface Frame { at: number; controllers: Record<string, ControllerState
 
 export interface EventRecord { at: number; controller: string; effect: string; event: string }
 
+/** One controller's state in a run trace (conformance/core/trace.schema.json). */
+export interface TraceState { current: Record<string, number>; base: Record<string, number>; tags: Record<string, number> }
+
+/** One event of a run trace: `state` with one controller, `controller` and `states` with several. */
+export interface TraceEvent {
+  at: number;
+  event: string;
+  effect?: string;
+  ability?: string;
+  timeline?: number;
+  controller?: string;
+  state?: TraceState;
+  states?: Record<string, TraceState>;
+}
+
+/** A run trace (conformance/core/README.md, "Run traces"): `initial` with one controller, `initial_states` with several. */
+export interface RunTrace {
+  scenario: string;
+  duration: number;
+  initial?: TraceState;
+  initial_states?: Record<string, TraceState>;
+  events: TraceEvent[];
+}
+
 export interface PlayOptions {
   /** The data a `pack` scenario is built from. Ignored by an inline `world`. */
   game?: Game;
   /** The host's update step; `Infinity` (default) jumps from one instant to the next. */
   step?: number;
-  /** Also record a frame at every instant an event is due between the visited instants. */
+  /** Also record a frame at every instant an event is due between the visited instants, and the run trace. */
   trace?: boolean;
   /** Called once the controllers exist, before anything is checked or played, with them by id. */
   onControllers?: (controllers: ReadonlyMap<string, GameplayController>) => void;
 }
 
-export interface Play { observations: CoreObservation[]; states: Frame[]; events: EventRecord[] }
+export interface Play { observations: CoreObservation[]; states: Frame[]; events: EventRecord[]; trace?: RunTrace }
 
 /** The key of the one controller of a single-controller scenario. */
 const ONLY = '';
@@ -106,6 +131,7 @@ export function playCoreScenario(s: CoreScenario, options: PlayOptions = {}): Pl
   const step = options.step ?? Infinity;
   const trace = options.trace ?? false;
   const group = new ControllerGroup();
+  const recorder = trace ? traceRecorder(group) : undefined;
   const gcs = controllersFor(s, group, options.game);
   options.onControllers?.(gcs);
   const all = [...gcs.values()];
@@ -221,6 +247,7 @@ export function playCoreScenario(s: CoreScenario, options: PlayOptions = {}): Pl
     s.timeline.forEach((e, i) => {
       if (!sameInstant(e.at, t)) return;
       if (wantBefore.has(i)) before.set(i, snapAll());
+      const mark = recorder?.events.length ?? 0;
       if (e.activate !== undefined) {
         const gc = gcOf(e.controller);
         activations.set(i, gc.tryActivateAbility(grantOf(gc, e.activate), e.target === undefined ? undefined : gcOf(e.target)));
@@ -228,6 +255,7 @@ export function playCoreScenario(s: CoreScenario, options: PlayOptions = {}): Pl
         const target = gcOf(e.target);
         results.set(i, target.applyEffect(e.apply!, { source: e.source === undefined ? target : gcOf(e.source) }));
       }
+      recorder?.markTimeline(i, mark, e.activate !== undefined ? 'ability' : 'effect');
       if (wantAfter.has(i)) after.set(i, snapAll());
     });
     s.timeline.forEach((e, i) => {
@@ -296,7 +324,68 @@ export function playCoreScenario(s: CoreScenario, options: PlayOptions = {}): Pl
   // The group's log is in processing order, which is also time order.
   const events = group.events.map(({ controller, event }) =>
     ({ at: event.at, controller: idOf.get(controller)!, effect: event.effect, event: event.event }));
-  return { observations, states: frames, events };
+  return { observations, states: frames, events, ...(recorder && { trace: recorder.finish(s, idOf) }) };
+}
+
+const generated = (effect: string): boolean =>
+  effect === OWNED_TAGS_EFFECT || effect.startsWith(activationOwnedTagsEffect(''));
+
+const traceState = (gc: GameplayController): TraceState => {
+  const { current, base, tags } = controllerState(gc);
+  return { current, base, tags };
+};
+
+interface Recorded { gc: GameplayController; event: TraceEvent; states: Map<GameplayController, TraceState> }
+
+/**
+ * Records a run trace from the group's events as they are processed: every controller's state after
+ * each event. The effects generated for owned tags (§9.7) have no event.
+ */
+function traceRecorder(group: ControllerGroup) {
+  const initial = new Map<GameplayController, TraceState>();
+  const events: Recorded[] = [];
+  const push = (gc: GameplayController, event: TraceEvent) =>
+    events.push({ gc, event, states: new Map(group.controllers.map((c) => [c, traceState(c)])) });
+  group.observer = {
+    created: (gc) => { initial.set(gc, traceState(gc)); },
+    effect: (gc, e) => { if (!generated(e.effect)) push(gc, { at: e.at, event: e.event, effect: e.effect }); },
+    ability: (gc, e) => push(gc, { at: e.at, event: e.event, ability: e.ability }),
+  };
+  return {
+    events,
+    /**
+     * Timeline entry `i` directly caused, among the events since `from`: an application, the first
+     * event and an execution on application right after it; an activation, every event up to its
+     * `activated` or `rejected` (the Commit).
+     */
+    markTimeline(i: number, from: number, kind: 'effect' | 'ability') {
+      const made = events.slice(from);
+      if (kind === 'ability') {
+        const last = made.findIndex((r) => r.event.ability !== undefined);
+        for (const r of made.slice(0, last + 1)) r.event.timeline = i;
+        return;
+      }
+      const [first, second] = made;
+      if (!first) return;
+      first.event.timeline = i;
+      if (first.event.event === 'applied' && second?.event.event === 'executed' && second.gc === first.gc &&
+        second.event.effect === first.event.effect && second.event.at === first.event.at) second.event.timeline = i;
+    },
+    finish(s: CoreScenario, idOf: ReadonlyMap<GameplayController, string>): RunTrace {
+      group.observer = undefined;
+      const many = group.controllers.length > 1;
+      // A controller created after an event has, in that event's states, the state it is created with.
+      const statesOf = (m: Map<GameplayController, TraceState>) =>
+        Object.fromEntries(group.controllers.map((c) => [idOf.get(c)!, m.get(c) ?? initial.get(c)!]));
+      const out = events.map(({ gc, event, states }): TraceEvent => many
+        ? { ...event, controller: idOf.get(gc)!, states: statesOf(states) }
+        : { ...event, state: states.get(gc)! });
+      const only = group.controllers[0]!;
+      return many
+        ? { scenario: s.id, duration: s.duration, initial_states: statesOf(new Map()), events: out }
+        : { scenario: s.id, duration: s.duration, initial: initial.get(only)!, events: out };
+    },
+  };
 }
 
 /**
