@@ -14,7 +14,7 @@ Milestone 3. Implemented:
 - Abilities (§8): grant, activation checks, commit with cost and cooldown, cancel, tag relationships (`src/gc/abilities.ts`).
 - Ability tasks (§10.7, §10.8): the core tasks, with waits scheduled by due time.
 - Effects applied from one controller to another, and one order of events for all controllers at one instant (§9.3).
-- Spatial queries and the default team model (§17.1 to §17.3, `src/gc/spatial.ts`).
+- Spatial queries and the default team model (§17.1 to §17.3, `src/gc/spatial.ts`). Teams come from the data: the controller configuration's `Team`, replaced by the placement's.
 - Input routing (§11, `src/input.ts`): mappings, action sets, `OnPressed`, `OnReleased` and `WhileHeld`, routing to grants by `InputID`.
 
 Not implemented: cues, asynchronous validation, prediction, persistence, networking, and the §9.5.1 random generator.
@@ -54,9 +54,11 @@ Open `http://localhost:5173/?game=arena`. Query parameters:
 
 If a game fails to load, the page lists the issues instead of the scene.
 
-The HUD lists each instance's abilities, with their `InputID` in brackets and a dot while active, and the active action sets.
+The HUD shows each instance's controller and team, lists its abilities, with their `InputID` in brackets and a dot while active, and the active action sets.
 
-`games/duel` has a player and a training dummy. Open `http://localhost:5173/?game=duel`, move with WASD and press Space to cast `Strike`: 20 Mana, 1 s cooldown, it hits the nearest other controller within 3 units 0.3 s after the press.
+In the arena, the left mouse button casts the fireball (action `Fire`).
+
+`games/duel` is a minimal sample of our own: a player and a training dummy, one ability, one input mapping. Open `http://localhost:5173/?game=duel`, move with WASD and press Space to cast `Strike`: 20 Mana, 1 s cooldown, it hits the nearest hostile controller within 3 units 0.3 s after the press.
 
 ## Conventions
 
@@ -65,10 +67,11 @@ The viewer and runtime apply these without any authoring.
 - **Visuals by primitive.** Each placement is a capsule with feet at `Position`, coloured from its controller name. Regions are translucent spheres, boxes or capsules with no collider. Spawn points are small rings. The ground is a fixed plane at y = 0.
 - **Physics.** Rapier runs in the viewer at 1/60 s. Placements are dynamic bodies with locked rotation. After each step the viewer reports every body pose as an anchor.
 - **Mover.**
-  - The controlled instance is the first enabled placement holding `Faction.Player` (or a child tag).
+  - The controlled instance is the enabled placement with `PlayerIndex: 0` (§11.9, §18.2). There is one local player. A scene without such a placement has no controlled instance and receives no input. A placement with another `PlayerIndex` receives no input. Two enabled placements with one `PlayerIndex` are refused at load.
   - It reads the `Axis2D` action named `Move`. Keys come from the game's input mapping with `Platform: PC` (`CompositeInputs` Up/Down/Left/Right). Without one, WASD.
   - Speed is the base value of `MoveSpeed`, default 5.
   - `intent.velocity = [x, 0, -y] * speed`, diagonal normalised. Forward is -z. The runtime only publishes the intent; the host moves the body.
+- **Teams.** An instance's `Team` is its placement's `Team`, else its controller configuration's, else none (§17.2). `Affiliation` reads teams, not tags.
 - **Input to abilities.**
   - The runtime uses the game's input mapping with `Platform: PC`, or the one with no `Platform`.
   - Action sets are active by the tags of the controlled instance (§11.3).
@@ -77,7 +80,7 @@ The viewer and runtime apply these without any authoring.
   - Raw input set between two ticks is processed at the next tick, in call order.
 - **Key names** (`packages/viewer/src/keys.ts`, from `KeyboardEvent.code`). Both name key positions on a US QWERTY layout:
   - Used by the pinned spec's examples and genre packs: `Key.<Letter>` (`Key.W`), the digit row as `Key.0`..`Key.9`, `Key.Space`, `Key.LeftShift`, `Key.Escape`.
-  - The rest follows the keyboard catalogue for §11.4 from [jbltx/ugas#162](https://github.com/jbltx/ugas/pull/162), in draft.17 and not on npm yet: `Key.F1`..`Key.F12`, `Key.Enter`, `Key.Tab`, `Key.Backspace`, `Key.Delete`, `Key.Insert`, `Key.Home`, `Key.End`, `Key.PageUp`, `Key.PageDown`, `Key.CapsLock`, Left/Right `Shift`, `Ctrl`, `Alt`, `Meta` (`Key.LeftCtrl`), `Key.UpArrow` and the other arrows, `Key.Minus`, `Key.Equals`, `Key.LeftBracket`, `Key.RightBracket`, `Key.Backslash`, `Key.Semicolon`, `Key.Quote`, `Key.Comma`, `Key.Period`, `Key.Slash`, `Key.Backquote`, `Key.Numpad0`..`Key.Numpad9`, `Key.NumpadAdd`, `Key.NumpadSubtract`, `Key.NumpadMultiply`, `Key.NumpadDivide`, `Key.NumpadDecimal`, `Key.NumpadEnter`.
+  - The rest follows the §11.4 keyboard catalogue ([jbltx/ugas#162](https://github.com/jbltx/ugas/pull/162)): `Key.F1`..`Key.F12`, `Key.Enter`, `Key.Tab`, `Key.Backspace`, `Key.Delete`, `Key.Insert`, `Key.Home`, `Key.End`, `Key.PageUp`, `Key.PageDown`, `Key.CapsLock`, Left/Right `Shift`, `Ctrl`, `Alt`, `Meta` (`Key.LeftCtrl`), `Key.UpArrow` and the other arrows, `Key.Minus`, `Key.Equals`, `Key.LeftBracket`, `Key.RightBracket`, `Key.Backslash`, `Key.Semicolon`, `Key.Quote`, `Key.Comma`, `Key.Period`, `Key.Slash`, `Key.Backquote`, `Key.Numpad0`..`Key.Numpad9`, `Key.NumpadAdd`, `Key.NumpadSubtract`, `Key.NumpadMultiply`, `Key.NumpadDivide`, `Key.NumpadDecimal`, `Key.NumpadEnter`.
   - Any other key is ignored.
 
 ## Agent playtest
@@ -110,7 +113,7 @@ Script format, shared by both hosts:
 
 A snapshot has `tick`, `time`, `scene`, `instances[]`, `regions[]`, `spawnPoints[]`, `actions` and `actionSets` (the controlled instance's active action sets, in declaration order). Each instance has:
 
-- `id`, `controller`, `position`, `rotation`, `controlled`, `intent.velocity`;
+- `id`, `controller`, `team` (string or null), `position`, `rotation`, `controlled`, `intent.velocity`;
 - `attributes`: Current Values;
 - `base`: Base Values;
 - `tags`: the tags the controller holds;
@@ -133,6 +136,18 @@ The lava script walks the player south into `LavaPit`, waits 3 s, walks back out
 - `entered`: Health 95, tags `State.Debuff.Burning` and `Zone.Hazard.Fire`, effects `LavaBurnEffect` and `<Region LavaPit GrantedTags>`, `regions: ["LavaPit"]`.
 - `inside`: Health 80 (5 more per second).
 - `walked-out`, `later`: Health 80, the burning tag, the zone tag and both effects gone.
+
+```sh
+pnpm -s play games/arena games/arena/playtests/cast-fireball.json
+```
+
+The fireball script presses the left mouse button, waits for the hit, presses again during the cooldown, then waits it out. The numbers come from the data: Mana 100, cost 25, cooldown 5 s, cast time 0.5 s, 25 damage on the nearest hostile within 20 units, which is `goblin-1` (Health 60 by override). Expect:
+
+- `start`: `player-1` Mana 100, `goblin-1` Health 60, `goblin-2` Health 100.
+- `casting`: Mana 75, tags `Cooldown.Ability.Fireball` and `State.Casting`; `goblin-1` still at 60.
+- `hit`: `goblin-1` at Health 35, `State.Casting` gone.
+- `during-cooldown`: the second press does nothing; Mana stays 75, `goblin-1` stays 35.
+- `after-cooldown`: `Cooldown.Ability.Fireball` gone.
 
 In the browser (`?paused=1`) the same script gives the same gameplay state. Entry and exit can shift by a tick, because the body moves at slightly under 5 units per second.
 
@@ -174,20 +189,20 @@ Use `?paused=1` for browser playtests so that `advance` steps physics exactly.
 pnpm -s conformance
 ```
 
-It runs the three corpora shipped in `@ugas/spec`, plus the vendored engine corpus, and prints a scoreboard per series:
+It runs the four corpora shipped in `@ugas/spec` and prints a scoreboard per series:
 
 - schema (`conformance`): the loader's validator must accept every `valid/` file and reject every `invalid/` file. This one is gating.
-- core (`core-conformance`): run through the adapter in `packages/runtime/conformance/adapter.ts`. All 87 scenarios pass, including the 16 that build their controller from a genre pack (`conformance/pack.ts`). A test also runs the corpus at four update step sizes and expects the same results (`conformance/step-size.test.ts`).
-- engine (series E: several controllers, source and target, ability activation): 7/7 pass. The pinned package does not ship it, so it is vendored from spec `main` at `09112fa` (`conformance/vendor/engine/VENDORED.md`). The folder goes at the pin bump.
+- core (`core-conformance`): run through the adapter in `packages/runtime/conformance/adapter.ts`. All 91 scenarios pass, including the 16 that build their controller from a genre pack (`conformance/pack.ts`). A test also runs the corpus at four update step sizes and expects the same results (`conformance/step-size.test.ts`).
+- engine (`engine-conformance`, series E: several controllers, source and target, ability activation): all 7 scenarios pass.
 - behaviour (`behavioral-conformance`): async validation, prediction and RNG are not implemented. All 90 scenarios are `unsupported`.
 
 All supported scenarios run at four update step sizes.
 
-`baseline.json` lists the core and behaviour scenarios expected to pass. The run fails on a regression or on a pass that is not listed, so the list only grows. The last line reads `baseline: ok`.
+`baseline.json` lists the core, engine and behaviour scenarios expected to pass. The run fails on a regression or on a pass that is not listed, so the list only grows. The last line reads `baseline: ok`.
 
 The pack adapter refuses a scenario, rather than guessing, when an effect in the pack uses a field outside the core shape (an engine seam or a multi-controller feature), or when an `AttributeBased` magnitude is not constant for the whole scenario. The runtime itself drops nothing; these refusals live only in `conformance/pack.ts`.
 
-What the harness does not do: it does not run the official Python runners. It writes `conformance/out/observed-{core,behavior}.json` for supported scenarios only, while the official runners' `--results` need every scenario.
+What the harness does not do: it does not run the official Python runners. It writes `conformance/out/observed-{core,behavior,engine}.json` for supported scenarios only, while the official runners' `--results` need every scenario.
 
 ## What the runtime refuses
 
@@ -233,7 +248,7 @@ Where the spec leaves room, the runtime does this:
 
 All pins live in the `catalog:` of `pnpm-workspace.yaml`, with an override forcing a single `three`. Bump `three`, `@types/three`, `@react-three/fiber` and `@react-three/rapier` together. Check with `pnpm why three` (one version).
 
-`minimumReleaseAgeExclude` in `pnpm-workspace.yaml` exempts the exact version of `@ugas/spec` 1.0.0-draft.16 from pnpm's release-age guard, because it was published recently. Remove the entry once it ages. No other package is exempt: pin versions old enough to pass the guard.
+`minimumReleaseAgeExclude` in `pnpm-workspace.yaml` exempts the exact version of `@ugas/spec` 1.0.0-draft.17 from pnpm's release-age guard, because it was published recently. Remove the entry once it ages. No other package is exempt: pin versions old enough to pass the guard.
 
 ## Known limits
 
@@ -247,16 +262,9 @@ All pins live in the `catalog:` of `pnpm-workspace.yaml`, with an override forci
 
 ## Spec status
 
-`1.0.0-draft.17` is released on GitHub. It includes [jbltx/ugas#161](https://github.com/jbltx/ugas/pull/161), [jbltx/ugas#162](https://github.com/jbltx/ugas/pull/162) and [jbltx/ugas#164](https://github.com/jbltx/ugas/pull/164) to [jbltx/ugas#174](https://github.com/jbltx/ugas/pull/174). `@ugas/spec` on npm is still draft.16, so the pin stays.
-
-Until the pin moves:
-
-- The engine corpus is vendored.
-- `Team` and `PlayerIndex` are not read from game data, because the pinned schema rejects them. Teams exist only in code and scenarios. The controlled instance is still found by the `Faction.Player` convention.
-- The arena fireball cannot be cast; the castable version is in draft.17. This is why `games/duel` exists.
-- Our arena copy predates the upstream fix of the example. Re-copy it at the pin bump. Draft.17 also removes the standalone `attribute` entity type ([jbltx/ugas#169](https://github.com/jbltx/ugas/pull/169)), which makes `games/arena/entities/mana_attribute.yaml` invalid; the re-copy covers it.
+The pin is `@ugas/spec` `1.0.0-draft.17`. Nothing is vendored: the conformance corpora and the arena example come from the installed package. `games/arena/entities/` is a copy of the package's arena example files, unchanged.
 
 Open and not followed yet:
 
 - [jbltx/ugas#175](https://github.com/jbltx/ugas/pull/175): a grant never blocks its own attempts, a bad cost or cooldown is refused at grant, `WaitAny` children.
-- [jbltx/ugas#177](https://github.com/jbltx/ugas/pull/177): the GC identifier is creation order, which is what this runtime does.
+- [jbltx/ugas#177](https://github.com/jbltx/ugas/pull/177): the GC identifier is creation order, which is what this runtime already does.

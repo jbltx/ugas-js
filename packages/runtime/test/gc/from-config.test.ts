@@ -21,7 +21,7 @@ describe('controllerFromConfig: arena', () => {
 
   test('attributes of the registered sets, configuration Base Values over DefaultBaseValue, owned tags', () => {
     const gc = controllerFromConfig(game, 'PlayerCharacter');
-    expect(gc.attributeNames).toEqual(['AttackPower', 'Armor', 'MaxHealth', 'Health']);
+    expect(gc.attributeNames).toEqual(['MaxHealth', 'Health', 'Mana', 'AttackPower', 'Armor']);
     expect([gc.baseValue('AttackPower'), gc.baseValue('Armor')]).toEqual([15, 0]);
     expect(gc.tagCount('State.Alive')).toBe(1);
     const goblin = controllerFromConfig(game, 'Goblin', { baseValues: { Armor: -3 } });
@@ -33,7 +33,15 @@ describe('controllerFromConfig: arena', () => {
     expect(gc.applyEffect('FireballCooldown_5s').outcome).toBe('applied');
     expect(gc.tagCount('Cooldown.Ability.Fireball')).toBe(1);
     expect(gc.applyEffect('ManaCostEffect_25')).toEqual({ outcome: 'applied', handle: null });
+    expect(gc.currentValue('Mana')).toBe(75);
+    const goblin = controllerFromConfig(game, 'Goblin'); // no SpellcastingSet: the Mana modifier changes nothing (§9.1)
+    expect(goblin.applyEffect('ManaCostEffect_25')).toEqual({ outcome: 'applied', handle: null });
     expect(() => gc.applyEffect('Nope')).toThrow(/unknown effect "Nope"/);
+  });
+
+  test('Team: none in the arena configurations; a team given by the creator is used (§17.2)', () => {
+    expect(controllerFromConfig(game, 'Goblin').team).toBeUndefined();
+    expect(controllerFromConfig(game, 'Goblin', { team: 'Enemy' }).team).toBe('Enemy');
   });
 
   test('refuses an unknown configuration and unknown names', () => {
@@ -74,5 +82,26 @@ describe('controllerFromConfig: genre packs', () => {
     const gc = controllerFromConfig(game, 'GC_Commander', { effects: [income] });
     gc.advance(3);
     expect(gc.baseValue('Minerals')).toBe(56);
+  });
+});
+
+describe('controllerFromConfig: Team (§4.6, §17.2)', () => {
+  const S = 'https://ugas.jbltx.com/v1.0.0-draft.17/schemas';
+  const withTeam = (team: string) =>
+    load([
+      { path: 'a.yaml', text: `$schema: ${S}/attribute_set.json\nName: Stats\nAttributes:\n  - Name: Hits\n    DefaultBaseValue: 0\n` },
+      { path: 'c.yaml', text: `$schema: ${S}/gameplay_controller.json\nName: Knight\nOwnerActor: { ActorType: PlayerState }\nAttributeSets:\n  - Name: Stats\n${team}` },
+    ]);
+
+  test("the configuration's Team is the controller's team", () => {
+    expect(controllerFromConfig(withTeam('Team: Blue\n'), 'Knight').team).toBe('Blue');
+  });
+
+  test('a team given by the creator replaces it', () => {
+    expect(controllerFromConfig(withTeam('Team: Blue\n'), 'Knight', { team: 'Red' }).team).toBe('Red');
+  });
+
+  test('no Team, no team', () => {
+    expect(controllerFromConfig(withTeam(''), 'Knight').team).toBeUndefined();
   });
 });

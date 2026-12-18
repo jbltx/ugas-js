@@ -1,20 +1,19 @@
 # Duel Scene
 # The player at the origin and a training dummy 2 units away on +X, both on the ground (y = 0).
-# The first placement with Faction.Player is the controlled instance.
+# The player is the controlled instance (PlayerIndex 0, §11.9). The two are on different teams (§17.2).
 
-$schema: https://ugas.jbltx.com/v1.0.0-draft.16/schemas/scene.json
+$schema: https://ugas.jbltx.com/v1.0.0-draft.17/schemas/scene.json
 Name: Duel
 Placements:
   - Controller: Duelist
     InstanceId: player-1
+    PlayerIndex: 0
     Position: [0, 0, 0]
-    StartupTags:
-      - Faction.Player
+    Team: Player
   - Controller: TrainingDummy
     InstanceId: dummy-1
     Position: [2, 0, 0]
-    StartupTags:
-      - Faction.Enemy
+    Team: Enemy
 SpawnPoints:
   - Name: PlayerRespawn
     Position: [0, 0, -4]

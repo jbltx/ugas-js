@@ -4,6 +4,8 @@ export type Quat = readonly [number, number, number, number];
 export interface InstanceSnapshot {
   readonly id: string;
   readonly controller: string;
+  /** The instance's `Team` (§17.2): its placement's, else its configuration's; null with none. */
+  readonly team: string | null;
   /** Last pose the host reported through setAnchorPose, else the placement Position; null if neither. */
   readonly position: Vec3 | null;
   readonly rotation: Quat;

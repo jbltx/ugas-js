@@ -25,12 +25,12 @@ test('walking into the lava burns Health, walking out stops it', async () => {
   // Three more seconds: 5 per second (period 1).
   const inside = player(out.inside!);
   expect(inside.attributes.Health).toBe(80);
-  expect(inside.effects).toEqual(['<OwnedTags>', '<StartupTags>', 'LavaBurnEffect', '<Region LavaPit GrantedTags>']);
+  expect(inside.effects).toEqual(['<OwnedTags>', 'LavaBurnEffect', '<Region LavaPit GrantedTags>']);
 
   const outside = player(out['walked-out']!);
   expect(outside.regions).toEqual([]);
   expect(outside.tags).not.toContain('State.Debuff.Burning');
-  expect(outside.effects).toEqual(['<OwnedTags>', '<StartupTags>']);
+  expect(outside.effects).toEqual(['<OwnedTags>']);
   expect(player(out.later!).attributes.Health).toBe(outside.attributes.Health);
   expect(outside.attributes.Health).toBe(80);
 });

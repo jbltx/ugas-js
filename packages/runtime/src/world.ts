@@ -73,13 +73,18 @@ function regionShape(r: Entity, where: string): RegionShape {
 }
 
 /**
- * A placement's `Team` (§17.2, §18.2), replacing its configuration's. The pinned schema has
- * neither field yet, so no team is read from game data: every placement has none (Neutral to all).
- * When the schema gains `Team`, read it here.
+ * A placement's `Team` (§18.2 rule 6), replacing its configuration's (§17.2). Undefined when the
+ * placement has none: the controller then takes the configuration's `Team`, if any.
  */
-function placementTeam(_placement: Entity): string | undefined {
-  return undefined;
+function placementTeam(placement: Entity): string | undefined {
+  return placement.Team;
 }
+
+/**
+ * This runtime has one local player, `PlayerIndex: 0` (§11.9 rule 1). A placement naming another
+ * index is the GC of a player that does not exist here, so it receives no input (rule 4).
+ */
+const LOCAL_PLAYER = 0;
 
 /** Load a scene (§18.3: regions, then placements in declaration order, then spawn points). */
 export function createWorld(game: Game, sceneName?: string): World {
@@ -124,7 +129,7 @@ export function createWorld(game: Game, sceneName?: string): World {
   const anchors = new AnchorStore();
   const instances: Instance[] = [];
   const byId = new Map<string, Instance>();
-  let hasControlled = false;
+  const playerIndexes = new Map<number, string>();
   (scene.Placements ?? []).forEach((p: Entity, index: number) => {
     const where = `Scene "${name}" placement ${index}`;
     if (!configs[p.Controller]) throw new Error(`${where}: unknown controller "${p.Controller}"`);
@@ -155,8 +160,14 @@ export function createWorld(game: Game, sceneName?: string): World {
       }
     });
 
-    const controlled = !hasControlled && gc.allTagCount('Faction.Player') > 0;
-    hasControlled ||= controlled;
+    // §18.2 rule 7: the placement with `PlayerIndex` is the GC that local player controls; two
+    // enabled placements naming one index are an authoring error.
+    if (p.PlayerIndex !== undefined) {
+      const other = playerIndexes.get(p.PlayerIndex);
+      if (other !== undefined) throw new Error(`${where} ("${id}"): PlayerIndex ${p.PlayerIndex} is already given to "${other}" (§18.2)`);
+      playerIndexes.set(p.PlayerIndex, id);
+    }
+    const controlled = p.PlayerIndex === LOCAL_PLAYER;
     const inst: Instance = {
       id,
       controller: p.Controller,
@@ -182,8 +193,8 @@ export function createWorld(game: Game, sceneName?: string): World {
 
   const keys: MoveKeys = moveKeys(game);
   const input = new RawInput();
-  // Input to abilities (§11). Only the controlled instance receives input (§11.9 rule 4); the
-  // controlled one is the convention above (first placement with Faction.Player), one local player.
+  // Input to abilities (§11). Only the controlled instance receives input (§11.9 rule 4): the
+  // placement with `PlayerIndex: 0`. A scene without one has no controlled instance.
   const router = new InputRouter(game);
   for (const inst of instances) {
     for (const g of inst.gc.grantedAbilities()) {
@@ -295,6 +306,7 @@ export function createWorld(game: Game, sceneName?: string): World {
       return {
         id: inst.id,
         controller: inst.controller,
+        team: gc.team ?? null,
         position: pose?.position ?? inst.position,
         rotation: pose?.rotation ?? inst.rotation,
         tags: [...gc.explicitTags().keys()].sort(),

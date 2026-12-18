@@ -1,13 +1,13 @@
 import { describe, expect, test } from 'vitest';
 import { createWorld, loadGame, type World } from '../src/index.ts';
 
-const S = 'https://ugas.jbltx.com/v1.0.0-draft.16/schemas';
+const S = 'https://ugas.jbltx.com/v1.0.0-draft.17/schemas';
 const doc = (schema: string, body: string) => `---\n$schema: ${S}/${schema}.json\n${body}`;
 
 /**
  * A small game: controller `Hero` (tags State.Alive) granted `Count` on `inputId`; `Count` applies
  * `Tick` (+1 Hits) to its owner, optionally waiting on WaitInputRelease first. Two placements: the
- * controlled `p` (Faction.Player) and an uncontrolled `q` with the same grants.
+ * controlled `p` (PlayerIndex 0) and an uncontrolled `q` with the same grants.
  */
 function world(opts: {
   actions: string;
@@ -16,15 +16,18 @@ function world(opts: {
   grants?: string;
   tasks?: string;
   extraTags?: string[];
+  /** Replaces the two placements' extra fields (YAML lines, indented 4): `p` first, then `q`. */
+  placements?: [string, string];
 }): World {
+  const [pExtra, qExtra] = opts.placements ?? ['    PlayerIndex: 0\n', ''];
   const files = [
-    doc('gameplay_tag', `Tags:\n${['State.Alive', 'State.Busy', 'State.Missing', 'Faction.Player'].map((t) => `  - Tag: ${t}\n`).join('')}`),
+    doc('gameplay_tag', `Tags:\n${['State.Alive', 'State.Busy', 'State.Missing'].map((t) => `  - Tag: ${t}\n`).join('')}`),
     doc('attribute_set', 'Name: Stats\nAttributes:\n  - Name: Hits\n    DefaultBaseValue: 0\n'),
     doc('gameplay_effect', 'Name: Tick\nDurationPolicy: Instant\nModifiers:\n  - Attribute: Hits\n    Operation: Add\n    Magnitude: { Type: ScalableFloat, Value: 1 }\n'),
     doc('gameplay_effect', 'Name: Busy\nDurationPolicy: Infinite\nGrantedTags: [State.Busy]\n'),
     doc('gameplay_ability', `Name: Count\nInstancing: Multiple\nTasks:\n${opts.tasks ?? '  - Type: ApplyEffectToOwner\n    Params: { EffectClass: Tick }\n'}`),
     doc('gameplay_controller', `Name: Hero\nOwnerActor: { ActorType: PlayerState }\nAttributeSets:\n  - Name: Stats\nGrantedAbilities:\n${opts.grants ?? '  - AbilityClass: Count\n    InputID: Act\n'}OwnedTags: [State.Alive${(opts.extraTags ?? []).map((t) => ', ' + t).join('')}]\n`),
-    doc('scene', 'Name: T\nPlacements:\n  - Controller: Hero\n    InstanceId: p\n    Position: [0, 0, 0]\n    StartupTags: [Faction.Player]\n  - Controller: Hero\n    InstanceId: q\n    Position: [5, 0, 0]\n'),
+    doc('scene', `Name: T\nPlacements:\n  - Controller: Hero\n    InstanceId: p\n${pExtra}    Position: [0, 0, 0]\n  - Controller: Hero\n    InstanceId: q\n${qExtra}    Position: [5, 0, 0]\n`),
     opts.actions, opts.sets, opts.mappings,
   ];
   const { game, issues } = loadGame([{ path: 'game.yaml', text: files.join('\n') }]);
@@ -203,5 +206,33 @@ describe('routing (§11.9)', () => {
     expect(hits(w, 'p')).toBe(2);
     expect(hits(w, 'q')).toBe(0);
     expect(w.getSnapshot().instances[1]!.abilities).toEqual([{ ability: 'Count', level: 1, inputId: 'Act', active: false }]);
+  });
+
+  test('the controlled instance is the placement with PlayerIndex 0, wherever it is declared', () => {
+    const w = basic('WhileHeld', { placements: ['', '    PlayerIndex: 0\n'] });
+    expect(w.getSnapshot().instances.map((i) => i.controlled)).toEqual([false, true]);
+    w.setRawInput('Key.Space', 1);
+    w.advance(0.1);
+    expect(hits(w, 'p')).toBe(0);
+    expect(hits(w, 'q')).toBe(1);
+  });
+
+  for (const [name, placements] of [
+    ['no PlayerIndex', ['', '']],
+    ['only PlayerIndex 1, a player this runtime does not have', ['    PlayerIndex: 1\n', '']],
+  ] as const)
+    test(`${name}: no controlled instance, no input, no active action set`, () => {
+      const w = basic('WhileHeld', { placements: [...placements] });
+      w.setRawInput('Key.Space', 1);
+      w.advance(0.1);
+      const s = w.getSnapshot();
+      expect(s.instances.map((i) => [i.controlled, i.intent])).toEqual([[false, null], [false, null]]);
+      expect(s.actionSets).toEqual([]);
+      expect([hits(w, 'p'), hits(w, 'q')]).toEqual([0, 0]);
+    });
+
+  test('two placements with one PlayerIndex are refused when the scene is loaded (§18.2 rule 7)', () => {
+    expect(() => basic('WhileHeld', { placements: ['    PlayerIndex: 0\n', '    PlayerIndex: 0\n'] }))
+      .toThrow(/placement 1 \("q"\): PlayerIndex 0 is already given to "p"/);
   });
 });

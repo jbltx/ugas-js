@@ -17,7 +17,7 @@ export interface Report {
   schema: SchemaResult[];
   core: CaseResult[];
   behavior: CaseResult[];
-  /** Series E, from the vendored engine corpus. */
+  /** Series E, the engine corpus. */
   engine: CaseResult[];
   observedCore: Record<string, CoreObservation[]>;
   observedEngine: Record<string, CoreObservation[]>;
@@ -32,12 +32,9 @@ export const loadCore = (): CoreScenario[] =>
 export const loadBehavior = (): BehaviorFixture[] =>
   files({ kind: 'behavioral-conformance' }).map((r) => readJson(r.path) as BehaviorFixture);
 
-/** The engine corpus (series E), vendored from the spec's main branch until a release ships it (vendor/engine/VENDORED.md). */
-export function loadEngine(): CoreScenario[] {
-  const dir = new URL('./vendor/engine/', import.meta.url);
-  const manifest = JSON.parse(readFileSync(new URL('manifest.json', dir), 'utf8')) as { scenarios: string[] };
-  return manifest.scenarios.map((id) => JSON.parse(readFileSync(new URL(`${id}.json`, dir), 'utf8')) as CoreScenario);
-}
+/** The engine corpus (series E). */
+export const loadEngine = (): CoreScenario[] =>
+  files({ kind: 'engine-conformance' }).map((r) => readJson(r.path) as CoreScenario);
 
 export function loadBaseline(): Baseline {
   return JSON.parse(readFileSync(new URL('./baseline.json', import.meta.url), 'utf8')) as Baseline;
@@ -117,7 +114,7 @@ function main(): number {
       `${rejected.filter((s) => s.ok).length}/${rejected.length} invalid rejected`,
     ...table('core conformance', report.core),
     ...table('behaviour conformance', report.behavior),
-    ...table('engine conformance (vendored, spec main 09112fa)', report.engine),
+    ...table('engine conformance', report.engine),
   ];
   for (const r of [...report.core, ...report.behavior, ...report.engine].filter((x) => x.status === 'fail'))
     lines.push(`FAIL ${r.id}`, ...r.problems.map((p) => `  ${p}`));

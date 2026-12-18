@@ -19,7 +19,10 @@ export interface ControllerFromConfigOptions {
   grantAbilities?: boolean;
   /** Restrict the controller to these attributes. A bound on a dropped attribute throws. */
   attributes?: readonly string[];
-  /** Passed to the controller: its group, anchor and `Team` (§9.3 rule 4, §17.1, §17.2). */
+  /**
+   * Passed to the controller: its group, anchor and `Team` (§9.3 rule 4, §17.1, §17.2). A `team`
+   * given here replaces the configuration's `Team` (§17.2 "Team model" rule 1).
+   */
   group?: ControllerOptions['group'];
   anchor?: ControllerOptions['anchor'];
   team?: string;
@@ -99,6 +102,11 @@ export function controllerFromConfig(game: Game, controllerName: string, options
   const ownedTags: unknown = config.OwnedTags ?? [];
   if (!Array.isArray(ownedTags) || !ownedTags.every((t) => typeof t === 'string')) return fail('OwnedTags must be a list of tags');
 
+  // §4.6, §17.2: the configuration's `Team`, unless the creator names another. The controller
+  // checks it is a non-empty string.
+  const team: unknown = options.team ?? config.Team;
+  if (team !== undefined && typeof team !== 'string') return fail(`Team must be a non-empty string, got ${JSON.stringify(team)}`);
+
   const effects = game.byType.gameplay_effect ?? {};
   const abilities = game.byType.gameplay_ability ?? {};
   const gc = new GameplayController({
@@ -110,7 +118,7 @@ export function controllerFromConfig(game: Game, controllerName: string, options
     resolveAbility: (name: string) => (Object.hasOwn(abilities, name) ? abilities[name] : undefined),
     ...(options.group && { group: options.group }),
     ...(options.anchor && { anchor: options.anchor }),
-    ...(options.team !== undefined && { team: options.team }),
+    ...(team !== undefined && { team }),
   });
 
   if (options.grantAbilities ?? true) {

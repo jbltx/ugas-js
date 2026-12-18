@@ -3,37 +3,40 @@
 # These are configurations, not snapshots: no handles, no current values. OwnedTags are tags the
 # controller always has; they are granted through a runtime-generated Infinite effect (§4.3).
 
-$schema: https://ugas.jbltx.com/v1.0.0-draft.16/schemas/gameplay_controller.json
+$schema: https://ugas.jbltx.com/v1.0.0-draft.17/schemas/gameplay_controller.json
 Name: PlayerCharacter
 OwnerActor:
   ActorType: PlayerState
 AvatarActor:
   ActorType: PlayerCharacter
 AttributeSets:
+  - Name: VitalStatsSet
+  - Name: SpellcastingSet
   - Name: CombatStatsSet
     Attributes:
       - Name: AttackPower
         BaseValue: 15.0
-  - Name: VitalsSet
 GrantedAbilities:
   - AbilityClass: FireballAbility
     Level: 1
+    InputID: Fire
 OwnedTags:
   - State.Alive
+  - State.CanCast
 ReplicationMode: Mixed
 Metadata:
   DisplayName: Player Character
 ---
-$schema: https://ugas.jbltx.com/v1.0.0-draft.16/schemas/gameplay_controller.json
+$schema: https://ugas.jbltx.com/v1.0.0-draft.17/schemas/gameplay_controller.json
 Name: Goblin
 OwnerActor:
   ActorType: Enemy
 AttributeSets:
+  - Name: VitalStatsSet
   - Name: CombatStatsSet
     Attributes:
       - Name: Armor
         BaseValue: 5.0
-  - Name: VitalsSet
 OwnedTags:
   - State.Alive
 ReplicationMode: Minimal

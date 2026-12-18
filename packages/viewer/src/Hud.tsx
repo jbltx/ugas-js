@@ -13,7 +13,7 @@ export function Hud({ port, game }: { port: ViewerPort; game: string }) {
       {s.actionSets.length > 0 && <div className="muted">action sets {s.actionSets.join(', ')}</div>}
       {s.instances.map((i) => (
         <div key={i.id} className={i.controlled ? 'inst controlled' : 'inst'}>
-          <div>{i.controlled ? '▶ ' : ''}{i.id} <span className="muted">({i.controller})</span></div>
+          <div>{i.controlled ? '▶ ' : ''}{i.id} <span className="muted">({i.controller}{i.team !== null && `, team ${i.team}`})</span></div>
           <div className="muted">pos {i.position ? i.position.map(f).join(', ') : '-'}</div>
           {Object.keys(i.attributes).length > 0 && (
             <div>

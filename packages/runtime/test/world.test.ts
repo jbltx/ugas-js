@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import { createWorld, loadGame, type Game } from '../src/index.ts';
 import { arenaFiles } from './helpers.ts';
 
-const S = 'https://ugas.jbltx.com/v1.0.0-draft.16/schemas';
+const S = 'https://ugas.jbltx.com/v1.0.0-draft.17/schemas';
 
 function arena(): Game {
   return loadGame(arenaFiles()).game;
@@ -27,13 +27,13 @@ test('regions, placements in declaration order, spawn points', () => {
 
 test('attributes are current values, base values, sorted explicit tags, effects and regions', () => {
   const [player, goblin1, goblin2] = createWorld(arena()).getSnapshot().instances;
-  expect(player).toMatchObject({ controller: 'PlayerCharacter', controlled: true, position: [0, 0, 0] });
-  expect(player!.tags).toEqual(['Faction.Player', 'State.Alive']);
-  expect(player!.attributes).toEqual({ AttackPower: 15, Armor: 0, MaxHealth: 100, Health: 100 });
+  expect(player).toMatchObject({ controller: 'PlayerCharacter', team: 'Player', controlled: true, position: [0, 0, 0] });
+  expect(player!.tags).toEqual(['State.Alive', 'State.CanCast']);
+  expect(player!.attributes).toEqual({ MaxHealth: 100, Health: 100, Mana: 100, AttackPower: 15, Armor: 0 });
   expect(player!.base).toEqual(player!.attributes);
-  expect(player!.effects).toEqual(['<OwnedTags>', '<StartupTags>']);
+  expect(player!.effects).toEqual(['<OwnedTags>']);
   expect(player!.regions).toEqual([]);
-  expect(goblin1!.attributes).toEqual({ AttackPower: 10, Armor: 5, MaxHealth: 100, Health: 60 });
+  expect(goblin1!.attributes).toEqual({ MaxHealth: 100, Health: 60, AttackPower: 10, Armor: 5 });
   expect(goblin2!.attributes.Health).toBe(100);
   expect(goblin1!.controlled).toBe(false);
   expect(goblin1!.intent).toBeNull();
@@ -85,4 +85,22 @@ test('anchor pose is reported in the snapshot', () => {
   w.setAnchorPose('goblin-1', [1, 2, 3]);
   expect(w.getSnapshot().instances[1]).toMatchObject({ position: [1, 2, 3], rotation: [0, 0, 0, 1] });
   expect(() => w.setAnchorPose('nobody', [0, 0, 0])).toThrow();
+});
+
+test("Team: the configuration's, replaced by the placement's (§17.2, §18.2)", () => {
+  const files = arenaFiles().map((f) =>
+    f.path === 'arena_controllers.yaml' ? { ...f, text: f.text.replace('Name: Goblin\n', 'Name: Goblin\nTeam: Goblins\n') } : f);
+  files.push({
+    path: 'zz_scene.yaml',
+    text: `$schema: ${S}/scene.json\nName: Teams\nPlacements:\n  - Controller: Goblin\n    InstanceId: a\n  - Controller: Goblin\n    InstanceId: b\n    Team: Rebels\n  - Controller: PlayerCharacter\n    InstanceId: c\n`,
+  });
+  const { game, issues } = loadGame(files);
+  expect(issues).toEqual([]);
+  const s = createWorld(game, 'Teams').getSnapshot();
+  expect(s.instances.map((i) => [i.id, i.team])).toEqual([['a', 'Goblins'], ['b', 'Rebels'], ['c', null]]);
+});
+
+test('the arena teams come from its placements; the goblins are hostile to the player and allied with each other', () => {
+  const s = createWorld(arena()).getSnapshot();
+  expect(s.instances.map((i) => [i.id, i.team, i.controlled])).toEqual([['player-1', 'Player', true], ['goblin-1', 'Enemy', false], ['goblin-2', 'Enemy', false]]);
 });
