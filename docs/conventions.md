@@ -1,0 +1,53 @@
+# Conventions
+
+What the viewer and runtime do for every game without any authoring: visuals, physics, the mover, teams, input and key names.
+
+## Quick start
+
+Needs Node 24 or newer and pnpm 11.
+
+```sh
+pnpm install
+pnpm dev
+```
+
+Open `http://localhost:5173/?game=arena`. Query parameters:
+
+- `game`: folder name under `games/` (default `arena`).
+- `scene`: scene `Name` (default: the first scene).
+- `paused=1`: physics starts paused; only `window.ugas.advance()` steps it.
+
+If a game fails to load, the page lists the issues instead of the scene.
+
+The HUD shows each instance's controller and team, lists its abilities, with their `InputID` in brackets and a dot while active, and the active action sets.
+
+In the arena, the left mouse button casts the fireball (action `Fire`).
+
+`games/duel` is a minimal sample of our own: a player and a training dummy, one ability, one input mapping. Open `http://localhost:5173/?game=duel`, move with WASD and press Space to cast `Strike`: 20 Mana, 1 s cooldown, it hits the nearest hostile controller within 3 units 0.3 s after the press.
+
+## Conventions
+
+The viewer and runtime apply these without any authoring.
+
+- **Visuals by primitive.** Each placement is a capsule with feet at `Position`, coloured from its controller name. Regions are translucent spheres, boxes or capsules with no collider. Spawn points are small rings. The ground is a fixed plane at y = 0.
+- **Physics.** Rapier runs in the viewer at 1/60 s. Placements are dynamic bodies with locked rotation. After each step the viewer reports every body pose as an anchor.
+- **Mover.**
+  - The controlled instance is the enabled placement with `PlayerIndex: 0` (§11.9, §18.2). There is one local player. A scene without such a placement has no controlled instance and receives no input. A placement with another `PlayerIndex` receives no input. Two enabled placements with one `PlayerIndex` are refused at load.
+  - It reads the `Axis2D` action named `Move`. Keys come from the game's input mapping with `Platform: PC` (`CompositeInputs` Up/Down/Left/Right). Without one, WASD.
+  - Speed is the base value of `MoveSpeed`, default 5.
+  - `intent.velocity = [x, 0, -y] * speed`, diagonal normalised. Forward is -z. The runtime only publishes the intent; the host moves the body.
+- **Teams.** An instance's `Team` is its placement's `Team`, else its controller configuration's, else none (§17.2). `Affiliation` reads teams, not tags.
+- **Input to abilities.**
+  - The runtime uses the game's input mapping with `Platform: PC`, or the one with no `Platform`.
+  - Action sets are active by the tags of the controlled instance (§11.3).
+  - An action edge activates the controlled instance's grants whose `InputID` equals the action `Name`.
+  - No target is supplied, so tasks that need one pick the nearest.
+  - Raw input set between two ticks is processed at the next tick, in call order, before the events due at it (§11.10).
+  - Several bindings of one action are alternatives. Several `Inputs` of one `Digital` binding are a chord: all must be on. An axis binding is on when one of its inputs is.
+  - `WhileHeld` triggers when the action turns on, then once at each later tick while it stays on.
+  - A set that becomes active while a bound input is held keeps the action off until the next press. A set that stops being active turns its actions off without `OnReleased`, unless another active set still provides them.
+  - Two active sets of equal `Priority` with one action: the set whose `Name` comes first in ordinal order wins.
+- **Key names** (`packages/viewer/src/keys.ts`, from `KeyboardEvent.code`). Both name key positions on a US QWERTY layout:
+  - Used by the pinned spec's examples and genre packs: `Key.<Letter>` (`Key.W`), the digit row as `Key.0`..`Key.9`, `Key.Space`, `Key.LeftShift`, `Key.Escape`.
+  - The rest follows the §11.4 keyboard catalogue ([jbltx/ugas#162](https://github.com/jbltx/ugas/pull/162)): `Key.F1`..`Key.F12`, `Key.Enter`, `Key.Tab`, `Key.Backspace`, `Key.Delete`, `Key.Insert`, `Key.Home`, `Key.End`, `Key.PageUp`, `Key.PageDown`, `Key.CapsLock`, Left/Right `Shift`, `Ctrl`, `Alt`, `Meta` (`Key.LeftCtrl`), `Key.UpArrow` and the other arrows, `Key.Minus`, `Key.Equals`, `Key.LeftBracket`, `Key.RightBracket`, `Key.Backslash`, `Key.Semicolon`, `Key.Quote`, `Key.Comma`, `Key.Period`, `Key.Slash`, `Key.Backquote`, `Key.Numpad0`..`Key.Numpad9`, `Key.NumpadAdd`, `Key.NumpadSubtract`, `Key.NumpadMultiply`, `Key.NumpadDivide`, `Key.NumpadDecimal`, `Key.NumpadEnter`.
+  - Any other key is ignored.
