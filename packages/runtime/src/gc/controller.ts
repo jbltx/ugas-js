@@ -173,8 +173,23 @@ export class ControllerGroup {
   /** @internal Called by a member for each event it logs. */
   record(controller: GameplayController, event: EffectEvent): void {
     this.log.push({ controller, event });
+    this.observer?.effect(controller, event);
   }
+
+  /**
+   * @internal Watches the group for a run trace: `created` once a member is constructed (its Base
+   * Values and owned tags, before anything else is applied to it), `effect` after every effect event,
+   * `ability` after every ability event, each with the state already changed.
+   */
+  observer?: {
+    created(controller: GameplayController): void;
+    effect(controller: GameplayController, event: EffectEvent): void;
+    ability(controller: GameplayController, event: AbilityEvent): void;
+  };
 }
+
+/** An ability event of a run trace: `activated` once Commit is done, `ended`/`cancelled` once the owned tags are gone. */
+export interface AbilityEvent { event: 'activated' | 'rejected' | 'ended' | 'cancelled'; ability: string; at: number }
 
 /** Name of the generated effect holding the owned tags; not a legal entity name. */
 export const OWNED_TAGS_EFFECT = '<OwnedTags>';
@@ -263,6 +278,7 @@ export class GameplayController {
         name: OWNED_TAGS_EFFECT, durationPolicy: 'Infinite', modifiers: [], grantedTags: [...options.ownedTags],
         requiredTags: [], blockedTags: [], executionPolicy: 'RunInParallel', priority: 0,
       });
+    this.group.observer?.created(this);
   }
 
   // ------------------------------------------------------------------ space

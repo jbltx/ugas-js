@@ -50,4 +50,4 @@ export {
   type RngErrorCode, type RngState,
 } from './gc/rng.ts';
 export { errorCode, UgasError, type RuntimeErrorCode } from './errors.ts';
-export type { ControllerState } from './scenario/driver.ts';
+export type { ControllerState, RunTrace, TraceEvent, TraceState } from './scenario/driver.ts';

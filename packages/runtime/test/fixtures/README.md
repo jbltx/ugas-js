@@ -1,0 +1,1 @@
+`trace.schema.json` is a copy of `conformance/core/trace.schema.json` from the spec's main branch ([jbltx/ugas#181](https://github.com/jbltx/ugas/pull/181)). Replace it with the `@ugas/spec` package's file at the next spec release.
