@@ -89,6 +89,18 @@ export interface CueSnapshot {
   readonly at: number;
 }
 
+/** One local player's input view (§11.9). */
+export interface PlayerSnapshot {
+  /** Its `PlayerIndex`. */
+  readonly index: number;
+  /** The instance it controls, or null. */
+  readonly instance: string | null;
+  /** Its resolved action values, e.g. { Move: [1, 0] }. */
+  readonly actions: Readonly<Record<string, number | readonly number[]>>;
+  /** Names of its controlled instance's active Action Sets, in declaration order. */
+  readonly actionSets: readonly string[];
+}
+
 export interface Snapshot {
   readonly tick: number;
   /** Seconds advanced since load. */
@@ -108,6 +120,11 @@ export interface Snapshot {
    * playtest observation: every cue since the previous observation, or since the script started.
    */
   readonly cues: readonly CueSnapshot[];
+  /**
+   * Each local player (§11.9), by ascending index, player 0 first: present only when a player other
+   * than 0 controls an instance. `actions` and `actionSets` above are player 0's.
+   */
+  readonly players?: readonly PlayerSnapshot[];
 }
 
 /** Deep-freezes plain data and returns it. */

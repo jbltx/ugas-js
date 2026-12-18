@@ -1,11 +1,12 @@
 import type { CueSnapshot, Snapshot } from './snapshot.ts';
 
-export type PlaytestStep = { set: Record<string, number> } | { advance: number } | { observe: string };
+/** A `set` step feeds local player `player` (§11.9), 0 when absent. */
+export type PlaytestStep = { set: Record<string, number>; player?: number } | { advance: number } | { observe: string };
 export interface PlaytestScript {
   steps: PlaytestStep[];
 }
 export interface PlaytestHost {
-  set(input: string, value: number): void;
+  set(input: string, value: number, player?: number): void;
   advance(seconds: number): void | Promise<void>;
   snapshot(): Snapshot;
   /** The cues since the last call, if the host has them (§12); an observation then lists the cues since the previous one. */
@@ -20,15 +21,20 @@ export function parseScript(json: unknown): PlaytestScript {
   const labels = new Set<string>();
   const steps = json.steps.map((step: unknown, i: number): PlaytestStep => {
     const at = `steps[${i}]`;
-    if (!isObject(step) || Object.keys(step).length !== 1) {
-      throw new Error(`${at}: must be an object with exactly one of "set", "advance", "observe"`);
+    const keys = isObject(step) ? Object.keys(step) : [];
+    const setWithPlayer = keys.length === 2 && keys.includes('set') && keys.includes('player');
+    if (!isObject(step) || (keys.length !== 1 && !setWithPlayer)) {
+      throw new Error(`${at}: must be an object with exactly one of "set", "advance", "observe" (a "set" may add "player")`);
     }
     if ('set' in step) {
       if (!isObject(step.set)) throw new Error(`${at}.set: must be an object of input name -> number`);
       for (const [k, v] of Object.entries(step.set)) {
         if (typeof v !== 'number' || !Number.isFinite(v)) throw new Error(`${at}.set["${k}"]: must be a finite number`);
       }
-      return { set: { ...(step.set as Record<string, number>) } };
+      if (!('player' in step)) return { set: { ...(step.set as Record<string, number>) } };
+      const player = step.player;
+      if (typeof player !== 'number' || !Number.isInteger(player) || player < 0) throw new Error(`${at}.player: must be an integer from 0`);
+      return { set: { ...(step.set as Record<string, number>) }, player };
     }
     if ('advance' in step) {
       const s = step.advance;
@@ -53,7 +59,10 @@ export async function runScript(script: PlaytestScript, host: PlaytestHost): Pro
   host.drainCues?.();
   for (const step of script.steps) {
     if ('set' in step) {
-      for (const [k, v] of Object.entries(step.set)) host.set(k, v);
+      for (const [k, v] of Object.entries(step.set)) {
+        if (step.player === undefined) host.set(k, v);
+        else host.set(k, v, step.player);
+      }
     } else if ('advance' in step) {
       await host.advance(step.advance);
     } else {
