@@ -1,0 +1,62 @@
+import type { Snapshot } from './snapshot.ts';
+
+export type PlaytestStep = { set: Record<string, number> } | { advance: number } | { observe: string };
+export interface PlaytestScript {
+  steps: PlaytestStep[];
+}
+export interface PlaytestHost {
+  set(input: string, value: number): void;
+  advance(seconds: number): void | Promise<void>;
+  snapshot(): Snapshot;
+}
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** Checks the shape of a playtest script. Throws an Error naming the bad step. */
+export function parseScript(json: unknown): PlaytestScript {
+  if (!isObject(json) || !Array.isArray(json.steps)) throw new Error('Playtest script must be an object with a "steps" array');
+  const labels = new Set<string>();
+  const steps = json.steps.map((step: unknown, i: number): PlaytestStep => {
+    const at = `steps[${i}]`;
+    if (!isObject(step) || Object.keys(step).length !== 1) {
+      throw new Error(`${at}: must be an object with exactly one of "set", "advance", "observe"`);
+    }
+    if ('set' in step) {
+      if (!isObject(step.set)) throw new Error(`${at}.set: must be an object of input name -> number`);
+      for (const [k, v] of Object.entries(step.set)) {
+        if (typeof v !== 'number' || !Number.isFinite(v)) throw new Error(`${at}.set["${k}"]: must be a finite number`);
+      }
+      return { set: { ...(step.set as Record<string, number>) } };
+    }
+    if ('advance' in step) {
+      const s = step.advance;
+      if (typeof s !== 'number' || !Number.isFinite(s) || s < 0) throw new Error(`${at}.advance: must be a non-negative number of seconds`);
+      return { advance: s };
+    }
+    if ('observe' in step) {
+      const label = step.observe;
+      if (typeof label !== 'string' || label === '') throw new Error(`${at}.observe: must be a non-empty string`);
+      if (labels.has(label)) throw new Error(`${at}.observe: duplicate label "${label}"`);
+      labels.add(label);
+      return { observe: label };
+    }
+    throw new Error(`${at}: unknown step "${Object.keys(step)[0]}"`);
+  });
+  return { steps };
+}
+
+/** Runs the steps in order and returns label -> snapshot. */
+export async function runScript(script: PlaytestScript, host: PlaytestHost): Promise<Record<string, Snapshot>> {
+  const out: Record<string, Snapshot> = {};
+  for (const step of script.steps) {
+    if ('set' in step) {
+      for (const [k, v] of Object.entries(step.set)) host.set(k, v);
+    } else if ('advance' in step) {
+      await host.advance(step.advance);
+    } else {
+      if (step.observe in out) throw new Error(`Duplicate observe label "${step.observe}"`);
+      out[step.observe] = host.snapshot();
+    }
+  }
+  return out;
+}

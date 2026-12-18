@@ -1,0 +1,56 @@
+export type Vec3 = readonly [number, number, number];
+export type Quat = readonly [number, number, number, number];
+
+export interface InstanceSnapshot {
+  readonly id: string;
+  readonly controller: string;
+  /** Last pose the host reported through setAnchorPose, else the placement Position; null if neither. */
+  readonly position: Vec3 | null;
+  readonly rotation: Quat;
+  readonly tags: readonly string[];
+  readonly attributes: Readonly<Record<string, number>>;
+  readonly controlled: boolean;
+  /** Movement the runtime asks the host to apply (built-in mover). Null for uncontrolled instances. */
+  readonly intent: { readonly velocity: Vec3 } | null;
+}
+
+export interface RegionSnapshot {
+  readonly name: string;
+  readonly shape: 'Sphere' | 'Box' | 'Capsule';
+  readonly origin: Vec3;
+  readonly radius?: number;
+  readonly halfExtents?: Vec3;
+  readonly orientation?: Quat;
+  readonly p0?: Vec3;
+  readonly p1?: Vec3;
+  readonly effects: readonly string[];
+  readonly tags: readonly string[];
+}
+
+export interface SpawnPointSnapshot {
+  readonly name: string;
+  readonly position: Vec3;
+  readonly rotation: Quat;
+  readonly tags: readonly string[];
+}
+
+export interface Snapshot {
+  readonly tick: number;
+  /** Seconds advanced since load. */
+  readonly time: number;
+  readonly scene: string;
+  readonly instances: readonly InstanceSnapshot[];
+  readonly regions: readonly RegionSnapshot[];
+  readonly spawnPoints: readonly SpawnPointSnapshot[];
+  /** Resolved input action values, e.g. { Move: [1, 0] }. */
+  readonly actions: Readonly<Record<string, number | readonly number[]>>;
+}
+
+/** Deep-freezes plain data and returns it. */
+export function freeze<T>(value: T): T {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const v of Object.values(value)) freeze(v);
+  }
+  return value;
+}

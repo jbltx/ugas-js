@@ -1,0 +1,51 @@
+import { parseAllDocuments } from 'yaml';
+import { checkReferences, schemaType } from '@ugas/spec/references';
+import { validateEntity } from './validate.ts';
+
+export interface SourceFile {
+  path: string;
+  text: string;
+}
+
+export interface Issue {
+  path: string;
+  message: string;
+}
+
+/** An entity as parsed from YAML. Fields follow the UGAS schemas. */
+export type Entity = Record<string, any>;
+
+export interface Game {
+  /** Every entity, in file then document order. */
+  entities: { path: string; entity: Entity }[];
+  /** byType[schemaType][Name] -> entity. Entities without `Name` are only in `entities`. */
+  byType: Record<string, Record<string, Entity>>;
+}
+
+export function loadGame(files: SourceFile[]): { game: Game; issues: Issue[] } {
+  const issues: Issue[] = [];
+  const entities: Game['entities'] = [];
+  const byType: Game['byType'] = {};
+
+  for (const file of files) {
+    const docs = parseAllDocuments(file.text, { version: '1.1' });
+    for (const doc of Array.isArray(docs) ? docs : [docs]) {
+      for (const err of doc.errors) issues.push({ path: file.path, message: err.message });
+      const entity = doc.toJS() as unknown;
+      if (entity == null) continue; // empty document
+      if (!validateEntity(entity)) {
+        for (const err of validateEntity.errors ?? []) {
+          issues.push({ path: file.path, message: `${err.instancePath || '/'} ${err.message ?? 'is invalid'}` });
+        }
+        continue;
+      }
+      const e = entity as Entity;
+      entities.push({ path: file.path, entity: e });
+      const type = schemaType(e);
+      if (type && typeof e.Name === 'string') (byType[type] ??= {})[e.Name] = e;
+    }
+  }
+
+  issues.push(...checkReferences(entities));
+  return { game: { entities, byType }, issues };
+}

@@ -1,0 +1,24 @@
+import { useSyncExternalStore } from 'react';
+import type { ViewerPort } from '@ugas/runtime';
+
+const f = (n: number) => n.toFixed(2);
+
+export function Hud({ port, game }: { port: ViewerPort; game: string }) {
+  const s = useSyncExternalStore((l) => port.subscribe(l), () => port.getSnapshot());
+  return (
+    <div className="hud">
+      <h1>{game} / {s.scene}</h1>
+      <div className="muted">tick {s.tick} · t {f(s.time)}s</div>
+      {s.instances.map((i) => (
+        <div key={i.id} className={i.controlled ? 'inst controlled' : 'inst'}>
+          <div>{i.controlled ? '▶ ' : ''}{i.id} <span className="muted">({i.controller})</span></div>
+          <div className="muted">pos {i.position ? i.position.map(f).join(', ') : '-'}</div>
+          {i.tags.length > 0 && <div className="muted">tags {i.tags.join(' ')}</div>}
+          {Object.keys(i.attributes).length > 0 && (
+            <div className="muted">{Object.entries(i.attributes).map(([k, v]) => `${k}=${v}`).join(' ')}</div>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}

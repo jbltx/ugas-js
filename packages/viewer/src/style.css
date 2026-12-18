@@ -1,0 +1,10 @@
+html, body, #root { margin: 0; height: 100%; background: #1d2026; color: #e8e8e8; font: 13px/1.4 ui-monospace, Menlo, monospace; }
+canvas { display: block; }
+.hud { position: fixed; top: 8px; left: 8px; max-height: calc(100% - 16px); overflow: auto; background: rgba(0,0,0,.6); padding: 8px 10px; border-radius: 4px; pointer-events: none; }
+.hud h1 { font-size: 14px; margin: 0 0 4px; }
+.hud .inst { margin-top: 6px; }
+.hud .controlled { color: #ffd75e; }
+.hud .muted { color: #9aa; }
+.issues { padding: 16px; }
+.issues li { margin-bottom: 4px; }
+.hint { position: fixed; bottom: 8px; left: 8px; color: #9aa; }
