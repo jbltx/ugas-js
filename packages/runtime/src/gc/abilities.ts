@@ -359,6 +359,9 @@ export class AbilitySystem {
     const refuse = (why: string): never => {
       throw new UgasError('data-refused', `ability ${JSON.stringify(def.name)} cannot be granted: ${why} (§8.3)`);
     };
+    const level = options.level ?? 1;
+    if (!Number.isInteger(level) || level < 1)
+      throw new UgasError('data-refused', `ability ${JSON.stringify(def.name)} cannot be granted: level must be an integer >= 1, got ${JSON.stringify(level)} (§9.9)`);
     const shape = (role: string, name: string) => {
       try {
         return this.owner.effectShape(name);
@@ -381,7 +384,7 @@ export class AbilitySystem {
       if (cost.durationPolicy !== 'Instant')
         refuse(`Cost ${JSON.stringify(def.cost)} must be Instant, not ${JSON.stringify(cost.durationPolicy)}`);
     }
-    const g: Grant = { handle: this.nextHandle++, def, level: options.level ?? 1 };
+    const g: Grant = { handle: this.nextHandle++, def, level };
     if (options.inputId !== undefined) g.inputId = options.inputId;
     this.grants.set(g.handle, g);
     return g.handle;
@@ -448,7 +451,7 @@ export class AbilitySystem {
       return 'BlockedByAbility';
     const cooldown = def.cooldown === undefined ? undefined : this.cooldownDefinition(def);
     if (cooldown && cooldown.grantedTags.some((t) => gc.allTagCount(t) > 0)) return 'Cooldown';
-    if (def.cost !== undefined && !gc.canAfford(def.cost)) return 'Cost';
+    if (def.cost !== undefined && !gc.canAfford(def.cost, grant.level)) return 'Cost';
     // §8.3 check 8 and §17.3: an instigator or target without an anchor is out of range.
     if (target && def.maxRange > 0 && !withinRange(gc, target, def.maxRange)) return 'Range';
     return undefined;
@@ -469,10 +472,12 @@ export class AbilitySystem {
     const gc = this.owner;
     const cooldown = def.cooldown === undefined ? undefined : this.cooldownDefinition(def);
     const cost = def.cost === undefined ? undefined : gc.effectDefinition(def.cost);
-    if (cost && !gc.wouldAccept(cost)) return null;
-    if (cooldown && !gc.wouldAccept(cooldown)) return null;
-    if (cost) gc.applyEffect(cost);
-    if (cooldown) gc.applyEffect(cooldown);
+    // Cost and Cooldown are applied at the level of the grant (§9.9).
+    const level = { level: grant.level };
+    if (cost && !gc.wouldAccept(cost, level)) return null;
+    if (cooldown && !gc.wouldAccept(cooldown, level)) return null;
+    if (cost) gc.applyEffect(cost, level);
+    if (cooldown) gc.applyEffect(cooldown, level);
     const attempt: Attempt = { id, grant, cursor: 0, state: 'active', ownedTags: null };
     if (target) attempt.target = target;
     this.active.push(attempt);
@@ -748,9 +753,11 @@ export class AbilitySystem {
   private runInstant(a: Attempt, task: TaskDefinition): void {
     const gc = this.owner;
     const where = `ability ${JSON.stringify(a.grant.def.name)}, task ${a.cursor} (${task.type})`;
+    // A task's effect is applied at the level of the grant (§9.9).
+    const level = a.grant.level;
     switch (task.type) {
       case 'Presentation': return; // completes at once (§10.7, presentation class)
-      case 'ApplyEffectToOwner': gc.applyEffect(task.effect); return; // a rejection does not stop the sequence
+      case 'ApplyEffectToOwner': gc.applyEffect(task.effect, { level }); return; // a rejection does not stop the sequence
       case 'RemoveEffectFromOwner': gc.removeEffectsNamed(task.effect); return;
       case 'ApplyEffectToTarget': {
         // Range: the task's MaxRange, else the ability's; 0 is unbounded (§10.8).
@@ -768,7 +775,7 @@ export class AbilitySystem {
           target = nearest(gc, at, 1, task.filter)[0];
           if (!target || !inRange(target)) return;
         }
-        target.applyEffect(gc.effectDefinition(task.effect), { source: gc });
+        target.applyEffect(gc.effectDefinition(task.effect), { source: gc, level });
         return;
       }
       case 'ApplyEffectToActorsInRadius': {
@@ -777,7 +784,7 @@ export class AbilitySystem {
         if (!at) return;
         const def = gc.effectDefinition(task.effect);
         for (const t of overlapSphere(gc, at, task.radius, { ...task.filter, maxResults: task.maxTargets }))
-          t.applyEffect(def, { source: gc });
+          t.applyEffect(def, { source: gc, level });
         return;
       }
       default:

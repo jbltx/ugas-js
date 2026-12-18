@@ -20,8 +20,9 @@ export {
 } from './gc/controller.ts';
 export {
   evaluateAttributeBased,
-  type AttributeBasedMagnitude, type EffectModifier, type Magnitude,
+  type AttributeBasedMagnitude, type CurveMagnitude, type EffectModifier, type Magnitude,
 } from './gc/effects.ts';
+export { CurveTable, curveValue, type CurvePoint, type RefusedCurve } from './gc/curves.ts';
 export type { PipelineModifier } from './gc/attributes.ts';
 export { controllerFromConfig, type ControllerFromConfigOptions } from './gc/from-config.ts';
 export { advanceAllUntil, flushAll } from './gc/clock.ts';

@@ -9,11 +9,14 @@ export interface CoreScenario {
   title: string;
   spec: string[];
   comment?: string;
-  world?: { attributes?: Json[]; effects: Json[]; owned_tags?: string[]; controllers?: InlineController[] };
+  /** `curves`: the curves a magnitude may name (§9.4.2); from the spec's main branch, not yet in the pinned format schema. */
+  world?: { attributes?: Json[]; effects: Json[]; owned_tags?: string[]; controllers?: InlineController[]; curves?: Json[] };
   pack?: { name: string; controller?: string; controllers?: Json[]; [key: string]: Json | undefined };
   /** An `activate` entry (series E, ability activation) has no `apply`. */
   timeline: { at: number; apply?: string; activate?: string; id?: string; remove_at?: number; cancel_at?: number;
-    comment?: string; source?: string; target?: string; controller?: string }[];
+    comment?: string; source?: string; target?: string; controller?: string;
+    /** With `apply`: the application's `Level` (§9.9), 1 when absent; from the spec's main branch. */
+    level?: number }[];
   duration: number;
   expect: CoreExpectation[];
 }

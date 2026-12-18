@@ -37,8 +37,8 @@ const isObj = (v: unknown): v is Entity => typeof v === 'object' && v !== null &
  *    the set's `DefaultBaseValue` unless the configuration gives a `BaseValue`, with the set's
  *    `Clamping`;
  * 2. its `OwnedTags` are one grant of a generated Infinite effect (§9.7);
- * 3. its `ActiveEffects` are applied at t = 0, in declared order (§4.6: only `EffectClass`; a
- *    `Level` changes nothing since curves are not supported; snapshot fields are ignored);
+ * 3. its `ActiveEffects` are applied at t = 0, in declared order, each at its entry's `Level`
+ *    (1 when none, §4.6, §9.9); snapshot fields are ignored;
  * 4. its `GrantedAbilities` are granted in declared order, keeping `Level` and `InputID` on the
  *    grant; the game's `gameplay_ability` entities are looked up by `AbilityClass`. An ability this
  *    runtime refuses (an extension task type, §10.7; a cost or cooldown of the wrong kind, §8.3; an
@@ -146,8 +146,10 @@ export function controllerFromConfig(game: Game, controllerName: string, options
     if (!Array.isArray(startup)) return fail('ActiveEffects must be a list');
     startup.forEach((entry: unknown, i) => {
       if (!isObj(entry) || typeof entry.EffectClass !== 'string') return fail(`ActiveEffects[${i}] names no EffectClass`);
+      const level = entry.Level ?? 1;
+      if (typeof level !== 'number' || !Number.isInteger(level) || level < 1) fail(`ActiveEffects[${i}].Level must be an integer >= 1 (§9.9)`);
       try {
-        gc.applyEffect(entry.EffectClass);
+        gc.applyEffect(entry.EffectClass, { level: level as number });
       } catch (e) {
         fail(`ActiveEffects[${i}] (${entry.EffectClass}): ${e instanceof Error ? e.message : String(e)}`, e);
       }

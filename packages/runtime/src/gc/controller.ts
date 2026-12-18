@@ -1,7 +1,8 @@
 // The Gameplay Controller (§4): one owner of attributes, tags and active effects, and its clock.
 import { errorCode, isDataErrorCode, UgasError, type DataErrorCode } from '../errors.ts';
 import { Attributes, type AttributeDefinition, type BoundModifier, type ResolvedModifier } from './attributes.ts';
-import { evaluateAttributeBased, normalizeEffect, type AttributeBasedMagnitude, type EffectDefinition, type EffectModifier } from './effects.ts';
+import { evaluateAttributeBased, normalizeEffect, type AttributeBasedMagnitude, type EffectDefinition, type EffectModifier, type Magnitude } from './effects.ts';
+import { CurveTable, curveValue, type RefusedCurve } from './curves.ts';
 import { TagContainer } from './tags.ts';
 import {
   AbilitySystem, normalizeAbility,
@@ -47,6 +48,18 @@ export interface ApplyOptions {
    * one without an instigator (a region's, §17.4). Its clock must be at the target's time.
    */
   source?: GameplayController;
+  /**
+   * The application's `Level` (§9.9), an integer of at least 1 that a curve reads (§9.4.2).
+   * Default 1.
+   */
+  level?: number;
+}
+
+/** An application's level (§9.9): 1 when none is given; anything but an integer >= 1 throws. */
+function levelOf(level: number | undefined): number {
+  if (level === undefined) return 1;
+  if (!Number.isInteger(level) || level < 1) throw new Error(`level must be an integer >= 1, got ${JSON.stringify(level)} (§9.9)`);
+  return level;
 }
 
 export interface ControllerOptions {
@@ -81,6 +94,12 @@ export interface ControllerOptions {
   team?: string;
   /** Asynchronous activation (§8.8): the default timeout and the bound on known attempt IDs. */
   asyncValidation?: AsyncValidationOptions;
+  /**
+   * The data set's curves (§9.4.2), as `curve` entities or an already read table. Default: the
+   * group's. A refused curve does not stop the controller from being created: it is listed by
+   * `refusedCurves()`, and a magnitude naming it fails its application.
+   */
+  curves?: readonly unknown[] | CurveTable;
 }
 
 /** A position in engine units (§17.1); the frame is the host's. */
@@ -117,14 +136,18 @@ export class ControllerGroup {
   /** In `advance` mode: the gameplay time the monotonic clock was last coupled to. */
   private coupledAt = 0;
 
+  /** The data set's curves (§9.4.2), shared by the members that are not given their own. */
+  readonly curves: CurveTable;
+
   /**
    * `monotonicClock`: by default (`advance`) moving gameplay time moves the monotonic clock by
    * dt × 1000 ms and every flush delivers the timeouts due. With `host` the host drives it alone
    * through `advanceMonotonic`; gameplay time, pause and step size then never move it.
    */
-  constructor(options: { teamModel?: TeamModel; monotonicClock?: 'advance' | 'host' } = {}) {
+  constructor(options: { teamModel?: TeamModel; monotonicClock?: 'advance' | 'host'; curves?: readonly unknown[] | CurveTable } = {}) {
     this.teamModel = options.teamModel ?? defaultTeamModel;
     this.monotonicClock = options.monotonicClock ?? 'advance';
+    this.curves = options.curves instanceof CurveTable ? options.curves : new CurveTable(options.curves);
   }
 
   /**
@@ -256,6 +279,8 @@ interface Instance {
   start: number;
   /** Ordering key: when it became active, from the group's one ordering sequence. */
   order: number;
+  /** The `Level` of its application, replaced by a `RunInMerge` re-application (§9.6, §9.9). */
+  level: number;
   expireAt?: number;
   /** A HasDuration instance's duration, evaluated when it was applied; its clock starts when it starts. */
   duration?: number;
@@ -303,6 +328,8 @@ export class GameplayController {
   /** `Team` (§17.2), fixed for the controller's lifetime. */
   readonly team: string | undefined;
   private readonly anchorSource: Vec3 | (() => Vec3 | null | undefined) | undefined;
+  /** The curves a magnitude of an effect on this controller reads (§9.4.2). */
+  private readonly curves: CurveTable;
 
   constructor(options: ControllerOptions) {
     if (options.team !== undefined && (typeof options.team !== 'string' || !options.team))
@@ -315,6 +342,8 @@ export class GameplayController {
     this.group = options.group ?? new ControllerGroup();
     this.now = this.group.time;
     this.group.join(this);
+    this.curves = options.curves === undefined ? this.group.curves
+      : options.curves instanceof CurveTable ? options.curves : new CurveTable(options.curves);
     this.abilities = new AbilitySystem(this, () => this.group.nextOrder(), options.asyncValidation);
     for (const raw of options.effects ?? []) this.register(raw);
     for (const raw of options.abilities ?? []) {
@@ -428,6 +457,7 @@ export class GameplayController {
     const def = this.definition(effect);
     const now = this.now;
     const source = options.source ?? this;
+    const level = levelOf(options.level);
     if (!sameInstant(source.now, now))
       throw new Error(`applyEffect(${JSON.stringify(def.name)}): the source's clock (${source.now}) is not at the target's (${now})`);
 
@@ -437,7 +467,7 @@ export class GameplayController {
 
     // Test 3 (§9.1): every magnitude that is evaluated at application, and a HasDuration
     // `Duration`, must evaluate. Modifiers on attributes this controller lacks are skipped first.
-    const evaluated = this.evaluateApplication(def, source);
+    const evaluated = this.evaluateApplication(def, source, level);
     if (!evaluated) return this.reject(def, now);
     const { modifiers, duration } = evaluated;
 
@@ -457,13 +487,22 @@ export class GameplayController {
         if (def.durationPolicy === 'Infinite') inst.expireAt = undefined;
         else inst.expireAt = Math.max(inst.expireAt, now + duration!);
       }
+      // The latest application's Level replaces the instance's, and the magnitudes read from a
+      // curve are evaluated again at it, in place: the merge does not make the instance the last
+      // applied (§9.6). Other magnitudes keep what the first application evaluated.
+      inst.level = level;
+      const fromCurve = this.applicable(def.modifiers).map((m) => isCurve(m.magnitude));
+      if (fromCurve.some(Boolean)) {
+        inst.modifiers = inst.modifiers.map((m, k) => (fromCurve[k] ? modifiers[k]! : m));
+        this.attributes.replaceMagnitudes(inst.handle, def.period ? inst.modifiers.filter((m) => m.operation === 'Multiply') : inst.modifiers);
+      }
       this.emit('merged', def.name, now, inst.handle);
       return { outcome: 'merged', handle: inst.handle };
     }
     if (def.maxInstances !== undefined && running.length + queue.length >= def.maxInstances)
       return this.reject(def, now);
 
-    const inst: Instance = { handle: this.nextHandle++, def, state: 'queued', start: now, order: -1, ticks: 0, duration, modifiers };
+    const inst: Instance = { handle: this.nextHandle++, def, state: 'queued', start: now, order: -1, level, ticks: 0, duration, modifiers };
     this.instances.set(inst.handle, inst);
     if (def.executionPolicy === 'RunInSequence' && running.length) {
       queue.push(inst);
@@ -524,7 +563,7 @@ export class GameplayController {
   wouldAccept(effect: string | EffectDefinition, options: ApplyOptions = {}): boolean {
     const def = this.definition(effect);
     if (!def.requiredTags.every((t) => this.tags.matches(t)) || def.blockedTags.some((t) => this.tags.matches(t))) return false;
-    if (!this.evaluateApplication(def, options.source ?? this)) return false;
+    if (!this.evaluateApplication(def, options.source ?? this, levelOf(options.level))) return false;
     if (def.durationPolicy === 'Instant' || def.maxInstances === undefined) return true;
     const running = this.active.filter((i) => i.def.name === def.name).length;
     if (def.executionPolicy === 'RunInMerge' && running) return true;
@@ -548,6 +587,11 @@ export class GameplayController {
       this.refused.push({ ability: name, code, reason: (e as Error).message });
       return null;
     }
+  }
+
+  /** Every curve of the data set this controller reads that the runtime refused (§9.4.2), in data order. */
+  refusedCurves(): RefusedCurve[] {
+    return this.curves.refused();
   }
 
   /** Every refused grant (§4.3), in the order it was attempted. */
@@ -690,18 +734,28 @@ export class GameplayController {
    * authored order, without clamping, leave it at or above the attribute's resolved `Min` (0 when none).
    * A cost that cannot be worked out is not affordable: a modifier on an attribute this controller
    * does not register, or a magnitude whose backing attribute it does not register, answers `false`.
-   * Unlike an ordinary application (§9.1), such a modifier is not skipped.
+   * Unlike an ordinary application (§9.1), such a modifier is not skipped. A curve is read at
+   * `level` (the grant's, §9.9; default 1); one the runtime cannot resolve answers `false`.
    */
-  canAfford(cost: string | EffectDefinition): boolean {
+  canAfford(cost: string | EffectDefinition, level?: number): boolean {
     const def = this.definition(cost);
     if (def.durationPolicy !== 'Instant') throw new UgasError('data-refused', `cost effect ${JSON.stringify(def.name)} is not Instant (§8.3)`);
+    const at = levelOf(level);
     const scratch = new Map<string, number>();
+    const bound: BoundModifier[] = [];
     for (const m of def.modifiers) {
       if (!this.attributes.has(m.attribute)) return false;
+      if (isCurve(m.magnitude)) {
+        const v = this.curveAt(m.magnitude, at);
+        if (v === undefined) return false;
+        bound.push({ ...m, magnitude: v });
+        continue;
+      }
       if (typeof m.magnitude !== 'number' && !this.attributes.has(m.magnitude.backingAttribute)) return false;
+      bound.push(m as BoundModifier);
     }
     // Magnitudes are evaluated as they would be on application (§8.3, §9.4.2).
-    for (const m of def.modifiers.map((x) => this.resolve(x))) {
+    for (const m of bound.map((x) => this.resolve(x))) {
       let v = scratch.get(m.attribute) ?? this.attributes.base(m.attribute);
       if (m.operation === 'Add' || m.operation === 'AddPost') v += m.magnitude;
       else if (m.operation === 'Multiply') v *= 1 + m.magnitude;
@@ -835,23 +889,41 @@ export class GameplayController {
    * test 3 of §9.1 fails: a magnitude reads an attribute that controller does not register, or the
    * duration is not finite and above zero.
    */
-  private evaluateApplication(def: EffectDefinition, source: GameplayController): { modifiers: BoundModifier[]; duration?: number } | null {
+  private evaluateApplication(def: EffectDefinition, source: GameplayController, level: number): { modifiers: BoundModifier[]; duration?: number } | null {
     const readFrom = (m: AttributeBasedMagnitude): Attributes => (m.source === 'Source' ? source : this).attributes;
     const modifiers: BoundModifier[] = [];
     for (const m of this.applicable(def.modifiers)) {
-      if (typeof m.magnitude === 'number') { modifiers.push(m); continue; }
+      if (isCurve(m.magnitude)) {
+        const v = this.curveAt(m.magnitude, level);
+        if (v === undefined) return null;
+        modifiers.push({ ...m, magnitude: v });
+        continue;
+      }
+      if (typeof m.magnitude === 'number') { modifiers.push(m as BoundModifier); continue; }
       const from = readFrom(m.magnitude);
       if (!from.has(m.magnitude.backingAttribute)) return null;
-      const bound: BoundModifier = from === this.attributes ? m : { ...m, from };
+      const bound: BoundModifier = from === this.attributes ? m as BoundModifier : { ...m, magnitude: m.magnitude, from };
       modifiers.push(m.magnitude.snapshot && def.durationPolicy !== 'Instant' ? this.resolve(bound) : bound);
     }
     if (def.durationPolicy !== 'HasDuration') return { modifiers };
     const d = def.duration!;
     if (typeof d === 'number') return { modifiers, duration: d };
+    if (isCurve(d)) {
+      const duration = this.curveAt(d, level);
+      return duration !== undefined && Number.isFinite(duration) && duration > 0 ? { modifiers, duration } : null;
+    }
     const from = readFrom(d);
     if (!from.has(d.backingAttribute)) return null;
     const duration = evaluateAttributeBased(d, from.current(d.backingAttribute));
     return Number.isFinite(duration) && duration > 0 ? { modifiers, duration } : null;
+  }
+
+  /** A curve magnitude at a level (§9.4.2), or undefined when the curve is unknown or refused. */
+  private curveAt(m: { curve: string; value?: number }, level: number): number | undefined {
+    const points = this.curves.points(m.curve);
+    if (!points) return undefined;
+    const y = curveValue(points, level);
+    return m.value === undefined ? y : m.value * y;
   }
 
   private registerAbility(raw: unknown): AbilityDefinition {
@@ -895,6 +967,10 @@ export class GameplayController {
 /** A periodic execution writes Add, AddPost and Override, never Multiply (§5.2). */
 function periodicWrites<M extends EffectModifier>(modifiers: readonly M[]): M[] {
   return modifiers.filter((m) => m.operation !== 'Multiply');
+}
+
+function isCurve(m: Magnitude | undefined): m is { type: 'Curve'; curve: string; value?: number } {
+  return typeof m === 'object' && m.type === 'Curve';
 }
 
 function isNormalized(v: unknown): v is EffectDefinition {

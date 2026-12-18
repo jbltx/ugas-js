@@ -130,7 +130,8 @@ export function playCoreScenario(s: CoreScenario, options: PlayOptions = {}): Pl
   if (unsupportedPart(s)) return UNSUPPORTED;
   const step = options.step ?? Infinity;
   const trace = options.trace ?? false;
-  const group = new ControllerGroup();
+  // An inline world's curves are shared by all its controllers (§9.4.2).
+  const group = new ControllerGroup(s.world?.curves ? { curves: s.world.curves } : {});
   const recorder = trace ? traceRecorder(group) : undefined;
   const gcs = controllersFor(s, group, options.game);
   options.onControllers?.(gcs);
@@ -253,7 +254,7 @@ export function playCoreScenario(s: CoreScenario, options: PlayOptions = {}): Pl
         activations.set(i, gc.tryActivateAbility(grantOf(gc, e.activate), e.target === undefined ? undefined : gcOf(e.target)));
       } else {
         const target = gcOf(e.target);
-        results.set(i, target.applyEffect(e.apply!, { source: e.source === undefined ? target : gcOf(e.source) }));
+        results.set(i, target.applyEffect(e.apply!, { source: e.source === undefined ? target : gcOf(e.source), ...(e.level !== undefined && { level: e.level }) }));
       }
       recorder?.markTimeline(i, mark, e.activate !== undefined ? 'ability' : 'effect');
       if (wantAfter.has(i)) after.set(i, snapAll());

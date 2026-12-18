@@ -1,7 +1,7 @@
 // Attributes (§5): Base and Current Values, the modifier pipeline (§5.3), clamping (§5.4)
 // and the three-step Base Value write (§5.2).
 import { UgasError } from '../errors.ts';
-import { evaluateAttributeBased, type EffectModifier } from './effects.ts';
+import { evaluateAttributeBased, type AttributeBasedMagnitude, type EffectModifier } from './effects.ts';
 
 /** A bound is a number or the Name of another attribute (§5.4). */
 export type Bound = number | string;
@@ -29,9 +29,11 @@ export interface PipelineModifier extends ResolvedModifier {
 
 /**
  * A modifier of one application, bound to the controller its `AttributeBased` magnitude reads (§9.4.2):
- * `from` is that controller's attributes, absent when it is the controller the effect is on.
+ * `from` is that controller's attributes, absent when it is the controller the effect is on. A
+ * curve is already read at the application's level, so the magnitude is a number or `AttributeBased`.
  */
-export interface BoundModifier extends EffectModifier {
+export interface BoundModifier extends Omit<EffectModifier, 'magnitude'> {
+  magnitude: number | AttributeBasedMagnitude;
   from?: Attributes;
 }
 
@@ -139,6 +141,19 @@ export class Attributes {
     } catch (e) {
       this.removeModifiers(owner);
       throw e;
+    }
+  }
+
+  /**
+   * Replaces the magnitudes of one effect instance's Current-Value modifiers, keeping their place
+   * in each attribute's list (a `RunInMerge` re-application, §9.6: the instance is not made the
+   * last applied). `modifiers` are the instance's, in the order they were added.
+   */
+  replaceMagnitudes(owner: number, modifiers: readonly BoundModifier[]): void {
+    for (const [name, s] of this.state) {
+      const next = modifiers.filter((m) => m.attribute === name);
+      let k = 0;
+      s.modifiers = s.modifiers.map((m) => (m.owner === owner ? { ...m, magnitude: next[k++]!.magnitude } : m));
     }
   }
 
