@@ -29,15 +29,12 @@ The workspace `package.json` points `exports` and `bin` at the TypeScript source
 
 1. Create the GitHub repo `jbltx/ugas-js` and push `main`.
 2. In the repo settings, **Actions → General → Workflow permissions**, check **Allow GitHub Actions to create and approve pull requests**.
-3. npm only lets you configure trusted publishing on a package that exists, so publish an empty placeholder by hand, signed in with 2FA. In an empty directory outside the repo, write a `package.json` with only `"name": "@ugas/runtime"`, `"version": "0.0.0"`, a description saying it is a placeholder, and the license, then:
-   ```sh
-   npm login --registry https://registry.npmjs.org
-   npm publish --access public --registry https://registry.npmjs.org
-   ```
-   Name the registry explicitly if your npm points at another one by default. The `@ugas` scope must already be yours (it is, from `@ugas/spec`). The first real version comes from the workflow, with provenance. Version 0.0.0 can be deprecated after that.
-4. On npmjs.com, open `@ugas/runtime`, **Settings → Trusted publishing → GitHub Actions**:
+3. On npmjs.com, add a trusted publisher for `@ugas/runtime` (GitHub Actions). npm accepts it before the package exists, so no manual first publish is needed. The `@ugas` scope must already be yours (it is, from `@ugas/spec`).
    - Organization or user: `jbltx`
    - Repository: `ugas-js`
    - Workflow filename: `release.yml`
    - Environment: leave empty
-5. In the same settings, set **Publishing access** to **Require two-factor authentication and disallow tokens**. Trusted publishing still works with it.
+   - Allowed actions: `npm publish`. Leave `npm dist-tag` unchecked. "Staged publishing only" does not fit this flow: the workflow publishes directly.
+
+   npm asks for a first publish within about two days to validate the configuration. Merge the `chore: release` PR inside that window, or create the trusted publisher again later.
+4. Once the package exists, open its settings and set **Publishing access** to **Require two-factor authentication and disallow tokens**. Trusted publishing still works with it.
