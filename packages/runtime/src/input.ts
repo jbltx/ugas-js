@@ -9,10 +9,32 @@ export interface MoveKeys {
 
 const WASD: MoveKeys = { up: 'Key.W', down: 'Key.S', left: 'Key.A', right: 'Key.D' };
 
+/** The runtime's platform (§11.5). */
+const PLATFORM = 'PC';
+
+/**
+ * The game's input mappings, grouped by (`ActionSet`, `Platform`) pair; a mapping with no `Platform`
+ * has the pair key `undefined`. A game has at most one mapping per pair: a repeated pair is an
+ * authoring error and none of its mappings apply. Sets in order of their first mapping.
+ */
+function mappingPairs(game: Game): Map<string, Map<string | undefined, any[]>> {
+  const pairs = new Map<string, Map<string | undefined, any[]>>();
+  for (const { entity } of game.entities) {
+    if (!String(entity.$schema).endsWith('/input_mapping.json')) continue;
+    const perSet = pairs.get(entity.ActionSet) ?? new Map<string | undefined, any[]>();
+    pairs.set(entity.ActionSet, perSet);
+    const platform = entity.Platform as string | undefined;
+    perSet.set(platform, [...(perSet.get(platform) ?? []), entity]);
+  }
+  return pairs;
+}
+
 /** Move keys from the game's PC input_mapping (CompositeInputs of the `Move` binding), else WASD. */
 export function moveKeys(game: Game): MoveKeys {
-  for (const { entity } of game.entities) {
-    if (!String(entity.$schema).endsWith('/input_mapping.json') || entity.Platform !== 'PC') continue;
+  for (const perSet of mappingPairs(game).values()) {
+    const mappings = perSet.get(PLATFORM) ?? [];
+    if (mappings.length !== 1) continue;
+    const entity = mappings[0];
     const c = (entity.Bindings ?? []).find((b: any) => b.Action === 'Move')?.CompositeInputs;
     if (c?.Up && c.Down && c.Left && c.Right) {
       return { up: c.Up.Input, down: c.Down.Input, left: c.Left.Input, right: c.Right.Input };
@@ -129,7 +151,8 @@ export function modifierStep(m: { Name: string; Type: string; Params?: Record<st
 /** A binding the runtime left out (compare refused grants, §4.3); its action never turns on through it. */
 export interface RefusedBinding {
   readonly set: string;
-  readonly action: string;
+  /** Absent when a whole mapping is refused (a repeated `ActionSet` and `Platform` pair). */
+  readonly action?: string;
   /** The binding's first input, when it has one. */
   readonly input?: string;
   /** `not-implemented`: this runtime lacks a feature; `data-refused`: the data names something unknown. */
@@ -154,8 +177,10 @@ export interface RefusedBinding {
  * its input was held never starts: off until release (§11.10 rule 5). Buffering
  * (§11.7) is done by the world, from the set named on each trigger.
  *
- * A binding the router cannot honour (an unimplemented or unknown modifier) is left out and listed
- * by `refusedBindings()`; the world is still created.
+ * Within a set, the bindings of the PC mapping come first, then those of the mapping with no
+ * `Platform`, each in declaration order (§11.5). A repeated (`ActionSet`, `Platform`) pair gives no
+ * bindings. A binding the router cannot honour (an unimplemented or unknown modifier) or a repeated
+ * pair is left out and listed by `refusedBindings()`; the world is still created.
  *
  * Not implemented: modifiers on Axis2D/Axis3D actions, rebinding (§11.8), more than one local
  * player (§11.9), `OnTap`/`OnDoubleTap` (never triggered; `createWorld` rejects grants bound to them).
@@ -211,10 +236,20 @@ export class InputRouter {
     }
     const modifiers = game.byType.input_modifier ?? {};
     let order = 0;
-    for (const { entity } of game.entities) {
-      // Platform filtering (§11.5): PC mappings, and mappings with no Platform (they apply everywhere).
-      if (!String(entity.$schema).endsWith('/input_mapping.json')) continue;
-      if (entity.Platform !== undefined && entity.Platform !== 'PC') continue;
+    const applying: any[] = [];
+    for (const [set, perSet] of mappingPairs(game)) {
+      for (const [platform, mappings] of perSet) {
+        if (mappings.length < 2) continue;
+        const name = platform === undefined ? 'no Platform' : `Platform ${platform}`;
+        this.refused.push({ set, code: 'data-refused', reason: `${mappings.length} mappings for set "${set}" with ${name}: none applies` });
+      }
+      // Platform filtering (§11.5): the PC mapping first, then the one with no Platform.
+      for (const platform of [PLATFORM, undefined]) {
+        const mappings = perSet.get(platform) ?? [];
+        if (mappings.length === 1) applying.push(mappings[0]);
+      }
+    }
+    for (const entity of applying) {
       const perSet = this.bindings.get(entity.ActionSet) ?? new Map<string, Binding[]>();
       this.bindings.set(entity.ActionSet, perSet);
       for (const b of entity.Bindings ?? []) {

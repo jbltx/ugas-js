@@ -39,7 +39,7 @@ The viewer and runtime apply these without any authoring.
   - `intent.velocity = [x, 0, -y] * speed`, diagonal normalised. Forward is -z. The runtime only publishes the intent; the host moves the body.
 - **Teams.** An instance's `Team` is its placement's `Team`, else its controller configuration's, else none (§17.2). `Affiliation` reads teams, not tags.
 - **Input to abilities.**
-  - The runtime uses the game's input mapping with `Platform: PC`, or the one with no `Platform`.
+  - The runtime uses the game's input mapping with `Platform: PC` and the one with no `Platform`; in a set, the PC bindings come first. At most one mapping per set and platform: a repeated pair is refused, none of its mappings apply.
   - Action sets are active by the tags of the controlled instance (§11.3).
   - An action edge activates the controlled instance's grants whose `InputID` equals the action `Name`.
   - No target is supplied, so tasks that need one pick the nearest.
