@@ -1,5 +1,6 @@
 export { loadGame, type Entity, type Game, type Issue, type SourceFile } from './game.ts';
 export { validateEntity } from './validate.ts';
+export { checkYamlPortability, portabilityProblem } from './yaml-portability.ts';
 export { createWorld, DEFAULT_MOVE_SPEED, regionTagsEffect, STARTUP_TAGS_EFFECT, type World } from './world.ts';
 export { containsPoint, rotateInverse, type RegionShape } from './region-geometry.ts';
 export type { ViewerPort } from './port.ts';

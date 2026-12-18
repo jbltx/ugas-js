@@ -1,6 +1,7 @@
 import { parseAllDocuments } from 'yaml';
 import { checkReferences, schemaType } from '@ugas/spec/references';
 import { validateEntity } from './validate.ts';
+import { checkYamlPortability } from './yaml-portability.ts';
 
 export interface SourceFile {
   path: string;
@@ -28,6 +29,8 @@ export function loadGame(files: SourceFile[]): { game: Game; issues: Issue[] } {
   const byType: Game['byType'] = {};
 
   for (const file of files) {
+    // §1.3: a UGAS YAML document reads the same under YAML 1.1 and 1.2.
+    issues.push(...checkYamlPortability(file.text, file.path));
     const docs = parseAllDocuments(file.text, { version: '1.1' });
     for (const doc of Array.isArray(docs) ? docs : [docs]) {
       for (const err of doc.errors) issues.push({ path: file.path, message: err.message });
