@@ -4,7 +4,7 @@
 
 ## The flow
 
-1. Every change that affects a package adds a changeset (`pnpm changeset`, see the [README](README.md#changes)).
+1. Every change that affects a package adds a changeset (`pnpm changeset`, see [docs/architecture.md](docs/architecture.md#changes)).
 2. Each push to `main` runs [`release.yml`](.github/workflows/release.yml). While changesets are pending, [`changesets/action`](https://github.com/changesets/action) opens or updates the `chore: release` PR with the version bumps and changelogs.
 3. Merge that PR. The same workflow then runs `pnpm run release`: it builds `@ugas/runtime` and runs `changeset publish`, which publishes the new version with provenance, then pushes the git tag and creates the GitHub release.
 

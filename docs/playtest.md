@@ -1,0 +1,95 @@
+# Playtests
+
+How to validate a game and run playtest scripts, headless or in the browser, and what the sample games should show.
+
+## Agent playtest
+
+Validate a game. Prints `{ ok, issues: [{ path, message }] }`, exit 1 when any issue:
+
+```sh
+pnpm -s validate games/arena
+```
+
+Run a script headless. Prints `{ host, physics, note, observations: { <label>: snapshot } }`:
+
+```sh
+pnpm -s play games/arena games/arena/playtests/move-right.json
+```
+
+The script can also come from stdin. pnpm echoes the `$ node ...` line on stderr, with or without `-s`; stdout is pure JSON. So `pnpm -s play ... 2>/dev/null | jq` is safe.
+
+Script format, shared by both hosts:
+
+```json
+{ "steps": [
+  { "observe": "start" },
+  { "set": { "Key.D": 1 } },
+  { "advance": 1.0 },
+  { "set": { "Key.D": 0 } },
+  { "observe": "after-move" }
+] }
+```
+
+A snapshot has `tick`, `time`, `scene`, `instances[]`, `regions[]`, `spawnPoints[]`, `actions` and `actionSets` (the controlled instance's active action sets, in declaration order). Each instance has:
+
+- `id`, `controller`, `team` (string or null), `position`, `rotation`, `controlled`, `intent.velocity`;
+- `attributes`: Current Values;
+- `base`: Base Values;
+- `tags`: the tags the controller holds;
+- `effects`: active effect names, in application order;
+- `regions`: names of the scene regions it is inside;
+- `abilities`: granted abilities in grant order, each `{ ability, level, inputId?, active }`;
+- `refusedAbilities`: grants the runtime refused (§4.3), each `{ ability, code, reason }`. `code` is `not-implemented` or `data-refused`.
+
+Assert on gameplay state (`attributes`, `tags`, `effects`, `regions`), not on positions. Positions differ between hosts and, in the browser, by a few hundredths.
+
+### Sample game workflows
+
+```sh
+pnpm -s validate games/arena
+pnpm -s play games/arena games/arena/playtests/walk-into-lava.json
+```
+
+The lava script walks the player south into `LavaPit`, waits 3 s, walks back out and waits 3 s. Expect, for `player-1`:
+
+- `start`, `before-lava`: Health 100, no region.
+- `entered`: Health 95, tags `State.Debuff.Burning` and `Zone.Hazard.Fire`, effects `LavaBurnEffect` and `<Region LavaPit GrantedTags>`, `regions: ["LavaPit"]`.
+- `inside`: Health 80 (5 more per second).
+- `walked-out`, `later`: Health 80, the burning tag, the zone tag and both effects gone.
+
+```sh
+pnpm -s play games/arena games/arena/playtests/cast-fireball.json
+```
+
+The fireball script presses the left mouse button, waits for the hit, presses again during the cooldown, then waits it out. The numbers come from the data: Mana 100, cost 25, cooldown 5 s, cast time 0.5 s, 25 damage on the nearest hostile within 20 units, which is `goblin-1` (Health 60 by override). Expect:
+
+- `start`: `player-1` Mana 100, `goblin-1` Health 60, `goblin-2` Health 100.
+- `casting`: Mana 75, tags `Cooldown.Ability.Fireball` and `State.Casting`; `goblin-1` still at 60.
+- `hit`: `goblin-1` at Health 35, `State.Casting` gone.
+- `during-cooldown`: the second press does nothing; Mana stays 75, `goblin-1` stays 35.
+- `after-cooldown`: `Cooldown.Ability.Fireball` gone.
+
+In the browser (`?paused=1`) the same script gives the same gameplay state. Entry and exit can shift by a tick, because the body moves at slightly under 5 units per second.
+
+In the browser, `window.ugasReady` becomes `true` once the scene renders. Then `window.ugas` offers:
+
+- `snapshot()`;
+- `set(input, value)`;
+- `advance(seconds)`: resolves after `round(seconds * 60)` physics steps;
+- `run(script)`: same format, resolves to `{ <label>: snapshot }`.
+
+Duel:
+
+```sh
+pnpm -s play games/duel games/duel/playtests/strike.json
+```
+
+Expect, for `player-1` and `dummy-1`:
+
+- `casting`: Mana 80, tag `Cooldown.Strike`, `Strike` active; the dummy still at Health 100.
+- `hit`: the dummy at Health 85, `Strike` no longer active.
+- `on-cooldown`: a second press does nothing; Mana stays 80.
+- `walked-away`: the cooldown has ended.
+- `out-of-range`: the cast commits (Mana 60) but the dummy is out of range and keeps Health 85.
+
+Use `?paused=1` for browser playtests so that `advance` steps physics exactly.
