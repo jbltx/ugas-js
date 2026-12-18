@@ -29,7 +29,7 @@ function setup(options: Partial<PredictionOptions> = {}) {
   const client = new PredictionClient(gc, { epoch: 1, owner: 'p', resolveTarget: () => enemy, ...options });
   const fire = (base: number, ability = 'Fire', seed: string | null = 's') => client.submit({ base, ...(seed !== null && { seed }), nodes: [{ sub: 0, parent: null, ability }] });
   const update = (u: Partial<PredictionUpdate> & { revision: number; state: ControllerCheckpoint }): PredictionUpdate => ({
-    epoch: 1, owner: 'p', checkpointFrame: 0, resolvedThrough: 0, outcomes: [], included: [], completeHistory: true, ...u,
+    epoch: 1, owner: 'p', checkpointFrame: 0, resolvedThrough: 0, outcomes: [], includedBases: [], completeHistory: true, ...u,
   });
   return { group, gc, enemy, client, fire, update, mana: () => gc.currentValue('Mana') };
 }

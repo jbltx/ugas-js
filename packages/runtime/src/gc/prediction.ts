@@ -28,8 +28,10 @@ import { RNG_PROFILE } from './rng.ts';
 export interface RequestNode { sub: number; parent: number | null; ability: string; target?: string }
 
 /**
- * An activation request (§13.4.1): `base` the request identity, allocated in sequence from 1.
- * `seed` is the request's RNG seed: without one (or with another `rngProfile`) the request is not
+ * An activation request (§13.4): one per independent input, sent once with all its nodes. `base`
+ * is its identity, allocated 1, 2, 3, … per epoch with no gaps; a node's attempt ID on the wire is
+ * `(base, sub)` (§8.8.1). Every ability this runtime accepts may be predicted: `AsyncValidation`
+ * with `Required: true`, the only kind `Predicted` gates (§8.8), is refused at grant. `seed` is the request's RNG seed: without one (or with another `rngProfile`) the request is not
  * predicted and waits for the authority. Nothing in the runtime draws from it yet.
  */
 export interface ActivationRequest { base: number; nodes: RequestNode[]; seed?: string; rngProfile?: string }
@@ -39,14 +41,14 @@ export interface PredictionUpdate {
   epoch: number;
   owner: string;
   revision: number;
-  /** The last client frame the checkpoint includes. */
+  /** `Frame` of the last client step the checkpoint represents; 0 when it represents none. */
   checkpointFrame: number;
-  /** Every Base at or below it is resolved. */
+  /** The highest Base B such that every Base <= B of the epoch is terminal; 0 for none. */
   resolvedThrough: number;
   /** Per request, whether each node (by `sub`) was accepted. */
   outcomes: { base: number; accepted: boolean[] }[];
-  /** Bases the checkpoint already includes, outcome or not. */
-  included: number[];
+  /** Bases the checkpoint represents that have no outcome in this update (`IncludedBases`). A Base with an outcome is incorporated without being listed. */
+  includedBases: number[];
   /** False when the authority cannot vouch for the client's whole history: a resync. */
   completeHistory: boolean;
   state: ControllerCheckpoint;
@@ -64,9 +66,9 @@ export type UpdateResult = { status: 'ignored' | 'applied' } | { status: 'resync
 export interface PredictionOptions {
   epoch: number;
   owner: string;
-  /** The prediction window in monotonic milliseconds, from the oldest journal record (default 250). */
+  /** `MaxPredictionMillis` (default 250): a step at or past this many monotonic milliseconds after the window origin is not simulated. */
   maxMillis?: number;
-  /** The prediction window in frames (default 16). */
+  /** `MaxPredictionFrames` (default 16): the step that would be the `maxFrames`-th since the window origin is not simulated. */
   maxFrames?: number;
   /** Nodes predicted per frame (default 8). */
   maxActions?: number;
@@ -250,7 +252,11 @@ export class PredictionClient {
     rec.actions.push(action);
   }
 
-  /** Both windows run from the oldest retained record; at equality the window is over. */
+  /**
+   * The window origin (§13.8.2) is where the oldest retained record began: the time and frame just
+   * before its step, or when its first activation was made. Measured at the time the step runs and
+   * the frame it would produce; reaching either limit (equality included) is expiry.
+   */
   private expired(since?: Since): boolean {
     const start = this.journal[0]?.actions[0]!.since ?? since!;
     return this.now - start.ms >= this.limits.maxMillis || this.frame - start.frame >= this.limits.maxFrames;
@@ -323,7 +329,7 @@ export class PredictionClient {
    * An authoritative update. Another epoch or owner, or an old revision, is ignored. An invalid one
    * discards speculation and answers `resync` with the reason. Otherwise the checkpoint is
    * installed and the journal replayed on top of it: a step if its frame is after the checkpoint
-   * frame, a request unless it has an outcome or is included; each node is rechecked by a real
+   * frame, a request unless its Base has an outcome or is in `includedBases`; each node is rechecked by a real
    * activation, and a dropped one stays dropped.
    */
   receive(u: PredictionUpdate): UpdateResult {
@@ -356,7 +362,7 @@ export class PredictionClient {
     this.watermark = u.resolvedThrough;
     this.baseline = u.state;
     this.overlayLabels.clear();
-    const incorporated = new Set([...u.included, ...resolved.keys()]);
+    const incorporated = new Set([...u.includedBases, ...resolved.keys()]);
     for (const [base, accepted] of resolved) this.terminal.set(base, accepted);
     for (const [base, req] of [...this.requests]) {
       if (base > u.resolvedThrough) continue;

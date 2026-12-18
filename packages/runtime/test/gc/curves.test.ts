@@ -236,7 +236,8 @@ const KNOWN_DISAGREEMENTS: Record<string, string[]> = {};
 describe("spec main's series M, X22, X23 and E09 to E36 (copies, see fixtures/README.md)", () => {
   const dir = new URL('../fixtures/spec-main/', import.meta.url);
   const scenarios = readdirSync(dir).filter((f) => f.endsWith('.json')).sort()
-    .map((f) => JSON.parse(readFileSync(new URL(f, dir), 'utf8')) as CoreScenario);
+    .map((f) => JSON.parse(readFileSync(new URL(f, dir), 'utf8')) as CoreScenario & { model?: string })
+    .filter((s) => s.model === undefined); // behaviour fixtures (N9) play in prediction-spec-main.test.ts
 
   test('there are 44', () => expect(scenarios.length).toBe(44));
   // E28 and the waits only tell runtimes apart at large and small steps (conformance/engine/README.md).

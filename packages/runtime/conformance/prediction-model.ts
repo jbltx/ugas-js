@@ -195,7 +195,7 @@ export function runPredictionFixture(f: BehaviorFixture): BehaviorObservation[] 
         epoch: (a.epoch as number | undefined) ?? client.epoch, owner: (a.owner as string | undefined) ?? client.owner,
         revision: a.revision as number, checkpointFrame: (a.checkpoint_frame as number | undefined) ?? 0,
         resolvedThrough: (a.resolved_through as number | undefined) ?? 0, outcomes: a.outcomes as { base: number; accepted: boolean[] }[],
-        included: (a.included as number[] | undefined) ?? [], completeHistory: (a.complete_history as boolean | undefined) ?? true,
+        includedBases: (a.included as number[] | undefined) ?? [], completeHistory: (a.complete_history as boolean | undefined) ?? true,
         state: checkpointOf(a.state as Obj),
       });
       if (r.status === 'resync' && r.reason !== 'history-gap') throw new StepError(ERRORS[r.reason]!);

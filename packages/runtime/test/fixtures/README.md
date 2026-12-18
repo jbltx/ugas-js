@@ -1,3 +1,5 @@
 `trace.schema.json` is a copy of `conformance/core/trace.schema.json` from the spec's main branch at 163feae ([jbltx/ugas#181](https://github.com/jbltx/ugas/pull/181), [jbltx/ugas#201](https://github.com/jbltx/ugas/pull/201)). Replace it with the `@ugas/spec` package's file at the next spec release.
 
 `spec-main/` holds copies of `conformance/core/M01` to `M14`, `X22`, `X23` and `conformance/engine/E09` to `E36` from spec main (d4f8509, [jbltx/ugas#184](https://github.com/jbltx/ugas/pull/184), [jbltx/ugas#185](https://github.com/jbltx/ugas/pull/185), [jbltx/ugas#190](https://github.com/jbltx/ugas/pull/190), [jbltx/ugas#194](https://github.com/jbltx/ugas/pull/194), [jbltx/ugas#196](https://github.com/jbltx/ugas/pull/196)). Remove them at the pin bump, when the package ships them.
+
+`spec-main/N9-watermark-allocation-boundary.json` is a copy of `conformance/behavior/N9` from spec main (163feae, [jbltx/ugas#199](https://github.com/jbltx/ugas/pull/199)). Remove it at the pin bump, when the package ships it.
