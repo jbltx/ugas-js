@@ -148,7 +148,10 @@ export interface RefusedBinding {
  * so hidden is off and stays off until its own value returns to zero; an action turned off by hiding
  * emits no `OnReleased` (§11.10 "A hidden Action"). A binding with `HoldThreshold` turns on at its
  * press time plus the threshold, if it stayed on and not hidden until then (§11.10 "Hold
- * thresholds"): the world calls `processHolds` at that exact instant (`nextHoldDue`). Buffering
+ * thresholds"): the world calls `processHolds` at that exact instant (`nextHold`). A hold is
+ * ordered like a wait that began at its press: it takes an ordering key when it starts, from the
+ * `order` given at creation (the world's group sequence). A hold of a set that became active while
+ * its input was held never starts: off until release (§11.10 rule 5). Buffering
  * (§11.7) is done by the world, from the set named on each trigger.
  *
  * A binding the router cannot honour (an unimplemented or unknown modifier) is left out and listed
@@ -173,8 +176,13 @@ export class InputRouter {
   private readonly latched = new Set<string>();
   /** Bindings that have been hidden (§11.10 "A hidden Action"): off until their value is zero. */
   private readonly hiddenLatch = new Set<Binding>();
-  /** Hold bindings whose value is on and not hidden -> the instant their hold completes. */
-  private readonly holdDue = new Map<Binding, number>();
+  /** Hold bindings whose value is on and not hidden -> the instant their hold completes and its ordering key. */
+  private readonly holdDue = new Map<Binding, { due: number; key: number }>();
+  /** Hold bindings held when their set became active (§11.10 rule 5): no hold until their value is zero. */
+  private readonly holdLatch = new Set<Binding>();
+  /** While a hold is processed: the key of the last hold that may complete at `now`. */
+  private holdLimit = -Infinity;
+  private readonly order: () => number;
   /** Bindings on after the last evaluation. */
   private onBindings = new Set<Binding>();
   /** The tick time of the last evaluation. */
@@ -183,7 +191,10 @@ export class InputRouter {
   private lastSets: string | undefined;
   private readonly refused: RefusedBinding[] = [];
 
-  constructor(game: Game) {
+  /** `holdOrder`: ordering keys for holds (§10.7 "began waiting"); the world passes its group's sequence. */
+  constructor(game: Game, holdOrder?: () => number) {
+    let n = 0;
+    this.order = holdOrder ?? (() => n++);
     for (const a of Object.values(game.byType.input_action ?? {})) {
       this.actions.set(a.Name, {
         name: a.Name, valueType: a.ValueType, trigger: a.TriggerBehavior ?? 'OnPressed', consume: a.ConsumeInput !== false,
@@ -275,12 +286,12 @@ export class InputRouter {
    * actions (§11.2). Equal priorities hide nothing; a binding that is not on hides nothing. Updates
    * the per-binding hidden latches and hold timers. Ignores the rule 5 latch.
    */
-  private states(active: ActionSetDefinition[]): Map<string, { raw: boolean; on: boolean; hiddenOff: boolean }> {
+  private states(active: ActionSetDefinition[], byInput: boolean): Map<string, { raw: boolean; on: boolean; hiddenOff: boolean }> {
     const isOn = (i: string, b: Binding) => {
       const v = this.raw.get(i) ?? 0;
       return v !== 0 && b.steps.reduce((x, f) => f(x), v) !== 0;
     };
-    const all: { action: string; b: Binding; value: boolean }[] = [];
+    const all: { action: string; b: Binding; value: boolean; set: ActionSetDefinition }[] = [];
     const out = new Map<string, { raw: boolean; on: boolean; hiddenOff: boolean }>();
     for (const a of this.actions.values()) {
       const set = this.winningSet(a.name, active);
@@ -288,7 +299,7 @@ export class InputRouter {
       for (const b of (set && this.bindings.get(set.name)?.get(a.name)) || []) {
         const value = b.chord ? b.inputs.every((i) => isOn(i, b)) : b.inputs.some((i) => isOn(i, b));
         raw ||= value;
-        all.push({ action: a.name, b, value });
+        all.push({ action: a.name, b, value, set: set! });
       }
       out.set(a.name, { raw, on: false, hiddenOff: false });
     }
@@ -297,12 +308,14 @@ export class InputRouter {
     const consumed = new Map<string, { priority: number; action: string }[]>();
     const seen = new Set<Binding>();
     const on = new Set<Binding>();
-    for (const { action, b, value } of all) {
+    const started: { b: Binding; set: ActionSetDefinition }[] = [];
+    for (const { action, b, value, set } of all) {
       seen.add(b);
       const state = out.get(action)!;
       if (!value) {
         this.hiddenLatch.delete(b);
         this.holdDue.delete(b);
+        this.holdLatch.delete(b);
         continue;
       }
       if (b.inputs.some((i) => consumed.get(i)?.some((c) => c.priority > b.priority && c.action !== action))) {
@@ -314,9 +327,16 @@ export class InputRouter {
       }
       if (this.hiddenLatch.has(b)) continue;
       if (b.hold !== undefined) {
-        let due = this.holdDue.get(b);
-        if (due === undefined) this.holdDue.set(b, (due = this.now + b.hold));
-        if (this.now < due) continue;
+        if (this.holdLatch.has(b)) continue;
+        const hold = this.holdDue.get(b);
+        if (hold === undefined) {
+          // Held when its set became active: no hold until release (§11.10 rule 5).
+          if (!byInput) this.holdLatch.add(b);
+          else started.push({ b, set });
+          continue;
+        }
+        // Due at `now`: completes only at its place among the waits, never in an input call.
+        if (this.now < hold.due || (this.now === hold.due && hold.key > this.holdLimit)) continue;
       }
       on.add(b);
       state.on = true;
@@ -330,28 +350,41 @@ export class InputRouter {
     // A binding outside the winning sets is not evaluated: it starts afresh when it is again.
     for (const b of this.hiddenLatch) if (!seen.has(b)) this.hiddenLatch.delete(b);
     for (const b of this.holdDue.keys()) if (!seen.has(b)) this.holdDue.delete(b);
+    for (const b of this.holdLatch) if (!seen.has(b)) this.holdLatch.delete(b);
+    // Holds started together take their keys in Action order: sets by descending Priority, then
+    // Name, then binding declaration order.
+    started.sort((x, y) => y.set.priority - x.set.priority || (x.set.name < y.set.name ? -1 : x.set.name > y.set.name ? 1 : 0) || x.b.order - y.b.order);
+    for (const { b } of started) this.holdDue.set(b, { due: this.now + b.hold!, key: this.order() });
     this.onBindings = on;
     for (const st of out.values()) if (st.on) st.hiddenOff = false;
     return out;
   }
 
-  /** The earliest instant at which a hold not yet completed completes, if any (§11.10). */
-  nextHoldDue(): number | undefined {
-    let next: number | undefined;
-    for (const [b, due] of this.holdDue) if (!this.onBindings.has(b) && (next === undefined || due < next)) next = due;
-    return next;
+  /** The next hold not yet completed, if any (§11.10): the earliest due, then the lowest key. */
+  nextHold(): { due: number; key: number } | undefined {
+    let next: { due: number; key: number } | undefined;
+    for (const [b, h] of this.holdDue) {
+      if (!this.onBindings.has(b) && (!next || h.due < next.due || (h.due === next.due && h.key < next.key))) next = h;
+    }
+    return next && { ...next };
   }
 
   /**
    * Re-evaluates every action at `now`, a hold instant between updates or at one (§11.10 "Hold
-   * thresholds"): a hold that completes turns its action on, with its edges, as an input call would.
+   * thresholds"): the holds due at `now` with a key up to `key` complete, each turning its action
+   * on, with its edges, as an input call would.
    */
-  processHolds(now: number, activeSets: () => ActionSetDefinition[], emit: (edge: ActionEdge) => void): void {
+  processHolds(now: number, key: number, activeSets: () => ActionSetDefinition[], emit: (edge: ActionEdge) => void): void {
     this.now = now;
     const active = activeSets();
     const turnedOn = new Set<string>();
     this.settleSets(active, emit, turnedOn);
-    this.evaluate(active, true, emit, turnedOn);
+    this.holdLimit = key;
+    try {
+      this.evaluate(active, true, emit, turnedOn);
+    } finally {
+      this.holdLimit = -Infinity;
+    }
   }
 
   /** The actions this router knows of whose trigger it never fires. */
@@ -364,7 +397,7 @@ export class InputRouter {
    * `turnedOn` collects the actions that turned on.
    */
   private evaluate(active: ActionSetDefinition[], byInput: boolean, emit: (edge: ActionEdge) => void, turnedOn: Set<string>): void {
-    const states = this.states(active);
+    const states = this.states(active, byInput);
     for (const a of this.actions.values()) {
       const { raw, on: bound, hiddenOff } = states.get(a.name)!;
       if (!raw) this.latched.delete(a.name);

@@ -795,6 +795,113 @@ describe('hold thresholds (§11.5, §11.10 "Hold thresholds")', () => {
   });
 });
 
+describe('hold order and the set latch (§10.7, §11.10)', () => {
+  /**
+   * `Set10` (an Instant Override of Hits to 10) and `Add1` (+1 Hits): Hits ends at 10 when `Add1`
+   * runs first and at 11 when `Set10` does, so it shows the order of two things due at one instant.
+   */
+  const extra = [
+    doc('gameplay_effect', 'Name: Ten\nDurationPolicy: Instant\nModifiers:\n  - Attribute: Hits\n    Operation: Override\n    Magnitude: { Type: ScalableFloat, Value: 10 }\n'),
+    doc('gameplay_ability', 'Name: Set10\nInstancing: Multiple\nTasks:\n  - Type: ApplyEffectToOwner\n    Params: { EffectClass: Ten }\n'),
+    doc('gameplay_ability', 'Name: Add1\nInstancing: Multiple\nTasks:\n  - Type: ApplyEffectToOwner\n    Params: { EffectClass: Tick }\n'),
+    doc('gameplay_ability', 'Name: WaitAdd1\nInstancing: Multiple\nTasks:\n  - Type: WaitDelay\n    Params: { Duration: 0.25 }\n  - Type: ApplyEffectToOwner\n    Params: { EffectClass: Tick }\n'),
+    doc('gameplay_ability', 'Name: LongWaitAdd1\nInstancing: Multiple\nTasks:\n  - Type: WaitDelay\n    Params: { Duration: 0.5 }\n  - Type: ApplyEffectToOwner\n    Params: { EffectClass: Tick }\n'),
+  ].join('\n');
+  const grant = (ability: string, id: string) => `  - AbilityClass: ${ability}\n    InputID: ${id}\n`;
+  const hold = (t: number) => `    HoldThreshold: ${t}\n`;
+  /**
+   * Advances to `end` in steps of 0.25, or from 0.5 in one step when `jump` (the instant due then
+   * splits the advance). `presses[t]`: keys pressed so that they are routed at `t`.
+   */
+  const run = (w: World, presses: Record<number, string[]>, end: number, jump: boolean) => {
+    let t = 0;
+    while (t < end) {
+      const step = jump && t >= 0.5 ? end - t : 0.25;
+      for (const k of presses[t + step] ?? []) w.setRawInput(k, 1);
+      w.advance(step);
+      t += step;
+    }
+  };
+
+  for (const jump of [false, true]) {
+    const how = jump ? 'between updates' : 'at an update';
+    test(`a hold and a wait due at one instant complete in the order they began (${how})`, () => {
+      // The wait begins at 0.25 (due 0.75), the hold at its press at 0.5 (due 0.75): the wait first.
+      const waitFirst = world({
+        actions: action('H', 'OnPressed') + '\n' + action('W', 'OnPressed') + '\n' + extra,
+        sets: set('Main', ['H', 'W']),
+        mappings: rawMapping('Main', [['H', 'Key.1', hold(0.25)], ['W', 'Key.2']]),
+        grants: grant('Set10', 'H') + grant('LongWaitAdd1', 'W'),
+      });
+      run(waitFirst, { 0.25: ['Key.2'], 0.5: ['Key.1'] }, 1, jump);
+      expect(hits(waitFirst)).toBe(10);
+      // The hold begins at its press at 0.25 (due 0.75), the wait at 0.5 (due 0.75): the hold first.
+      const holdFirst = world({
+        actions: action('H', 'OnPressed') + '\n' + action('W', 'OnPressed') + '\n' + extra,
+        sets: set('Main', ['H', 'W']),
+        mappings: rawMapping('Main', [['H', 'Key.1', hold(0.5)], ['W', 'Key.2']]),
+        grants: grant('Set10', 'H') + grant('WaitAdd1', 'W'),
+      });
+      run(holdFirst, { 0.25: ['Key.1'], 0.5: ['Key.2'] }, 1, jump);
+      expect(hits(holdFirst)).toBe(11);
+    });
+
+    test(`two holds due at one instant complete in press order (${how})`, () => {
+      const two = (first: 'Key.1' | 'Key.2') => {
+        const w = world({
+          actions: action('H1', 'OnPressed') + '\n' + action('H2', 'OnPressed') + '\n' + extra,
+          sets: set('Main', ['H1', 'H2']),
+          mappings: rawMapping('Main', [['H1', 'Key.1', hold(first === 'Key.1' ? 0.5 : 0.25)], ['H2', 'Key.2', hold(first === 'Key.2' ? 0.5 : 0.25)]]),
+          grants: grant('Set10', 'H1') + grant('Add1', 'H2'),
+        });
+        run(w, { 0.25: [first], 0.5: [first === 'Key.1' ? 'Key.2' : 'Key.1'] }, 1, jump);
+        return hits(w);
+      };
+      expect(two('Key.1')).toBe(11); // Set10, then Add1
+      expect(two('Key.2')).toBe(10); // Add1, then Set10
+    });
+  }
+
+  test('two holds started by one input call complete in Action order: set Priority, then set Name', () => {
+    // H1 is declared first, but H2's set wins on Priority, then on Name.
+    for (const [setH1, setH2] of [['A', 'B\nPriority: 1'], ['B', 'A']]) {
+      const w = world({
+        actions: action('H1', 'OnPressed') + '\n' + action('H2', 'OnPressed') + '\n' + extra,
+        sets: set(setH1!, ['H1']) + '\n' + set(setH2!, ['H2']),
+        mappings: rawMapping(setH1!.split('\n')[0]!, [['H1', 'Key.1', hold(0.25)]]) + '\n'
+          + rawMapping(setH2!.split('\n')[0]!, [['H2', 'Key.1', hold(0.25)]]),
+        grants: grant('Set10', 'H1') + grant('Add1', 'H2'),
+      });
+      w.setRawInput('Key.1', 1);
+      w.advance(0.25);
+      w.advance(1);
+      expect(hits(w)).toBe(10); // Add1 (H2), then Set10 (H1); declaration order would give 11
+    }
+  });
+
+  test('an input held when its set becomes active starts no hold there; the next press does', () => {
+    const w = world({
+      actions: action('Act', 'OnPressed'),
+      sets: set('Gated', ['Act'], 'ActivationTags: { RequiredTags: [State.Busy] }\n'),
+      mappings: rawMapping('Gated', [['Act', 'Key.Space', hold(0.25)]]),
+    });
+    w.setRawInput('Key.Space', 1);
+    w.advance(0.25);
+    w.controller('p').applyEffect('Busy'); // Gated becomes active at 0.5 under the held input
+    w.advance(0.25);
+    w.advance(2);
+    expect(hits(w)).toBe(0);
+    w.setRawInput('Key.Space', 0);
+    w.advance(0.25); // t=2.75
+    w.setRawInput('Key.Space', 1);
+    w.advance(0.25); // pressed at 3, due 3.25
+    w.advance(0.125);
+    expect(hits(w)).toBe(0);
+    w.advance(0.125); // t=3.25
+    expect(hits(w)).toBe(1);
+  });
+});
+
 describe('per-set buffering (§11.7)', () => {
   test("a set's MaxBufferSize drops the oldest entry of that set only", () => {
     // Set A (max 1) and B (max 2) share one buffer. both grants fail while Busy.

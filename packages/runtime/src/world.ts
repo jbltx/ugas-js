@@ -241,7 +241,7 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
   const input = new RawInput();
   // Input to abilities (§11). Only the controlled instance receives input (§11.9 rule 4): the
   // placement with `PlayerIndex: 0`. A scene without one has no controlled instance.
-  const router = new InputRouter(game);
+  const router = new InputRouter(game, () => group.nextOrder());
   for (const inst of instances) {
     for (const g of inst.gc.grantedAbilities()) {
       const trigger = g.inputId === undefined ? undefined : router.actions.get(g.inputId)?.trigger;
@@ -326,19 +326,19 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
 
   /**
    * Hold thresholds (§11.10): a hold that completes at `d` is processed at exactly `d`, like a wait
-   * due then. Holds due strictly before `until` split the controllers' advance at their instant;
-   * with `until` itself (`atUpdate`), the holds due at the update, after its input calls.
+   * due then that began at its press: its key from the group's sequence, taken when the press was
+   * routed, places it among the waits due at `d`. Holds due strictly before `until` split the
+   * controllers' advance at their instant; with `until` itself (`atUpdate`), the holds due at the
+   * update, after its input calls and regions.
    */
   function processHolds(until: number, atUpdate: boolean): void {
     const inst = controlledInst;
     if (!inst) return;
-    for (let d = router.nextHoldDue(); d !== undefined && (atUpdate ? d <= until : d < until); d = router.nextHoldDue()) {
-      if (!atUpdate) {
-        time = d;
-        group.advanceUntil(d);
-      }
-      router.processHolds(d, () => activeSetsOf(inst), routeEdge(inst));
-      if (!atUpdate) group.flush();
+    for (let h = router.nextHold(); h && (atUpdate ? h.due <= until : h.due < until); h = router.nextHold()) {
+      time = h.due;
+      group.advanceUntil(h.due, h.key);
+      router.processHolds(h.due, h.key, () => activeSetsOf(inst), routeEdge(inst));
+      if (!atUpdate && router.nextHold()?.due !== h.due) group.flush();
     }
   }
   const listeners = new Set<() => void>();
@@ -494,11 +494,11 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
       time = target;
       // The host rule at one instant: every controller up to t, then region applications and
       // removals at t, then the events due at t. Input recorded since the last tick is routed at
-      // t, after the controllers reach t and before the regions.
+      // t, after the controllers reach t and before the regions. A hold due at t is a wait due at t.
       group.advanceUntil(time);
       processInput();
-      processHolds(time, true);
       evaluateRegions();
+      processHolds(time, true);
       group.flush();
       collectCues();
       snapshot = null;

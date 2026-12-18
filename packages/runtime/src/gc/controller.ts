@@ -236,9 +236,13 @@ export class ControllerGroup {
     return self === other ? 'Allied' : this.teamModel(self, other);
   }
 
-  /** Processes every member's events due strictly before `t`, in the one order, then sets every clock to `t`. */
-  advanceUntil(t: number): void {
-    GameplayController.advanceTogether(this.members, t);
+  /**
+   * Processes every member's events due strictly before `t`, in the one order, then sets every clock to `t`.
+   * With `waitsBefore`, also the waits due at `t` whose ordering key is lower: what comes before an
+   * outside wait at `t` that took that key from `nextOrder()` (a hold of the world's input, §11.10).
+   */
+  advanceUntil(t: number, waitsBefore?: number): void {
+    GameplayController.advanceTogether(this.members, t, waitsBefore);
     this.now = Math.max(this.now, t);
     this.coupleMonotonic();
   }
@@ -260,7 +264,7 @@ export class ControllerGroup {
     this.members.push(gc);
   }
 
-  /** @internal The group's one ordering sequence. */
+  /** The group's one ordering sequence: the next key, also for an outside wait (see `advanceUntil`). */
   nextOrder(): number {
     return this.sequence++;
   }
@@ -430,11 +434,16 @@ export class GameplayController {
    * Moves several controllers that share an ordering sequence (one group) up to `t`, processing
    * the events due strictly before `t` in the one order of §9.3 rule 4, then sets every clock to `t`.
    */
-  static advanceTogether(controllers: readonly GameplayController[], t: number): void {
+  static advanceTogether(controllers: readonly GameplayController[], t: number, waitsBefore?: number): void {
     for (const gc of controllers)
       if (!Number.isFinite(t) || (t < gc.now && !sameInstant(t, gc.now)))
         throw new Error(`advanceUntil(${t}): time cannot go back from ${gc.now}`);
-    GameplayController.processTogether(controllers, (due) => due < t && !sameInstant(due, t));
+    const at = (due: number) => sameInstant(due, t);
+    GameplayController.processTogether(
+      controllers,
+      (due) => (due < t && !at(due)) || (waitsBefore !== undefined && at(due)),
+      waitsBefore === undefined ? undefined : (due, step) => !at(due) || (step.rank === 0 && step.key < waitsBefore),
+    );
     for (const gc of controllers) gc.now = Math.max(gc.now, t);
     for (const g of new Set(controllers.map((gc) => gc.group))) g.coupleMonotonic();
   }
@@ -454,7 +463,11 @@ export class GameplayController {
    * then every expiry, each in activation order across all the controllers. Every clock is at the
    * instant while it is processed, so what a task or a read does happens then.
    */
-  private static processTogether(controllers: readonly GameplayController[], isDue: (due: number) => boolean): void {
+  private static processTogether(
+    controllers: readonly GameplayController[],
+    isDue: (due: number) => boolean,
+    accept?: (due: number, step: { rank: number; key: number }) => boolean,
+  ): void {
     for (;;) {
       let first = Infinity;
       for (const gc of controllers) first = Math.min(first, gc.nextDue ?? Infinity);
@@ -465,6 +478,7 @@ export class GameplayController {
         const step = gc.dueStep(first);
         if (step && (!best || step.rank < best.rank || (step.rank === best.rank && step.key < best.key))) best = { gc, ...step };
       }
+      if (accept && !accept(first, best!)) return;
       best!.gc.processInstantStep(first);
     }
   }
