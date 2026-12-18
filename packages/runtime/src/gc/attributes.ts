@@ -49,6 +49,11 @@ interface AttributeState {
   max?: Bound;
   /** Current-Value modifiers of active effects, in the order they were added. */
   modifiers: ActiveModifier[];
+  /**
+   * Live magnitudes of instances waiting in a `RunInSequence` queue: they change no value, but
+   * their dependencies stand from the moment the instance is queued (§9.4.2).
+   */
+  held: ActiveModifier[];
 }
 
 /** §5.3's clamp: max(min, min(max, x)), so Min wins when it exceeds Max. */
@@ -86,7 +91,7 @@ export class Attributes {
     for (const d of definitions) {
       if (this.state.has(d.Name)) throw new UgasError('data-refused', `attribute ${JSON.stringify(d.Name)} is declared twice`);
       if (!Number.isFinite(d.BaseValue)) throw new UgasError('data-refused', `attribute ${JSON.stringify(d.Name)}: BaseValue must be a finite number`);
-      this.state.set(d.Name, { base: d.BaseValue, min: d.Clamping?.Min, max: d.Clamping?.Max, modifiers: [] });
+      this.state.set(d.Name, { base: d.BaseValue, min: d.Clamping?.Min, max: d.Clamping?.Max, modifiers: [], held: [] });
     }
     this.names = [...this.state.keys()];
     for (const [name, s] of this.state)
@@ -126,6 +131,7 @@ export class Attributes {
     for (const [name, s] of this.state) {
       s.base = bases[name]!;
       s.modifiers = [];
+      s.held = [];
     }
   }
 
@@ -169,9 +175,48 @@ export class Attributes {
     }
   }
 
-  /** Removes every Current-Value modifier of one effect instance. */
+  /** Removes every Current-Value modifier of one effect instance, and the dependencies it holds while queued. */
   removeModifiers(owner: number): void {
-    for (const s of this.state.values()) s.modifiers = s.modifiers.filter((m) => m.owner !== owner);
+    for (const s of this.state.values()) {
+      s.modifiers = s.modifiers.filter((m) => m.owner !== owner);
+      s.held = s.held.filter((m) => m.owner !== owner);
+    }
+  }
+
+  /**
+   * Holds the dependencies of a queued instance's live magnitudes (§9.4.2): they count for the
+   * cycle check until the instance starts (its modifiers replace them) or leaves the queue.
+   */
+  hold(owner: number, modifiers: readonly BoundModifier[]): void {
+    for (const m of modifiers) {
+      if (typeof m.magnitude === 'number') continue;
+      const s = this.get(m.attribute);
+      s.held = [...s.held, { ...m, owner, priority: 0 }];
+    }
+  }
+
+  /**
+   * Whether the live magnitudes in `modifiers`, added for `owner` to the dependencies that stand
+   * (live magnitudes, held ones, attribute-referenced bounds, on every controller), would close a
+   * cycle (§9.4.2). With `replace`, `owner`'s own modifiers are left out first: a `RunInMerge`
+   * re-application is checked against what the instance would have after the merge (§9.6).
+   * Changes nothing.
+   */
+  closesCycle(owner: number, modifiers: readonly BoundModifier[], replace: boolean): boolean {
+    const live = modifiers.filter((m) => typeof m.magnitude !== 'number');
+    if (!live.length) return false;
+    const saved = [...this.state.values()].map((s) => [s, s.modifiers, s.held] as const);
+    try {
+      if (replace) this.removeModifiers(owner);
+      this.hold(owner, live);
+      for (const m of live) this.checkCycle(m.attribute);
+      return false;
+    } catch (e) {
+      if (e instanceof UgasError) return true;
+      throw e;
+    } finally {
+      for (const [s, modifiers, held] of saved) { s.modifiers = modifiers; s.held = held; }
+    }
   }
 
   /**
@@ -211,7 +256,7 @@ export class Attributes {
     const s = this.get(name);
     const next = path.concat([[this, name]]);
     for (const b of [s.min, s.max]) if (typeof b === 'string') this.checkCycle(b, next);
-    for (const m of s.modifiers)
+    for (const m of [...s.modifiers, ...s.held])
       if (typeof m.magnitude !== 'number') (m.from ?? this).checkCycle(m.magnitude.backingAttribute, next);
   }
 

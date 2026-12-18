@@ -24,7 +24,7 @@ A refused grant does not throw (§4.3). The controller is created without the ab
 Not errors, by rule (§9.1):
 
 - A modifier on an attribute the target does not register is skipped. The rest of the effect applies.
-- An application is rejected, with a `rejected` event and no change, when a magnitude's backing attribute is not registered, when a magnitude names a curve that is unknown or refused, or when a `HasDuration` effect's `Duration` does not evaluate to a finite value above zero.
+- An application is rejected, with a `rejected` event and no change, when a magnitude's backing attribute is not registered, when a magnitude names a curve that is unknown or refused, when a `HasDuration` effect's `Duration` does not evaluate to a finite value above zero, or when a live magnitude would close a dependency cycle (§9.1 test 4, §9.4.2), checked across controllers, through attribute-referenced bounds, and with the live magnitudes of instances waiting in a `RunInSequence` queue. A `RunInMerge` re-application that would close one is rejected the same way and leaves the instance as it was. A cycle among the bounds an attribute set declares still throws `data-refused` when the controller is created.
 
 ## Runtime choices
 

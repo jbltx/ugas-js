@@ -225,12 +225,12 @@ Modifiers:
   });
 });
 
-describe("spec main's series M, X22, X23 and E09 to E12 (copies, see fixtures/README.md)", () => {
+describe("spec main's series M, X22, X23 and E09 to E16 (copies, see fixtures/README.md)", () => {
   const dir = new URL('../fixtures/spec-main/', import.meta.url);
   const scenarios = readdirSync(dir).filter((f) => f.endsWith('.json')).sort()
     .map((f) => JSON.parse(readFileSync(new URL(f, dir), 'utf8')) as CoreScenario);
 
-  test('there are 22', () => expect(scenarios.length).toBe(22));
+  test('there are 24', () => expect(scenarios.length).toBe(24));
   test.each(scenarios.map((s) => [s.id, s] as const))('%s', (_id, s) => {
     const observations = runCoreScenario(s);
     if (typeof observations === 'symbol') throw new Error('unsupported');

@@ -574,9 +574,13 @@ export class GameplayController {
         inst.start += shift;
         if (inst.expireAt !== undefined) inst.expireAt += shift;
       }
-      if (inst.state === 'queued') { this.queue(inst.def.name).push(inst); continue; }
+      if (inst.state === 'queued') {
+        this.queue(inst.def.name).push(inst);
+        this.attributes.hold(inst.handle, this.currentValueModifiers(inst));
+        continue;
+      }
       const def = inst.def;
-      this.attributes.addModifiers(inst.handle, def.period ? inst.modifiers.filter((m) => m.operation === 'Multiply') : inst.modifiers, def.priority);
+      this.attributes.addModifiers(inst.handle, this.currentValueModifiers(inst), def.priority);
       if (!options.keepOrder) inst.order = this.group.nextOrder();
       this.active.push(inst);
       for (const t of def.grantedTags) this.tags.add(t);
@@ -617,9 +621,13 @@ export class GameplayController {
 
     const running = this.active.filter((i) => i.def.name === def.name);
     const queue = this.queue(def.name);
-    if (def.executionPolicy === 'RunInMerge' && running.length) {
+    // Test 4 (§9.1, §9.4.2): the live magnitudes must not close a dependency cycle. A merge is
+    // checked against the instance's dependencies after the merge (§9.6).
+    const merging = def.executionPolicy === 'RunInMerge' ? running[0] : undefined;
+    if (this.closesCycle(def, modifiers, merging)) return this.reject(def, now);
+    if (merging) {
       // One logical instance: only the end time moves, to the later of the two (§9.6).
-      const inst = running[0]!;
+      const inst = merging;
       if (inst.expireAt !== undefined) {
         if (def.durationPolicy === 'Infinite') inst.expireAt = undefined;
         else inst.expireAt = Math.max(inst.expireAt, now + duration!);
@@ -640,6 +648,7 @@ export class GameplayController {
     this.instances.set(inst.handle, inst);
     if (def.executionPolicy === 'RunInSequence' && running.length) {
       queue.push(inst);
+      this.attributes.hold(inst.handle, this.currentValueModifiers(inst));
       this.emit('queued', def.name, now, inst.handle);
       return { outcome: 'queued', handle: inst.handle };
     }
@@ -657,6 +666,7 @@ export class GameplayController {
     }
     const queue = this.queue(inst.def.name);
     queue.splice(queue.indexOf(inst), 1);
+    this.attributes.removeModifiers(handle);
     inst.state = 'ended';
     this.emit('removed', inst.def.name, this.now, handle);
     return true;
@@ -697,11 +707,14 @@ export class GameplayController {
   wouldAccept(effect: string | EffectDefinition, options: ApplyOptions = {}): boolean {
     const def = this.definition(effect);
     if (!def.requiredTags.every((t) => this.tags.matches(t)) || def.blockedTags.some((t) => this.tags.matches(t))) return false;
-    if (!this.evaluateApplication(def, options.source ?? this, levelOf(options.level))) return false;
-    if (def.durationPolicy === 'Instant' || def.maxInstances === undefined) return true;
-    const running = this.active.filter((i) => i.def.name === def.name).length;
-    if (def.executionPolicy === 'RunInMerge' && running) return true;
-    return running + this.queue(def.name).length < def.maxInstances;
+    const evaluated = this.evaluateApplication(def, options.source ?? this, levelOf(options.level));
+    if (!evaluated) return false;
+    if (def.durationPolicy === 'Instant') return true;
+    const running = this.active.filter((i) => i.def.name === def.name);
+    const merging = def.executionPolicy === 'RunInMerge' ? running[0] : undefined;
+    if (this.closesCycle(def, evaluated.modifiers, merging)) return false;
+    if (merging || def.maxInstances === undefined) return true;
+    return running.length + this.queue(def.name).length < def.maxInstances;
   }
 
   // ------------------------------------------------------------ abilities
@@ -903,11 +916,10 @@ export class GameplayController {
   // ------------------------------------------------------------ internals
   private start(inst: Instance, now: number): void {
     const def = inst.def;
-    // A periodic effect's Add, AddPost and Override are written on executions; only its
-    // Multiply stays a Current-Value modifier (§5.2, §9.3 rule 5). Added first: it throws on a
-    // live-magnitude cycle before anything else changes.
-    const cv = def.period ? inst.modifiers.filter((m) => m.operation === 'Multiply') : inst.modifiers;
-    this.attributes.addModifiers(inst.handle, cv, def.priority);
+    // The cycle was checked at application (§9.4.2); a queued instance's held dependencies
+    // become its modifiers.
+    this.attributes.removeModifiers(inst.handle);
+    this.attributes.addModifiers(inst.handle, this.currentValueModifiers(inst), def.priority);
     inst.state = 'active';
     inst.start = now;
     inst.order = this.group.nextOrder();
@@ -976,6 +988,20 @@ export class GameplayController {
     const next = this.queue(inst.def.name).shift();
     if (next) this.start(next, at);
     this.abilities.settleTagWaits();
+  }
+
+  /**
+   * A periodic effect's Add, AddPost and Override are written on executions; only its Multiply
+   * stays a Current-Value modifier, and only those make live dependencies (§5.2, §9.3 rule 5, §9.4.2).
+   */
+  private currentValueModifiers(inst: { def: EffectDefinition; modifiers: readonly BoundModifier[] }): readonly BoundModifier[] {
+    return inst.def.period ? inst.modifiers.filter((m) => m.operation === 'Multiply') : inst.modifiers;
+  }
+
+  /** §9.1 test 4: whether the application's live magnitudes would close a dependency cycle; `merging` is the instance a RunInMerge re-application merges into. */
+  private closesCycle(def: EffectDefinition, modifiers: readonly BoundModifier[], merging: Instance | undefined): boolean {
+    const cv = this.currentValueModifiers({ def, modifiers });
+    return this.attributes.closesCycle(merging?.handle ?? this.nextHandle, cv, merging !== undefined);
   }
 
   private reject(def: EffectDefinition, now: number): ApplyResult {

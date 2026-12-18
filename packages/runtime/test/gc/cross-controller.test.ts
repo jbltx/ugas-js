@@ -62,11 +62,11 @@ describe('applyEffect with a source', () => {
     expect(dummy.activeEffects()).toEqual([]);
   });
 
-  test('a live dependency cycle through two controllers throws and changes nothing', () => {
+  test('a live dependency cycle through two controllers is rejected and changes nothing', () => {
     const a = gc(10, 0);
     const b = gc(0, 5);
     b.applyEffect('Aura', { source: a }); // b.Health <- a.Power
-    expect(() => a.applyEffect('Echo', { source: b })).toThrow(/circular/); // a.Power <- b.Health
+    expect(a.applyEffect('Echo', { source: b }).outcome).toBe('rejected'); // a.Power <- b.Health
     expect(a.activeEffects()).toEqual([]);
     expect(a.currentValue('Power')).toBe(10);
     expect(b.currentValue('Health')).toBe(15);
