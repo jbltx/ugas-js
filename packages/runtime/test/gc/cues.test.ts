@@ -170,6 +170,24 @@ describe('Gameplay Cues (§12)', () => {
     expect(on()).toEqual(['GameplayCue.Burning Burn by b @2 x2']);
   });
 
+  test('activeCues: Add contexts at the current time, in the order their first instances became active (§12.4 GetActiveCues)', () => {
+    const Z = { Name: 'Z', DurationPolicy: 'Infinite', GameplayCues: ['GameplayCue.Z', 'GameplayCue.Y'] };
+    const A = { Name: 'A', DurationPolicy: 'Infinite', GameplayCues: ['GameplayCue.A'] };
+    const { group, a, b, cues } = setup([Z, A]);
+    a.applyEffect('Z', { source: b });
+    group.advance(1);
+    a.applyEffect('A');
+    group.advance(0.5);
+    cues();
+    // Z became active first: its tags come before A's, in Z's cue list order (Z before Y), not ordinal order.
+    expect(a.activeCues()).toEqual([
+      { cue: 'GameplayCue.Z', type: 'Add', effect: 'Z', level: 1, at: 1.5, source: b, count: 1 },
+      { cue: 'GameplayCue.Y', type: 'Add', effect: 'Z', level: 1, at: 1.5, source: b, count: 1 },
+      { cue: 'GameplayCue.A', type: 'Add', effect: 'A', level: 1, at: 1.5, source: a, count: 1 },
+    ]);
+    expect(cues()).toEqual([]); // reading sends nothing
+  });
+
   test('a RunInMerge re-application fires no cue (§9.6)', () => {
     const { a, cues } = setup([Burn('M', { ExecutionPolicy: 'RunInMerge' })]);
     a.applyEffect('M');

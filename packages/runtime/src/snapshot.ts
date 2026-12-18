@@ -69,19 +69,6 @@ export interface SpawnPointSnapshot {
  * A Gameplay Cue notification (§12.4), plain data for a host to present. Never read by gameplay.
  * `Execute` is a burst cue; `Add`/`Remove` start and stop the looping cue `(instance, tag)`.
  */
-/** A looping cue that is on (§12.4 `GetActiveCues`): a `CueSnapshot` without `type` and `at`, with its count. */
-export interface ActiveCueSnapshot {
-  readonly tag: string;
-  /** The instance the cue is on. */
-  readonly instance: string;
-  /** The instigator of the first-activated running instance carrying the tag; null when none. */
-  readonly source: string | null;
-  /** That instance's effect. */
-  readonly effect: string;
-  readonly level: number;
-  /** Running instances on `instance` carrying the tag. */
-  readonly count: number;
-}
 
 export interface CueSnapshot {
   /** The cue tag, `GameplayCue.*`. */
@@ -131,3 +118,10 @@ export function freeze<T>(value: T): T {
   }
   return value;
 }
+
+/** A looping cue that is on (§12.4 `GetActiveCues`): an `Add` `CueSnapshot` at the current time, plus its count. */
+export type ActiveCueSnapshot = CueSnapshot & {
+  readonly type: 'Add';
+  /** Running instances on `instance` carrying the tag. */
+  readonly count: number;
+};

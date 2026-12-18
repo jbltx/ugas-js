@@ -516,7 +516,7 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
     },
     activeCues() {
       return instances.flatMap((inst) => inst.gc.activeCues().map((c) => ({
-        tag: c.cue, instance: inst.id, source: c.source ? idOf.get(c.source) ?? null : null, effect: c.effect, level: c.level, count: c.count,
+        tag: c.cue, type: c.type, instance: inst.id, source: c.source ? idOf.get(c.source) ?? null : null, effect: c.effect, level: c.level, at: c.at, count: c.count,
       })));
     },
     setRawInput(name, value) {

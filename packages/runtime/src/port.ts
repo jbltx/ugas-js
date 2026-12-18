@@ -14,6 +14,6 @@ export interface ViewerPort {
   setRawInput(input: string, value: number): void;
   /** The cues triggered since the last call (or since load), in processing order; presentation only (§12). */
   drainCues(): CueSnapshot[];
-  /** The looping cues that are on, per instance in instance order, tags in ordinal order (§12.4 `GetActiveCues`). */
+  /** The looping cues that are on, each an `Add` at the current time with its count (§12.4 `GetActiveCues`); instances in placement order, each instance's cues in the order their first instances became active. */
   activeCues(): ActiveCueSnapshot[];
 }

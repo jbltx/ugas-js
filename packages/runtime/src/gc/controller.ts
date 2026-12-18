@@ -41,15 +41,15 @@ export interface EffectEvent {
  * of active carrying effects on the controller went 0 → 1 / 1 → 0. Presentation only.
  */
 export type CueType = 'Execute' | 'Add' | 'Remove';
-/** A looping cue that is on (§12.4 `GetActiveCues`): a `CueEvent` without its type and time, with its count. */
-export interface ActiveCue {
-  cue: string;
-  effect: string;
-  level: number;
-  source: GameplayController | null;
+/**
+ * A looping cue that is on (§12.4 `GetActiveCues`): an `Add` cue context, `at` the controller's
+ * current time, plus its count, so a host can feed it to the handler it uses for drained cues.
+ */
+export type ActiveCue = CueEvent & {
+  type: 'Add';
   /** Running instances on the controller carrying the tag. */
   count: number;
-}
+};
 
 export interface CueEvent {
   /** The cue tag (`GameplayCue.*`). */
@@ -1107,17 +1107,21 @@ export class GameplayController {
   }
 
   /**
-   * The looping cues that are on (§12.4 `GetActiveCues`), in ordinal tag order: each tag with its
-   * count and the context of the first-activated running instance carrying it. A host reads it to
-   * start looping cues from restored state, after a load or a rollback.
+   * The looping cues that are on (§12.4 `GetActiveCues`): for each tag, an `Add` with the controller's
+   * current time, the context of the first-activated running instance carrying it, and its count.
+   * Order: the order those instances became active; tags whose first instance is the same one follow
+   * the order of that effect's cue list. Sends nothing. A host reads it to start looping cues from
+   * restored state, after a load or a rollback.
    */
   activeCues(): ActiveCue[] {
-    return [...this.loopingCues()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([cue, c]) => ({ cue, effect: c.effect, level: c.level, source: c.source, count: c.count }));
+    const at = this.time;
+    return [...this.loopingCues()].map(([cue, c]) => ({ cue, type: 'Add', effect: c.effect, level: c.level, at, source: c.source, count: c.count }));
   }
 
   /**
    * @internal Each looping cue tag on this controller with its count (§12.4) and the context of the
-   * first-activated active instance carrying it. Read by the prediction client around a quiet rollback.
+   * first-activated active instance carrying it, in the order those instances became active (ties: the
+   * effect's cue list order). Read by `activeCues` and by the prediction client around a quiet rollback.
    */
   loopingCues(): Map<string, { count: number; effect: string; level: number; source: GameplayController | null }> {
     const out = new Map<string, { count: number; effect: string; level: number; source: GameplayController | null }>();
