@@ -9,8 +9,9 @@
  * - `invalid-timeout`: an asynchronous activation request (§8.8.1) whose `TimeoutMs` is not finite and above zero.
  * - `request-identity-reused`: an attempt ID repeated with a different payload (§8.8.1: IDs are never reused).
  * - `request-budget-exhausted`: a new attempt ID beyond the controller's bound on the IDs it knows.
+ * - `time-backwards`: the monotonic clock asked to move backwards (or by a non-finite amount).
  */
-export type RuntimeErrorCode = DataErrorCode | 'invalid-timeout' | 'request-identity-reused' | 'request-budget-exhausted';
+export type RuntimeErrorCode = DataErrorCode | 'invalid-timeout' | 'request-identity-reused' | 'request-budget-exhausted' | 'time-backwards';
 /** The codes that say data cannot be used: a limit of this runtime, or a rule of the specification. */
 export type DataErrorCode = 'not-implemented' | 'data-refused';
 export const isDataErrorCode = (c: RuntimeErrorCode | undefined): c is DataErrorCode => c === 'not-implemented' || c === 'data-refused';

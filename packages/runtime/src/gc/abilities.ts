@@ -248,8 +248,8 @@ export interface AsyncActivationRequest {
   attemptId: string;
   /** The ability, by name: the first current grant of it is the one activated. */
   ability: string;
-  /** `TimeoutMs`, in the controller's time unit; finite and above zero. Default: the controller's `defaultTimeout`. */
-  timeout?: number;
+  /** `TimeoutMs`: real time in milliseconds on the group's monotonic clock; finite and above zero. Default: the controller's `defaultTimeoutMs`. */
+  timeoutMs?: number;
 }
 
 /** Where an attempt is: waiting for its validation result, committed and running, or over. */
@@ -266,7 +266,7 @@ export interface AttemptStatus {
   outcome?: AttemptOutcome;
   /** On rejection, why. */
   rejected?: RejectionReason;
-  /** The deadline on the controller's clock: start time + timeout. */
+  /** The deadline on the group's monotonic clock, in milliseconds: the monotonic time at start + `timeoutMs`. */
   deadline: number;
   /** Whether its `ActivationOwnedTags` effect is held. */
   holdsOwnedTags: boolean;
@@ -286,8 +286,8 @@ export interface AttemptEvent {
 }
 
 export interface AsyncValidationOptions {
-  /** The `TimeoutMs` of a request that gives none, in the controller's time unit. Default 5 (seconds when the controller runs in seconds). */
-  defaultTimeout?: number;
+  /** The `TimeoutMs` of a request that gives none, in milliseconds of real time. Default 5000. */
+  defaultTimeoutMs?: number;
   /** How many attempt IDs the controller knows at most; a request with a new ID beyond it throws. Default 64. */
   maxAttemptIds?: number;
 }
@@ -295,7 +295,7 @@ export interface AsyncValidationOptions {
 interface AsyncRequest {
   id: string;
   ability: string;
-  timeout: number;
+  timeoutMs: number;
   deadline: number;
   /** Start order on this controller, shared with synchronous activations (`Attempt.id`). */
   started: number;
@@ -335,7 +335,7 @@ export class AbilitySystem {
   /** Every attempt ID this controller knows (§8.8.1), in start order. */
   private readonly requests = new Map<string, AsyncRequest>();
   private readonly attemptLog: AttemptEvent[] = [];
-  private readonly defaultTimeout: number;
+  private readonly defaultTimeoutMs: number;
   private readonly maxAttemptIds: number;
 
   private readonly owner: GameplayController;
@@ -344,10 +344,10 @@ export class AbilitySystem {
   constructor(owner: GameplayController, order: () => number, options: AsyncValidationOptions = {}) {
     this.owner = owner;
     this.order = order;
-    const { defaultTimeout = 5, maxAttemptIds = 64 } = options;
-    if (!positiveFinite(defaultTimeout)) throw new UgasError('invalid-timeout', `defaultTimeout must be finite and above zero, got ${defaultTimeout} (§8.8.1)`);
+    const { defaultTimeoutMs = 5000, maxAttemptIds = 64 } = options;
+    if (!positiveFinite(defaultTimeoutMs)) throw new UgasError('invalid-timeout', `defaultTimeoutMs must be finite and above zero, got ${defaultTimeoutMs} (§8.8.1)`);
     if (!Number.isInteger(maxAttemptIds) || maxAttemptIds < 0) throw new Error(`maxAttemptIds must be an integer >= 0, got ${maxAttemptIds}`);
-    this.defaultTimeout = defaultTimeout;
+    this.defaultTimeoutMs = defaultTimeoutMs;
     this.maxAttemptIds = maxAttemptIds;
   }
 
@@ -498,25 +498,24 @@ export class AbilitySystem {
    * `StartAsyncActivation` (§8.8.3) at the current time. A known attempt ID with the same payload
    * (ability and effective timeout) is a retransmission: nothing happens and its status is returned,
    * whatever became of it. Otherwise the §8.3 checks run at once: a failure rejects the attempt; a
-   * pass enters `PendingConfirmation` with a deadline of now + timeout. Nothing is consumed while
+   * pass enters `PendingConfirmation` with a deadline of the group's monotonic time + `timeoutMs`. Nothing is consumed while
    * pending. Every new ID is kept for the controller's lifetime, whatever its outcome.
    * Throws `invalid-timeout`, `request-identity-reused` or `request-budget-exhausted`, changing nothing.
    */
   startAsync(request: AsyncActivationRequest): AttemptStatus {
-    const timeout = request.timeout ?? this.defaultTimeout;
-    if (!positiveFinite(timeout)) throw new UgasError('invalid-timeout', `attempt ${JSON.stringify(request.attemptId)}: timeout must be finite and above zero, got ${timeout} (§8.8.1)`);
+    const timeoutMs = request.timeoutMs ?? this.defaultTimeoutMs;
+    if (!positiveFinite(timeoutMs)) throw new UgasError('invalid-timeout', `attempt ${JSON.stringify(request.attemptId)}: timeoutMs must be finite and above zero, got ${timeoutMs} (§8.8.1)`);
     const known = this.requests.get(request.attemptId);
     if (known) {
-      if (known.ability !== request.ability || known.timeout !== timeout)
+      if (known.ability !== request.ability || known.timeoutMs !== timeoutMs)
         throw new UgasError('request-identity-reused', `attempt ${JSON.stringify(request.attemptId)} is known with another payload (§8.8.1)`);
       return this.status(known);
     }
     if (this.requests.size >= this.maxAttemptIds)
       throw new UgasError('request-budget-exhausted', `attempt ${JSON.stringify(request.attemptId)}: the controller already knows ${this.maxAttemptIds} attempt IDs`);
-    const now = this.owner.time;
     const grant = [...this.grants.values()].find((g) => g.def.name === request.ability);
     const r: AsyncRequest = {
-      id: request.attemptId, ability: request.ability, timeout, deadline: now + timeout,
+      id: request.attemptId, ability: request.ability, timeoutMs, deadline: this.owner.group.monotonicMs + timeoutMs,
       started: this.nextAttempt++, key: this.order(), phase: 'PendingConfirmation',
     };
     if (grant) r.grant = grant;
@@ -531,13 +530,13 @@ export class AbilitySystem {
    * Delivers the validation result of an attempt (`ResolveValidation`, §8.8.3). Ignored unless the
    * attempt is pending. It commits only when `ok`, before the deadline, with every §8.3 requirement
    * still holding (the attempt itself excluded from the conflict check) and the §8.4 transaction
-   * succeeding; otherwise the attempt is rejected. A result at the deadline is a failure even when
-   * the deadline has not been processed yet.
+   * succeeding; otherwise the attempt is rejected. A result at or after the deadline on the
+   * monotonic clock is a failure even when the timeout has not been delivered yet.
    */
   resolveAsync(attemptId: string, ok: boolean): void {
     const r = this.requests.get(attemptId);
     if (!r || r.phase !== 'PendingConfirmation') return;
-    const now = this.owner.time;
+    const now = this.owner.group.monotonicMs;
     if (!ok) return this.terminalize(r, 'Rejected', 'Validation');
     if (now >= r.deadline || sameInstant(now, r.deadline)) return this.terminalize(r, 'Rejected', 'Deadline');
     const grant = r.grant!;
@@ -592,25 +591,18 @@ export class AbilitySystem {
     this.attemptLog.push({ event, attemptId: r.id, at, ...(event === 'rejected' && r.rejected && { rejected: r.rejected }) });
   }
 
-  private dueDeadline(instant: number, same: (a: number, b: number) => boolean): AsyncRequest | undefined {
-    let first: AsyncRequest | undefined;
+  /** @internal The pending attempts whose deadline is at or before `nowMs` on the monotonic clock. */
+  dueTimeouts(nowMs: number): { attemptId: string; deadline: number; key: number }[] {
+    const due = [];
     for (const r of this.requests.values())
-      if (r.phase === 'PendingConfirmation' && same(r.deadline, instant) && (!first || r.key < first.key)) first = r;
-    return first;
+      if (r.phase === 'PendingConfirmation' && (r.deadline <= nowMs || sameInstant(r.deadline, nowMs))) due.push({ attemptId: r.id, deadline: r.deadline, key: r.key });
+    return due;
   }
 
-  /** The ordering key (start order across the group) of the earliest-started pending deadline due at `instant`. */
-  dueDeadlineKey(instant: number, same: (a: number, b: number) => boolean): number | undefined {
-    return this.dueDeadline(instant, same)?.key;
-  }
-
-  /** Rejects the earliest-started pending attempt whose deadline is `instant`; false when none is. */
-  expireDueDeadline(instant: number, same: (a: number, b: number) => boolean): boolean {
-    const r = this.dueDeadline(instant, same);
-    if (!r) return false;
-    // At the deadline itself, as an expiry is logged at its due time.
-    this.terminalize(r, 'Rejected', 'Deadline', r.deadline);
-    return true;
+  /** @internal Delivers the timeout of a pending attempt: it is rejected (§8.8.1). */
+  expireTimeout(attemptId: string): void {
+    const r = this.requests.get(attemptId);
+    if (r?.phase === 'PendingConfirmation') this.terminalize(r, 'Rejected', 'Deadline');
   }
 
   /** `CancelAbility` (§8.6): every active attempt of the grant, in activation order. */
@@ -637,11 +629,10 @@ export class AbilitySystem {
     return this.heldInputs.has(inputId);
   }
 
-  /** The earliest due `WaitDelay` or pending deadline, or undefined. */
+  /** The earliest due `WaitDelay`, or undefined. Validation timeouts are not tick-time events (see `ControllerGroup`). */
   get nextDue(): number | undefined {
     let first = Infinity;
     for (const a of this.active) if (a.wait?.due !== undefined) first = Math.min(first, a.wait.due);
-    for (const r of this.requests.values()) if (r.phase === 'PendingConfirmation') first = Math.min(first, r.deadline);
     return first === Infinity ? undefined : first;
   }
 

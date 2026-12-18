@@ -111,9 +111,61 @@ export class ControllerGroup {
   private now = 0;
   /** The installed team model (§17.2, §15.5). */
   teamModel: TeamModel;
+  /** Who moves the monotonic clock: `advance` (the gameplay clock, dt × 1000 ms) or `host` (only `advanceMonotonic`). */
+  readonly monotonicClock: 'advance' | 'host';
+  private monotonic = 0;
+  /** In `advance` mode: the gameplay time the monotonic clock was last coupled to. */
+  private coupledAt = 0;
 
-  constructor(options: { teamModel?: TeamModel } = {}) {
+  /**
+   * `monotonicClock`: by default (`advance`) moving gameplay time moves the monotonic clock by
+   * dt × 1000 ms and every flush delivers the timeouts due. With `host` the host drives it alone
+   * through `advanceMonotonic`; gameplay time, pause and step size then never move it.
+   */
+  constructor(options: { teamModel?: TeamModel; monotonicClock?: 'advance' | 'host' } = {}) {
     this.teamModel = options.teamModel ?? defaultTeamModel;
+    this.monotonicClock = options.monotonicClock ?? 'advance';
+  }
+
+  /**
+   * The group's monotonic clock, in milliseconds of real time (§8.8.1). Validation deadlines are
+   * set and checked on it. The runtime reads no wall clock: the host moves it.
+   */
+  get monotonicMs(): number {
+    return this.monotonic + (this.monotonicClock === 'advance' ? this.coupledAt * 1000 : 0);
+  }
+
+  /**
+   * Moves the monotonic clock forward by `ms`, then, unless `deliver` is false, delivers the
+   * timeouts due (see `deliverTimeouts`). With `deliver: false` the clock moves and a result at or
+   * after a deadline already fails, but the timeouts are delivered by a later call.
+   * Throws `time-backwards` on a negative or non-finite `ms`.
+   */
+  advanceMonotonic(ms: number, options: { deliver?: boolean } = {}): void {
+    if (!(ms >= 0) || !Number.isFinite(ms)) throw new UgasError('time-backwards', `advanceMonotonic(${ms}): time cannot move backwards`);
+    this.monotonic += ms;
+    if (options.deliver ?? true) this.deliverTimeouts();
+  }
+
+  /**
+   * Rejects every pending attempt of every member whose deadline is at or before `monotonicMs`,
+   * in deadline order, then in the order they became pending across the group.
+   */
+  deliverTimeouts(): void {
+    const now = this.monotonicMs;
+    for (;;) {
+      let first: { gc: GameplayController; attemptId: string; deadline: number; key: number } | undefined;
+      for (const gc of this.members)
+        for (const d of gc.dueTimeouts(now))
+          if (!first || d.deadline < first.deadline || (d.deadline === first.deadline && d.key < first.key)) first = { gc, ...d };
+      if (!first) return;
+      first.gc.expireTimeout(first.attemptId);
+    }
+  }
+
+  /** @internal In `advance` mode, carries the monotonic clock along with gameplay time. */
+  coupleMonotonic(): void {
+    if (this.monotonicClock === 'advance') this.coupledAt = Math.max(this.coupledAt, this.time);
   }
 
   /** Members in creation order. */
@@ -141,6 +193,7 @@ export class ControllerGroup {
   advanceUntil(t: number): void {
     GameplayController.advanceTogether(this.members, t);
     this.now = Math.max(this.now, t);
+    this.coupleMonotonic();
   }
 
   /** Processes every member's events due at or before the current time, in the one order. */
@@ -305,6 +358,7 @@ export class GameplayController {
         throw new Error(`advanceUntil(${t}): time cannot go back from ${gc.now}`);
     GameplayController.processTogether(controllers, (due) => due < t && !sameInstant(due, t));
     for (const gc of controllers) gc.now = Math.max(gc.now, t);
+    for (const g of new Set(controllers.map((gc) => gc.group))) g.coupleMonotonic();
   }
 
   /** Processes the events due at or before the controllers' current time, in the one order. */
@@ -312,6 +366,8 @@ export class GameplayController {
     let now = -Infinity;
     for (const gc of controllers) now = Math.max(now, gc.now);
     GameplayController.processTogether(controllers, (due) => due <= now || sameInstant(due, now));
+    // A timeout is not a tick-time event: the tick-time events first, then the timeouts due.
+    for (const g of new Set(controllers.map((gc) => gc.group))) if (g.monotonicClock === 'advance') g.deliverTimeouts();
   }
 
   /**
@@ -536,7 +592,8 @@ export class GameplayController {
 
   /**
    * `StartAsyncActivation` (§8.8.3): the §8.3 checks now, then `PendingConfirmation` until a
-   * validation result, a cancellation, an ungrant or the deadline (now + timeout on this clock).
+   * validation result, a cancellation, an ungrant or the timeout: `timeoutMs` of real time on the
+   * group's monotonic clock (`ControllerGroup.monotonicMs`), never gameplay time.
    * A retransmitted request (known ID, same payload) changes nothing. Throws a `UgasError` coded
    * `invalid-timeout`, `request-identity-reused` or `request-budget-exhausted`, changing nothing.
    */
@@ -552,6 +609,16 @@ export class GameplayController {
   /** Cancels an attempt by ID: pending (§8.8.5) or active (§8.6). Ignored for an unknown or ended one. */
   cancelAttempt(attemptId: string): void {
     this.abilities.cancelAttempt(attemptId);
+  }
+
+  /** @internal For `ControllerGroup.deliverTimeouts`. */
+  dueTimeouts(nowMs: number): { attemptId: string; deadline: number; key: number }[] {
+    return this.abilities.dueTimeouts(nowMs);
+  }
+
+  /** @internal For `ControllerGroup.deliverTimeouts`. */
+  expireTimeout(attemptId: string): void {
+    this.abilities.expireTimeout(attemptId);
   }
 
   /** Every asynchronous attempt this controller knows, in start order. */
@@ -689,9 +756,6 @@ export class GameplayController {
       if (due !== undefined && sameInstant(due, instant)) return { rank: 1, key: i.order };
     }
     for (const i of this.active) if (i.expireAt !== undefined && sameInstant(i.expireAt, instant)) return { rank: 2, key: i.order };
-    // Validation deadlines (§8.8.1) come last at an instant, in start order.
-    const deadline = this.abilities.dueDeadlineKey(instant, sameInstant);
-    if (deadline !== undefined) return { rank: 3, key: deadline };
     return undefined;
   }
 
@@ -711,7 +775,6 @@ export class GameplayController {
       }
       const expiring = this.active.find((i) => i.expireAt !== undefined && sameInstant(i.expireAt, first));
       if (expiring) this.end(expiring, 'expired', expiring.expireAt!);
-      else this.abilities.expireDueDeadline(first, sameInstant);
     }
   }
 

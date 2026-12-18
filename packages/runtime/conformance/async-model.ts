@@ -1,7 +1,8 @@
 // Plays a behaviour fixture of model `async` (README "Model `async` (§8.8)") on a real
 // GameplayController through its asynchronous activation API (§8.8 Path A). This file only builds
-// the model's data and translates: argument defaults, names, milliseconds (the controller is run
-// with milliseconds as its time unit) and error strings. Every rule is the runtime's.
+// the model's data and translates: argument defaults, names and error strings. Every rule is the
+// runtime's. The controller runs in its ordinary units; the fixture's milliseconds are the group's
+// monotonic clock, which the fixture drives itself (`monotonicClock: 'host'`), and `now` is that clock.
 //
 // The model as controller data:
 // - Mana: an attribute; `change mana` is an Instant Override of it.
@@ -14,7 +15,7 @@
 //   ApplicationBlockedTags, so the §8.4 transaction fails for real while it is held.
 // - `granted: false` ungrants every grant at once; later grants wait for `granted: true`.
 import { errorCode, type RuntimeErrorCode } from '../src/errors.ts';
-import { GameplayController, type EffectHandle } from '../src/gc/controller.ts';
+import { ControllerGroup, GameplayController, type EffectHandle } from '../src/gc/controller.ts';
 import { normalizeEffect } from '../src/gc/effects.ts';
 import type { AbilityHandle } from '../src/gc/abilities.ts';
 import type { Json } from '../src/scenario/types.ts';
@@ -24,6 +25,7 @@ const ERRORS: Partial<Record<RuntimeErrorCode, string>> = {
   'request-identity-reused': 'request identity reused with different payload',
   'request-budget-exhausted': 'request budget exhausted',
   'invalid-timeout': 'invalid timeout',
+  'time-backwards': 'time cannot move backwards',
 };
 
 const BLOCKED = 'State.Blocked';
@@ -34,11 +36,13 @@ export function runAsyncFixture(f: BehaviorFixture): BehaviorObservation[] {
   const init = f.initial ?? {};
   const abilities = new Map<string, unknown>();
   const effects = new Map<string, unknown>();
+  const group = new ControllerGroup({ monotonicClock: 'host' });
   const gc = new GameplayController({
+    group,
     attributes: [{ Name: 'Mana', BaseValue: (init.mana as number | undefined) ?? 100 }],
     resolveEffect: (name) => effects.get(name),
     resolveAbility: (name) => abilities.get(name),
-    asyncValidation: { defaultTimeout: (init.default_timeout as number | undefined) ?? 5000, maxAttemptIds: (init.max_requests as number | undefined) ?? 64 },
+    asyncValidation: { defaultTimeoutMs: (init.default_timeout as number | undefined) ?? 5000, maxAttemptIds: (init.max_requests as number | undefined) ?? 64 },
   });
   const names = new Set<string>();
   const handles = new Map<string, AbilityHandle>();
@@ -69,15 +73,12 @@ export function runAsyncFixture(f: BehaviorFixture): BehaviorObservation[] {
   const ops: Record<string, (a: Record<string, Json>) => void> = {
     start: (a) => {
       const id = ability((a.ability as string | undefined) ?? 'Spell', (a.cost as number | undefined) ?? 10);
-      gc.startAsyncActivation({ attemptId: a.id as string, ability: id, ...(a.timeout !== undefined && { timeout: a.timeout as number }) });
+      gc.startAsyncActivation({ attemptId: a.id as string, ability: id, ...(a.timeout !== undefined && { timeoutMs: a.timeout as number }) });
     },
     resolve: (a) => gc.resolveAsyncValidation(a.id as string, (a.ok as boolean | undefined) ?? true),
     cancel: (a) => gc.cancelAttempt(a.id as string),
-    advance: (a) => {
-      const t = gc.time + (a.milliseconds as number);
-      if ((a.fire_timers as boolean | undefined) ?? true) gc.advance(a.milliseconds as number);
-      else gc.advanceUntil(t); // the clock moves; what is due at t is not dispatched yet
-    },
+    // fire_timers: false moves the clock; the timeouts due are delivered by a later advance.
+    advance: (a) => group.advanceMonotonic(a.milliseconds as number, { deliver: (a.fire_timers as boolean | undefined) ?? true }),
     change: (a) => {
       if (a.mana !== undefined)
         gc.applyEffect(normalizeEffect({ Name: 'SetMana', DurationPolicy: 'Instant', Modifiers: [{ Attribute: 'Mana', Operation: 'Override', Magnitude: a.mana }] }));
@@ -109,7 +110,7 @@ export function runAsyncFixture(f: BehaviorFixture): BehaviorObservation[] {
     return {
       error,
       mana: gc.currentValue('Mana'),
-      now: gc.time,
+      now: group.monotonicMs,
       commits: gc.attemptEvents.filter((e) => e.event === 'accepted').map((e) => e.attemptId),
       pending: ids((s) => s.phase === 'PendingConfirmation'),
       active: ids((s) => s.phase === 'Active'),

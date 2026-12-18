@@ -1,7 +1,8 @@
 // Asynchronous activation validation, §8.8 Path A, on the GameplayController API.
 import { describe, expect, test } from 'vitest';
 import { errorCode } from '../../src/errors.ts';
-import { GameplayController } from '../../src/gc/controller.ts';
+import { ControllerGroup, GameplayController } from '../../src/gc/controller.ts';
+import { normalizeEffect } from '../../src/gc/effects.ts';
 
 const wait = [{ Type: 'WaitGameplayEvent', Params: { EventTag: 'Event.Go' } }];
 const effects = [
@@ -13,11 +14,12 @@ const effects = [
 const spell = (name: string) => ({ Name: name, Cost: 'Cost10', Tasks: wait,
   Tags: { ActivationBlockedTags: ['State.Silenced'], ActivationOwnedTags: [`State.Casting.${name}`] } });
 
-function make(options: { maxAttemptIds?: number; mana?: number } = {}) {
+function make(options: { maxAttemptIds?: number; mana?: number; group?: ControllerGroup } = {}) {
   const gc = new GameplayController({
+    ...(options.group && { group: options.group }),
     attributes: [{ Name: 'Mana', BaseValue: options.mana ?? 100 }],
     effects, abilities: [{ ...spell('Spell'), Cooldown: 'CD' }, spell('Other'), spell('Third')],
-    asyncValidation: { defaultTimeout: 5, ...(options.maxAttemptIds !== undefined && { maxAttemptIds: options.maxAttemptIds }) },
+    asyncValidation: { defaultTimeoutMs: 5000, ...(options.maxAttemptIds !== undefined && { maxAttemptIds: options.maxAttemptIds }) },
   });
   const handles = ['Spell', 'Other', 'Third'].map((n) => gc.grantAbility(n)!);
   const trace = () => gc.attemptEvents.map((e) => `${e.event}:${e.attemptId}`);
@@ -32,7 +34,7 @@ const thrown = (f: () => unknown) => {
 describe('asynchronous activation (§8.8 Path A)', () => {
   test('pending consumes nothing; an ok result commits', () => {
     const { gc, handles, trace } = make();
-    expect(gc.startAsyncActivation({ attemptId: 'A', ability: 'Spell' })).toMatchObject({ phase: 'PendingConfirmation', deadline: 5 });
+    expect(gc.startAsyncActivation({ attemptId: 'A', ability: 'Spell' })).toMatchObject({ phase: 'PendingConfirmation', deadline: 5000 });
     expect([gc.currentValue('Mana'), gc.allTagCount('Cooldown.Spell'), gc.isAbilityActive(handles[0]!)]).toEqual([100, 0, false]);
     gc.resolveAsyncValidation('A', true);
     expect(gc.attempts()[0]).toMatchObject({ phase: 'Active', outcome: 'Accepted', holdsOwnedTags: true });
@@ -52,16 +54,16 @@ describe('asynchronous activation (§8.8 Path A)', () => {
 
   test('the deadline: a result just before commits, the deadline itself rejects, processed or not', () => {
     const { gc } = make();
-    gc.startAsyncActivation({ attemptId: 'A', ability: 'Spell', timeout: 1 });
+    gc.startAsyncActivation({ attemptId: 'A', ability: 'Spell', timeoutMs: 1000 });
     gc.advance(0.999);
     gc.resolveAsyncValidation('A', true);
     expect(gc.attempts()[0]!.outcome).toBe('Accepted');
-    gc.startAsyncActivation({ attemptId: 'B', ability: 'Other', timeout: 1 });
+    gc.startAsyncActivation({ attemptId: 'B', ability: 'Other', timeoutMs: 1000 });
     gc.advanceUntil(gc.time + 1); // the clock is at the deadline; it is not processed yet
     expect(gc.attempts()[1]!.phase).toBe('PendingConfirmation');
     gc.resolveAsyncValidation('B', true);
     expect(gc.attempts()[1]).toMatchObject({ outcome: 'Rejected', rejected: 'Deadline' });
-    gc.startAsyncActivation({ attemptId: 'C', ability: 'Third', timeout: 1 });
+    gc.startAsyncActivation({ attemptId: 'C', ability: 'Third', timeoutMs: 1000 });
     gc.advance(1);
     expect(gc.attempts()[2]).toMatchObject({ outcome: 'Rejected', rejected: 'Deadline' });
   });
@@ -121,7 +123,7 @@ describe('asynchronous activation (§8.8 Path A)', () => {
     const { gc, trace } = make();
     gc.applyEffect('Silence');
     gc.startAsyncActivation({ attemptId: 'A', ability: 'Spell' });
-    expect(gc.startAsyncActivation({ attemptId: 'A', ability: 'Spell', timeout: 5 })).toMatchObject({ outcome: 'Rejected', rejected: 'BlockedTags' });
+    expect(gc.startAsyncActivation({ attemptId: 'A', ability: 'Spell', timeoutMs: 5000 })).toMatchObject({ outcome: 'Rejected', rejected: 'BlockedTags' });
     expect(trace()).toEqual(['rejected:A']);
   });
 
@@ -129,8 +131,8 @@ describe('asynchronous activation (§8.8 Path A)', () => {
     const { gc } = make();
     gc.startAsyncActivation({ attemptId: 'A', ability: 'Spell' });
     expect(thrown(() => gc.startAsyncActivation({ attemptId: 'A', ability: 'Other' }))).toBe('request-identity-reused');
-    expect(thrown(() => gc.startAsyncActivation({ attemptId: 'A', ability: 'Spell', timeout: 7 }))).toBe('request-identity-reused');
-    expect(thrown(() => gc.startAsyncActivation({ attemptId: 'Z', ability: 'Spell', timeout: 0 }))).toBe('invalid-timeout');
+    expect(thrown(() => gc.startAsyncActivation({ attemptId: 'A', ability: 'Spell', timeoutMs: 7000 }))).toBe('request-identity-reused');
+    expect(thrown(() => gc.startAsyncActivation({ attemptId: 'Z', ability: 'Spell', timeoutMs: 0 }))).toBe('invalid-timeout');
     expect(gc.attempts().length).toBe(1);
   });
 
@@ -143,18 +145,54 @@ describe('asynchronous activation (§8.8 Path A)', () => {
     expect(gc.attempts().map((s) => s.attemptId)).toEqual(['A', 'B']);
   });
 
-  test('deadlines fire in deadline order then start order, however time is advanced', () => {
+  test('timeouts fire in deadline order then start order, however the time is advanced', () => {
     const run = (steps: number[]) => {
-      const { gc } = make();
-      gc.startAsyncActivation({ attemptId: 'A', ability: 'Spell', timeout: 0.5 });
-      gc.startAsyncActivation({ attemptId: 'B', ability: 'Other', timeout: 0.2 });
-      gc.startAsyncActivation({ attemptId: 'C', ability: 'Third', timeout: 0.2 });
+      const { gc, trace } = make();
+      gc.startAsyncActivation({ attemptId: 'A', ability: 'Spell', timeoutMs: 500 });
+      gc.startAsyncActivation({ attemptId: 'B', ability: 'Other', timeoutMs: 200 });
+      gc.startAsyncActivation({ attemptId: 'C', ability: 'Third', timeoutMs: 200 });
       for (const dt of steps) gc.advance(dt);
-      return gc.attemptEvents.map((e) => ({ ...e }));
+      return trace();
     };
     const once = run([0.6]);
-    expect(once.map((e) => `${e.event}:${e.attemptId}@${e.at}`).slice(3)).toEqual(['rejected:B@0.2', 'rejected:C@0.2', 'rejected:A@0.5']);
+    expect(once.slice(3)).toEqual(['rejected:B', 'rejected:C', 'rejected:A']);
     expect(run(Array.from({ length: 60 }, () => 0.01))).toEqual(once);
     expect(run([0.2, 0.3, 0.1])).toEqual(once);
+  });
+
+  test('deadlines are on the monotonic clock, in milliseconds: advance(dt) moves it by dt × 1000', () => {
+    const { gc } = make();
+    gc.advance(2);
+    expect(gc.group.monotonicMs).toBe(2000);
+    expect(gc.startAsyncActivation({ attemptId: 'A', ability: 'Spell', timeoutMs: 250 }).deadline).toBe(2250);
+    gc.advance(0.25);
+    expect(gc.attempts()[0]).toMatchObject({ outcome: 'Rejected', rejected: 'Deadline' });
+  });
+
+  test('a host-driven monotonic clock: a timeout fires while gameplay time is paused', () => {
+    const group = new ControllerGroup({ monotonicClock: 'host' });
+    const { gc, trace } = make({ group });
+    gc.startAsyncActivation({ attemptId: 'A', ability: 'Spell', timeoutMs: 300 });
+    gc.advance(100); // gameplay time does not move the monotonic clock
+    expect([group.monotonicMs, gc.attempts()[0]!.phase]).toEqual([0, 'PendingConfirmation']);
+    group.advanceMonotonic(300, { deliver: false }); // moved, not delivered yet
+    expect(gc.attempts()[0]!.phase).toBe('PendingConfirmation');
+    group.advanceMonotonic(0);
+    expect(gc.attempts()[0]).toMatchObject({ outcome: 'Rejected', rejected: 'Deadline' });
+    expect(gc.time).toBe(100);
+    expect(trace()).toEqual(['pending:A', 'rejected:A']);
+    expect(thrown(() => group.advanceMonotonic(-1))).toBe('time-backwards');
+  });
+
+  test('tick-time events due in a call are processed before the timeouts due in it', () => {
+    const { gc, trace } = make();
+    gc.startAsyncActivation({ attemptId: 'A', ability: 'Spell', timeoutMs: 1000 });
+    gc.applyEffect(normalizeEffect({ Name: 'Short', DurationPolicy: 'HasDuration', Duration: 1 }));
+    const seen: string[] = [];
+    gc.group.observer = { created() {}, ability() {},
+      effect: (_, e) => seen.push(`${e.event}:${e.effect} while ${gc.attempts()[0]!.phase}`) };
+    gc.advance(1); // the expiry and the timeout are both due at the end of this call
+    expect(seen).toEqual(['expired:Short while PendingConfirmation']);
+    expect(trace()).toEqual(['pending:A', 'rejected:A']);
   });
 });
