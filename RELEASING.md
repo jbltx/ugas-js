@@ -29,12 +29,12 @@ The workspace `package.json` points `exports` and `bin` at the TypeScript source
 
 1. Create the GitHub repo `jbltx/ugas-js` and push `main`.
 2. In the repo settings, **Actions → General → Workflow permissions**, check **Allow GitHub Actions to create and approve pull requests**.
-3. npm only lets you configure trusted publishing on a package that exists, so publish the first version by hand, signed in with 2FA:
+3. npm only lets you configure trusted publishing on a package that exists, so publish an empty placeholder by hand, signed in with 2FA. In an empty directory outside the repo, write a `package.json` with only `"name": "@ugas/runtime"`, `"version": "0.0.0"`, a description saying it is a placeholder, and the license, then:
    ```sh
-   pnpm install && pnpm --filter @ugas/runtime build
-   cd packages/runtime && pnpm publish --access public --no-git-checks
+   npm login --registry https://registry.npmjs.org
+   npm publish --access public --registry https://registry.npmjs.org
    ```
-   This publishes the current version (0.0.0 today) without provenance. The `@ugas` scope must already be yours (it is, from `@ugas/spec`).
+   Name the registry explicitly if your npm points at another one by default. The `@ugas` scope must already be yours (it is, from `@ugas/spec`). The first real version comes from the workflow, with provenance. Version 0.0.0 can be deprecated after that.
 4. On npmjs.com, open `@ugas/runtime`, **Settings → Trusted publishing → GitHub Actions**:
    - Organization or user: `jbltx`
    - Repository: `ugas-js`
