@@ -11,6 +11,8 @@ const effects: Record<string, unknown> = {
   CostCast: { Name: 'CostCast', DurationPolicy: 'Instant', GameplayCues: ['GameplayCue.Cast'], Modifiers: [{ Attribute: 'Mana', Operation: 'Add', Magnitude: -10 }] },
   CooldownGuard: { Name: 'CooldownGuard', DurationPolicy: 'Infinite', GrantedTags: ['Cooldown.Guard'] },
   Shield: { Name: 'Shield', DurationPolicy: 'Infinite', GameplayCues: ['GameplayCue.Shield'] },
+  Aura: { Name: 'Aura', DurationPolicy: 'Infinite', GameplayCues: ['GameplayCue.Aura'] },
+  Tick: { Name: 'Tick', DurationPolicy: 'Infinite', Period: { Period: 10, ExecuteOnApplication: false }, GameplayCues: ['GameplayCue.Tick'] },
   HitAO: { Name: 'HitAO', DurationPolicy: 'Instant', EffectTags: ['Gameplay.Effect.AuthoritativeOnly'], Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -1 }] },
 };
 const wait = { Type: 'WaitGameplayEvent', Params: { EventTag: 'Event.Never' } };
@@ -23,6 +25,8 @@ const abilities: Record<string, unknown> = {
     Name: 'Guard', Cost: 'CostCast', Cooldown: 'CooldownGuard', Tags: { ActivationOwnedTags: ['State.Guarding'] },
     Tasks: [{ Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Shield' } }, wait, { Type: 'RemoveEffectFromOwner', Params: { EffectClass: 'Shield' } }],
   },
+  AuraUp: { Name: 'AuraUp', Tasks: [{ Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Aura' } }, wait] },
+  TickUp: { Name: 'TickUp', Tasks: [{ Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Tick' } }, wait] },
   StrikeAO: { Name: 'StrikeAO', Tasks: [{ Type: 'ApplyEffectToTarget', Params: { EffectClass: 'HitAO' } }, wait] },
 };
 
@@ -338,3 +342,110 @@ describe('PredictionClient: cancellation and replay checks', () => {
   });
 });
 
+
+// The decision for §13.8.5 / §12.4 (not yet on spec main): after a quiet rollback and replay, the
+// looping cues follow the net result per controller and cue tag.
+describe('PredictionClient: looping cues follow the net result of a rollback', () => {
+  const cues = (group: ControllerGroup) => group.drainCues().map((c) => `${c.cue.cue}:${c.cue.type}`);
+
+  test('a correction that installs a looping effect the client did not have sends one Add with its context', () => {
+    const { client, update, gc, enemy, group } = setup();
+    const before = gc.captureState();
+    gc.applyEffect('Aura', { source: enemy, level: 3 });
+    const withAura = gc.captureState();
+    gc.restoreState(before);
+    group.drainCues();
+    client.receive(update({ revision: 1, state: withAura }));
+    expect(group.drainCues()).toEqual([
+      { controller: gc, cue: { cue: 'GameplayCue.Aura', type: 'Add', effect: 'Aura', level: 3, at: gc.time, source: enemy } },
+    ]);
+  });
+
+  test('a correction that removes a looping effect the client had sends one Remove with the context before', () => {
+    const { client, update, gc, enemy, group } = setup();
+    const before = gc.captureState();
+    gc.applyEffect('Aura', { source: enemy, level: 2 });
+    group.drainCues();
+    client.receive(update({ revision: 1, state: before }));
+    expect(group.drainCues()).toEqual([
+      { controller: gc, cue: { cue: 'GameplayCue.Aura', type: 'Remove', effect: 'Aura', level: 2, at: gc.time, source: enemy } },
+    ]);
+  });
+
+  test('a predicted looping effect the replay keeps sends nothing', () => {
+    const { client, fire, update, gc, group } = setup();
+    const before = gc.captureState();
+    fire(1, 'AuraUp');
+    expect(cues(group)).toEqual(['GameplayCue.Aura:Add']);
+    client.step(16, 16);
+    client.receive(update({ revision: 1, state: before }));
+    expect(gc.loopingCues().get('GameplayCue.Aura')?.count).toBe(1);
+    expect(cues(group)).toEqual([]);
+  });
+
+  test('a predicted looping effect whose request is rejected sends one Remove', () => {
+    const { client, fire, update, gc, group } = setup();
+    const before = gc.captureState();
+    fire(1, 'AuraUp');
+    group.drainCues();
+    client.step(16, 16);
+    client.receive(update({ revision: 1, resolvedThrough: 1, outcomes: [{ base: 1, accepted: [false] }], checkpointFrame: 1, state: before }));
+    expect(cues(group)).toEqual(['GameplayCue.Aura:Remove']);
+  });
+
+  test('a count that goes 2 → 1 or 1 → 2 sends nothing', () => {
+    const { client, update, gc, group } = setup();
+    gc.applyEffect('Aura');
+    const one = gc.captureState();
+    gc.applyEffect('Aura');
+    const two = gc.captureState();
+    group.drainCues();
+    client.receive(update({ revision: 1, state: one }));
+    expect(gc.loopingCues().get('GameplayCue.Aura')?.count).toBe(1);
+    expect(cues(group)).toEqual([]);
+    client.receive(update({ revision: 2, state: two }));
+    expect(gc.loopingCues().get('GameplayCue.Aura')?.count).toBe(2);
+    expect(cues(group)).toEqual([]);
+  });
+
+  test('the first cancel emits its cues once; a later quiet re-application of it emits nothing more', () => {
+    const { client, fire, update, gc, group } = setup();
+    const before = gc.captureState();
+    fire(1, 'Guard');
+    const held = gc.captureState();
+    group.drainCues();
+    client.cancel(1);
+    expect(cues(group)).toEqual(['GameplayCue.Shield:Remove']);
+    client.receive(update({ revision: 1, state: before }));
+    expect(cues(group)).toEqual([]);
+    // The installed state holds the shield and the attempt active: the record ends it again.
+    client.receive(update({ revision: 2, state: held }));
+    expect(gc.loopingCues().has('GameplayCue.Shield')).toBe(false);
+    expect(cues(group)).toEqual([]);
+  });
+
+  test('a periodic effect ticking during replayed frames sends no Execute', () => {
+    const { client, fire, update, gc, group } = setup();
+    const before = gc.captureState();
+    fire(1, 'TickUp');
+    client.step(16, 25);
+    expect(cues(group)).toEqual(['GameplayCue.Tick:Add', 'GameplayCue.Tick:Execute', 'GameplayCue.Tick:Execute']);
+    client.receive(update({ revision: 1, state: before }));
+    expect(gc.executions('Tick')).toBeGreaterThan(0);
+    expect(cues(group)).toEqual([]);
+  });
+
+  test('a discard (expiry, reconnect) sends Remove for a predicted looping effect it drops', () => {
+    const expiry = setup({ maxMillis: 100 });
+    expiry.fire(1, 'AuraUp');
+    expiry.group.drainCues();
+    expiry.client.checkClock(100);
+    expect(cues(expiry.group)).toEqual(['GameplayCue.Aura:Remove']);
+
+    const again = setup();
+    again.fire(1, 'AuraUp');
+    again.group.drainCues();
+    again.client.reconnect(2);
+    expect(cues(again.group)).toEqual(['GameplayCue.Aura:Remove']);
+  });
+});

@@ -1086,6 +1086,26 @@ export class GameplayController {
     return n;
   }
 
+  /**
+   * @internal Each looping cue tag on this controller with its count (§12.4) and the context of the
+   * first-activated active instance carrying it. Read by the prediction client around a quiet rollback.
+   */
+  loopingCues(): Map<string, { count: number; effect: string; level: number; source: GameplayController | null }> {
+    const out = new Map<string, { count: number; effect: string; level: number; source: GameplayController | null }>();
+    for (const i of [...this.active].sort((a, b) => a.order - b.order))
+      for (const c of new Set(i.def.cues ?? [])) {
+        const known = out.get(c);
+        if (known) known.count++;
+        else out.set(c, { count: 1, effect: i.def.name, level: i.level, source: i.source });
+      }
+    return out;
+  }
+
+  /** @internal Records an `Add` or `Remove` the prediction client sends after a quiet rollback (§13.8.5). */
+  reconcileCue(cue: string, type: 'Add' | 'Remove', ctx: { effect: string; level: number; source: GameplayController | null }, at: number): void {
+    this.group.recordCue(this, { cue, type, effect: ctx.effect, level: ctx.level, at, source: ctx.source });
+  }
+
   private cues(def: EffectDefinition, type: CueType, at: number, level: number, source: GameplayController | null): void {
     for (const c of def.cues ?? []) this.cue(c, type, def, at, level, source);
   }
