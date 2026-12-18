@@ -1,0 +1,228 @@
+// Plays a behaviour fixture of model `prediction` (README "Model `prediction`") on a real
+// GameplayController through PredictionClient (src/gc/prediction.ts). This file only builds the
+// model's data and translates: every protocol rule is the client's. The controller runs with
+// 1 time unit = 1 ms, so the fixture's periods read back exactly.
+//
+// The model as controller data:
+// - Mana: an attribute. `Regen`: an Infinite periodic effect adding `tick_mana` every `period_ms`.
+// - A node `base:sub` with cost `c` is the grant of its own ability: a Cost effect adding -c to
+//   Mana, a Cooldown effect granting `Cooldown.N<base>.S<sub>`, owned tag `Active.N<base>.S<sub>`,
+//   and a task waiting for an event nobody sends, so an accepted node stays active.
+// - A `target` is an enemy controller in the same group, never advanced, that the ability's
+//   `ApplyEffectToTarget` hits (`Hit`, or `HitAuthorityOnly` tagged `Gameplay.Effect.AuthoritativeOnly` for `authority_only`); while
+//   predicting, the client turns it into an overlay and the enemy is never changed.
+// - `predictable: false`: a request with no seed. `local_failure`: the last node also applies an
+//   effect the runtime refuses (`data-refused`); `late_nonpredictable`: one it does not implement
+//   (an `Executions` field, `not-implemented`); the client unwinds the request on either.
+// - An authoritative `state` becomes a ControllerCheckpoint; the observed state is read back from
+//   `captureState()`.
+import { errorCode, type RuntimeErrorCode } from '../src/errors.ts';
+import { activationOwnedTagsEffect } from '../src/gc/abilities.ts';
+import type { ControllerCheckpoint, EffectInstanceState } from '../src/gc/checkpoint.ts';
+import { ControllerGroup, GameplayController } from '../src/gc/controller.ts';
+import { PredictionClient, type ActivationRequest } from '../src/gc/prediction.ts';
+import type { Json } from '../src/scenario/types.ts';
+import type { BehaviorFixture, BehaviorObservation } from './adapter.ts';
+
+const ERRORS: Partial<Record<RuntimeErrorCode, string>> = {
+  'request-identity-reused': 'request identity reused with different payload',
+  'invalid-base': 'invalid or exhausted Base',
+  'request-budget-exhausted': 'request budget exhausted',
+  'invalid-sub': 'invalid Sub allocation',
+  'invalid-parent': 'invalid parent',
+  'time-backwards': 'time cannot move backwards',
+  'watermark-decreasing': 'decreasing resolution watermark',
+  'watermark-beyond-allocation': 'resolution watermark exceeds allocated inputs',
+  'outcome-group-unknown-or-duplicate': 'unknown or duplicate outcome group',
+  'outcome-partial': 'partial group outcome',
+  'outcome-dependency': 'accepted descendant of rejected parent',
+  'outcome-changed': 'terminal outcome changed',
+  'watermark-crossed-pending': 'watermark crossed pending input',
+  'unknown-request': 'unknown request',
+  'epoch-unchanged': 'epoch must change',
+  'epoch-retired': 'epoch already retired',
+};
+class StepError extends Error {}
+
+type Obj = Record<string, Json>;
+
+export function runPredictionFixture(f: BehaviorFixture): BehaviorObservation[] {
+  const init = (f.initial ?? {}) as Obj;
+  const period = (init.period_ms as number | undefined) ?? 0;
+  const tick = (init.tick_mana as number | undefined) ?? 0;
+  const effects = new Map<string, unknown>([
+    ['Hit', { Name: 'Hit', DurationPolicy: 'Instant', Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -1 }] }],
+    ['HitAuthorityOnly', { Name: 'HitAuthorityOnly', DurationPolicy: 'Instant', EffectTags: ['Gameplay.Effect.AuthoritativeOnly'], Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -1 }] }],
+    ['Broken', { Name: 'Broken', DurationPolicy: 'HasDuration' }], // refused by the spec: no Duration
+    ['Calc', { Name: 'Calc', DurationPolicy: 'Instant', Executions: [{}] }], // not implemented: an Execution Calculation
+    ['Regen', { Name: 'Regen', DurationPolicy: 'Infinite', Period: { Period: period || 1 }, Modifiers: [{ Attribute: 'Mana', Operation: 'Add', Magnitude: tick }] }],
+  ]);
+  const abilities = new Map<string, Obj>();
+  const cooldownTag = (label: string) => `Cooldown.N${label.replace(':', '.S')}`;
+  const ownedTag = (label: string) => `Active.N${label.replace(':', '.S')}`;
+  const marker = (name: string, grantedTags: string[] = []) => ({
+    name, durationPolicy: 'Infinite' as const, modifiers: [], grantedTags, requiredTags: [], blockedTags: [], executionPolicy: 'RunInParallel' as const, priority: 0,
+  });
+
+  /** The controller-side ability of one node; everything a node says is part of the ability's data. */
+  const abilityOf = (base: number, node: Obj, flags: { local?: boolean; late?: boolean }): string => {
+    const label = `${base}:${node.sub}`;
+    const cost = node.cost as number;
+    const name = `${label}@${cost}${node.target ? `>${node.target}` : ''}${node.authority_only ? '!' : ''}${flags.local ? '+local' : ''}${flags.late ? '+late' : ''}`;
+    if (!abilities.has(name)) {
+      effects.set(`Cost@${cost}`, { Name: `Cost@${cost}`, DurationPolicy: 'Instant', Modifiers: [{ Attribute: 'Mana', Operation: 'Add', Magnitude: -cost }] });
+      effects.set(cooldownTag(label), { Name: cooldownTag(label), DurationPolicy: 'Infinite', GrantedTags: [cooldownTag(label)] });
+      abilities.set(name, {
+        Name: name, Cost: `Cost@${cost}`, Cooldown: cooldownTag(label), Tags: { ActivationOwnedTags: [ownedTag(label)] },
+        Tasks: [
+          ...(node.target ? [{ Type: 'ApplyEffectToTarget', Params: { EffectClass: node.authority_only ? 'HitAuthorityOnly' : 'Hit' } }] : []),
+          ...(flags.local ? [{ Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Broken' } }] : []),
+          ...(flags.late ? [{ Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Calc' } }] : []),
+          { Type: 'WaitGameplayEvent', Params: { EventTag: 'Event.Never' } },
+        ],
+      });
+    }
+    return name;
+  };
+  const requestOf = (a: Obj): ActivationRequest => {
+    const nodes = a.nodes as Obj[];
+    return {
+      base: a.base as number,
+      ...((a.predictable ?? true) && { seed: String(a.base) }),
+      nodes: nodes.map((n, i) => ({
+        sub: n.sub as number, parent: n.parent as number | null,
+        ability: abilityOf(a.base as number, n, i === nodes.length - 1 ? { local: !!a.local_failure, late: !!a.late_nonpredictable } : {}),
+        ...(n.target ? { target: n.target as string } : {}),
+      })),
+    };
+  };
+  // Every ability the fixture names exists and is granted before the first checkpoint.
+  for (const s of f.steps) if (s.op === 'submit') requestOf(s.args ?? {});
+
+  // The enemy shares the group, so an attempt's target is named in a checkpoint by its group id.
+  const group = new ControllerGroup({ monotonicClock: 'host' });
+  const gc = new GameplayController({
+    group,
+    attributes: [{ Name: 'Mana', BaseValue: (init.mana as number | undefined) ?? 100 }],
+    resolveEffect: (n) => effects.get(n), resolveAbility: (n) => abilities.get(n),
+  });
+  const enemy = new GameplayController({ group, attributes: [{ Name: 'Health', BaseValue: 100 }] });
+  const handles = new Map<string, number>();
+  for (const name of abilities.keys()) handles.set(name, gc.grantAbility(name)!);
+  if (period) gc.applyEffect('Regen');
+  const pristine = gc.captureState();
+  const limit = (k: string) => (init[k] === undefined ? {} : { [k.replace(/_(\w)/g, (_, c: string) => c.toUpperCase())]: init[k] as number });
+  const client = new PredictionClient(gc, {
+    epoch: (init.epoch as number | undefined) ?? 1, owner: (init.owner as string | undefined) ?? 'player', resolveTarget: () => enemy,
+    ...limit('max_millis'), ...limit('max_frames'), ...limit('max_actions'), ...limit('max_requests'),
+  });
+  const submitted = new Map<string, string>(); // label -> ability of the accepted request
+
+  /** The fixture's authoritative `state` as the checkpoint an authority would send. */
+  const checkpointOf = (state: Obj): ControllerCheckpoint => {
+    const cp = structuredClone(pristine);
+    cp.time = 0;
+    cp.attributes.Mana = state.mana as number;
+    cp.effects = [];
+    cp.abilities.active = [];
+    let h = 1;
+    let attempt = cp.abilities.nextAttempt;
+    const inst = (effect: EffectInstanceState['effect'], extra: Partial<EffectInstanceState> = {}) => {
+      cp.effects.push({ handle: h, effect, state: 'active', level: 1, start: 0, ticks: 0, order: -1, modifiers: [], ...extra });
+      return h++;
+    };
+    if (period) {
+      const p = state.period as Obj;
+      inst('Regen', { start: -((p.count as number) * period + (p.elapsed as number)), ticks: p.count as number, modifiers: [{ attribute: 'Mana', operation: 'Add', magnitude: tick }] });
+    }
+    for (const label of state.cooldowns as string[])
+      inst(effects.has(cooldownTag(label)) ? cooldownTag(label) : marker(cooldownTag(label), [cooldownTag(label)]));
+    for (const label of state.tags as string[]) {
+      const ability = submitted.get(label);
+      const tasks = ability ? (abilities.get(ability)!.Tasks as Json[]).length : 0;
+      const owned = inst(marker(ability ? activationOwnedTagsEffect(ability) : `<ActivationOwnedTags ${label}>`, [ownedTag(label)]));
+      if (ability)
+        cp.abilities.active.push({ id: attempt++, grant: handles.get(ability)!, cursor: tasks - 1, ownedTags: owned, wait: { began: 0, tagAdded: [], tagRemoved: [], events: ['Event.Never'], inputs: [] } });
+    }
+    for (const name of state.effects as string[]) inst(marker(name));
+    cp.nextEffectHandle = h;
+    cp.abilities.nextAttempt = attempt;
+    return cp;
+  };
+
+  /** The fixture's `state`, read back from the controller's own checkpoint. */
+  const stateOf = (): Obj => {
+    const cp = gc.captureState();
+    const name = (e: EffectInstanceState) => (typeof e.effect === 'string' ? e.effect : e.effect.name);
+    const label = (tag: string) => tag.replace(/^(Cooldown|Active)\.N(\d+)\.S(\d+)$/, '$2:$3');
+    const active = cp.effects.filter((e) => e.state === 'active');
+    const cooldowns = active.filter((e) => name(e).startsWith('Cooldown.'));
+    const owned = active.filter((e) => name(e).startsWith('<ActivationOwnedTags'));
+    const regen = active.find((e) => name(e) === 'Regen');
+    const grantedTag = (e: EffectInstanceState) => (typeof e.effect === 'string' ? '' : e.effect.grantedTags[0]!);
+    return {
+      mana: gc.currentValue('Mana'),
+      cooldowns: cooldowns.map((e) => label(name(e))),
+      tags: owned.map((e) => label(grantedTag(e))),
+      effects: active.filter((e) => !cooldowns.includes(e) && !owned.includes(e) && e !== regen).map(name),
+      ...(period && regen ? { period: { elapsed: cp.time - regen.start - regen.ticks * period, count: regen.ticks } } : {}),
+    };
+  };
+
+  const ops: Record<string, (a: Obj) => void> = {
+    submit: (a) => {
+      const req = requestOf(a);
+      const before = client.pending();
+      client.submit(req);
+      if (!before.includes(req.base) && client.pending().includes(req.base)) for (const n of req.nodes) submitted.set(`${req.base}:${n.sub}`, n.ability);
+    },
+    advance: (a) => {
+      const ms = a.milliseconds as number, frames = (a.frames ?? 1) as number, sim = a.simulation_ms as number | undefined;
+      if (!(ms >= 0) || !(frames >= 0)) throw new StepError('time cannot move backwards');
+      if (!(frames > 0) && sim !== undefined && sim !== 0) throw new StepError('simulation time requires frame progress');
+      if (sim !== undefined && !(sim >= 0)) throw new StepError('time cannot move backwards');
+      if (!frames) return client.checkClock(ms);
+      // The README's integer split: frame i gets floor(total*(i+1)/frames) - floor(total*i/frames).
+      const shares = (total: number) => {
+        const marks = [...Array.from({ length: frames }, (_, i) => Math.floor((total * i) / frames)), total];
+        return marks.slice(1).map((m, i) => m - marks[i]!);
+      };
+      const wall = shares(ms), game = shares(sim ?? ms);
+      for (let i = 0; i < frames; i++) client.step(wall[i]!, game[i]!);
+    },
+    update: (a) => {
+      const r = client.receive({
+        epoch: (a.epoch as number | undefined) ?? client.epoch, owner: (a.owner as string | undefined) ?? client.owner,
+        revision: a.revision as number, checkpointFrame: (a.checkpoint_frame as number | undefined) ?? 0,
+        resolvedThrough: (a.resolved_through as number | undefined) ?? 0, outcomes: a.outcomes as { base: number; accepted: boolean[] }[],
+        included: (a.included as number[] | undefined) ?? [], completeHistory: (a.complete_history as boolean | undefined) ?? true,
+        state: checkpointOf(a.state as Obj),
+      });
+      if (r.status === 'resync' && r.reason !== 'history-gap') throw new StepError(ERRORS[r.reason]!);
+    },
+    receipt: (a) => client.receipt(a.base as number),
+    cancel: (a) => client.cancel(a.base as number),
+    reconnect: (a) => client.reconnect(a.epoch as number, a.owner as string | undefined),
+    observe: () => {},
+  };
+
+  return f.steps.map(({ op, args = {} }) => {
+    let error: string | null = null;
+    const run = ops[op];
+    if (!run) throw new Error(`unknown prediction operation ${op}`);
+    try {
+      run(args);
+    } catch (e) {
+      const mapped = e instanceof StepError ? e.message : ERRORS[errorCode(e)!];
+      if (!mapped) throw e;
+      error = mapped;
+    }
+    if (enemy.currentValue('Health') !== 100) throw new Error('the target controller was changed by a prediction');
+    const trace = client.events.map((e) =>
+      'sub' in e ? `${e.type}:${e.base}:${e.sub}` : 'base' in e ? `${e.type}:${e.base}` : 'frame' in e ? `${e.type}:${e.frame}` : 'revision' in e ? `${e.type}:${e.revision}` : e.type);
+    return {
+      error, state: stateOf(), overlays: client.overlays(), pending: client.pending(), journal: client.journalBases(),
+      history_frames: client.historyFrames, ready: client.ready, revision: client.revision, watermark: client.watermark, epoch: client.epoch, trace,
+    } as BehaviorObservation;
+  });
+}

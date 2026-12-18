@@ -1,0 +1,400 @@
+// The owning client's network prediction of one GameplayController (§13.4, §13.5, §13.8, §8.8.4,
+// §8.8.5). The client predicts the requests it sends, journals every simulated frame, and on an
+// authoritative update installs the authority's controller checkpoint and replays the journal on
+// top of it. The authority is not simulated here, and there is no transport or wire format: the
+// host hands `receive` the update already decoded.
+//
+// Rolled back on an update: the owning controller's gameplay state, through its checkpoint. Not
+// rolled back: request identities, terminal outcomes, the watermark, the revision, cancelled
+// presentation records, the event logs, the group's monotonic clock and ordering sequence.
+//
+// The group clock: the predicted controller's group must have `monotonicClock: 'host'`, and the
+// client moves only the controller's own clock (`gc.advance`, `gc.advanceUntil`), never the
+// group's (`group.advance` would also move the other members). The group's own clock and ordering
+// sequence are not in a checkpoint and are not rolled back. `group.time` is the latest of the
+// group's own clock and its members' clocks: it is the controller's when the client is made
+// (checked), the client never moves the group's own clock, so after a rollback to an earlier time
+// `group.time` reads the controller's restored time again, unless the host has moved another
+// member past it. The client itself reads only the controller's clock. Other members (the targets
+// a checkpoint names by group id) are never simulated, changed or rolled back by the client: an
+// application on them while predicting is an overlay (§13.8.4). The monotonic clock is real time
+// and is never rolled back; the ordering sequence only grows, and a restore takes fresh keys.
+import { errorCode, isDataErrorCode, UgasError, type PredictionErrorCode } from '../errors.ts';
+import type { ControllerCheckpoint } from './checkpoint.ts';
+import type { GameplayController } from './controller.ts';
+import { RNG_PROFILE } from './rng.ts';
+
+/** One node of an activation request: `sub` its index, `parent` an earlier node's `sub` (null for the root). */
+export interface RequestNode { sub: number; parent: number | null; ability: string; target?: string }
+
+/**
+ * An activation request (§13.4.1): `base` the request identity, allocated in sequence from 1.
+ * `seed` is the request's RNG seed: without one (or with another `rngProfile`) the request is not
+ * predicted and waits for the authority. Nothing in the runtime draws from it yet.
+ */
+export interface ActivationRequest { base: number; nodes: RequestNode[]; seed?: string; rngProfile?: string }
+
+/** An authoritative update (§13.5): the owning controller's checkpoint and the outcomes resolved. */
+export interface PredictionUpdate {
+  epoch: number;
+  owner: string;
+  revision: number;
+  /** The last client frame the checkpoint includes. */
+  checkpointFrame: number;
+  /** Every Base at or below it is resolved. */
+  resolvedThrough: number;
+  /** Per request, whether each node (by `sub`) was accepted. */
+  outcomes: { base: number; accepted: boolean[] }[];
+  /** Bases the checkpoint already includes, outcome or not. */
+  included: number[];
+  /** False when the authority cannot vouch for the client's whole history: a resync. */
+  completeHistory: boolean;
+  state: ControllerCheckpoint;
+}
+
+export type PredictionEvent =
+  | { type: 'predict' | 'authority' | 'unwind' | 'send' | 'replay' | 'cancel'; base: number }
+  | { type: 'ineligible'; base: number; sub: number }
+  | { type: 'replay-step'; frame: number }
+  | { type: 'update'; revision: number }
+  | { type: 'expired' | 'resync' | 'reconnect' };
+
+export type UpdateResult = { status: 'ignored' | 'applied' } | { status: 'resync'; reason: PredictionErrorCode | 'history-gap' };
+
+export interface PredictionOptions {
+  epoch: number;
+  owner: string;
+  /** The prediction window in monotonic milliseconds, from the oldest journal record (default 250). */
+  maxMillis?: number;
+  /** The prediction window in frames (default 16). */
+  maxFrames?: number;
+  /** Nodes predicted per frame (default 8). */
+  maxActions?: number;
+  /** Request identities known at once (default 64). */
+  maxRequests?: number;
+  /** The controller a node's `target` names; unresolved targets activate with no target. */
+  resolveTarget?: (id: string) => GameplayController | undefined;
+}
+
+interface Since { ms: number; frame: number }
+type Action =
+  | { kind: 'request'; base: number; subs: number[]; since: Since }
+  | { kind: 'step'; dt: number; simStart: number; simEnd: number; since: Since };
+interface JournalRecord { frame: number; actions: Action[] }
+
+const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+const fail = (code: PredictionErrorCode | 'request-identity-reused' | 'request-budget-exhausted' | 'time-backwards', message: string): never => {
+  throw new UgasError(code, message);
+};
+
+export class PredictionClient {
+  readonly limits: { maxMillis: number; maxFrames: number; maxActions: number; maxRequests: number };
+  epoch: number;
+  owner: string;
+  /** The last authoritative revision applied. */
+  revision = 0;
+  /** Every Base at or below it is resolved and forgotten. */
+  watermark = 0;
+  /** False once speculation is discarded (window expired, resync, reconnect), until an update is applied. */
+  ready = true;
+  /** Frames simulated. */
+  frame = 0;
+  /** What the client did, in order. */
+  readonly events: PredictionEvent[] = [];
+  private readonly gc: GameplayController;
+  private readonly resolveTarget: (id: string) => GameplayController | undefined;
+  private readonly retiredEpochs = new Set<number>();
+  private nextBase = 1;
+  private frameActions = 0;
+  private readonly requests = new Map<number, ActivationRequest>();
+  private readonly terminal = new Map<number, boolean[]>();
+  private journal: JournalRecord[] = [];
+  /** The last authoritative state (at first: the controller as given), installed when speculation is discarded. */
+  private baseline: ControllerCheckpoint;
+  private overlayLabels = new Set<string>();
+  private readonly presentationRetired = new Set<string>();
+  private current = '';
+
+  constructor(gc: GameplayController, o: PredictionOptions) {
+    const group = gc.group;
+    if (group.monotonicClock !== 'host' || group.time !== gc.time)
+      throw new Error('PredictionClient: the predicted controller needs a group with a host-driven monotonic clock, and no group clock ahead of its own');
+    this.gc = gc;
+    this.limits = { maxMillis: o.maxMillis ?? 250, maxFrames: o.maxFrames ?? 16, maxActions: o.maxActions ?? 8, maxRequests: o.maxRequests ?? 64 };
+    this.epoch = o.epoch;
+    this.owner = o.owner;
+    this.resolveTarget = o.resolveTarget ?? (() => undefined);
+    this.baseline = gc.captureState();
+  }
+
+  private get now(): number {
+    return this.gc.group.monotonicMs;
+  }
+
+  /** Known Bases without a terminal outcome, ascending. */
+  pending(): number[] {
+    return [...this.requests.keys()].filter((b) => !this.terminal.has(b)).sort((a, b) => a - b);
+  }
+
+  /** The Bases the journal holds, in journal order. */
+  journalBases(): number[] {
+    return this.journal.flatMap((r) => r.actions.flatMap((a) => (a.kind === 'request' ? [a.base] : [])));
+  }
+
+  /** Journal records retained. */
+  get historyFrames(): number {
+    return this.journal.length;
+  }
+
+  /** The `base:sub` labels of the nodes whose application on another controller is shown as an overlay (§13.8.4). */
+  overlays(): string[] {
+    const key = (l: string) => l.split(':').map(Number) as [number, number];
+    return [...this.overlayLabels].sort((x, y) => key(x)[0] - key(y)[0] || key(x)[1] - key(y)[1]);
+  }
+
+  /**
+   * Sends a request: allocates its identity and predicts it when it can. A Base at or below the
+   * watermark is ignored; a known Base with the same payload is a retransmission (ignored), with
+   * another throws `request-identity-reused`.
+   */
+  submit(req: ActivationRequest): void {
+    if (req.base <= this.watermark) return;
+    const payload = JSON.parse(JSON.stringify({
+      base: req.base, nodes: req.nodes.map((n) => ({ sub: n.sub, parent: n.parent, ability: n.ability, target: n.target ?? null })),
+      seed: req.seed ?? null, rngProfile: req.rngProfile ?? RNG_PROFILE,
+    })) as ActivationRequest;
+    const known = this.requests.get(req.base);
+    if (known) {
+      if (!same(known, payload)) fail('request-identity-reused', `submit: Base ${req.base} reused with a different payload`);
+      return;
+    }
+    if (req.base !== this.nextBase || req.base > 0xffffffff) fail('invalid-base', `submit: Base ${req.base} is not the next one (${this.nextBase})`);
+    if (this.requests.size >= this.limits.maxRequests) fail('request-budget-exhausted', `submit: ${this.requests.size} requests already known`);
+    const seen = new Set<number>();
+    req.nodes.forEach((n, i) => {
+      if (n.sub !== i || n.sub >= 65535) fail('invalid-sub', `submit: node ${i} has Sub ${n.sub}`);
+      if (i === 0 ? n.parent !== null : n.parent === null || !seen.has(n.parent)) fail('invalid-parent', `submit: node ${i} has parent ${n.parent}`);
+      seen.add(n.sub);
+    });
+    this.nextBase++;
+    this.requests.set(req.base, payload);
+    this.predict(payload);
+    this.events.push({ type: 'send', base: req.base });
+  }
+
+  private predict(req: ActivationRequest): void {
+    const n = req.nodes.length;
+    const can = this.ready && req.seed != null && req.rngProfile === RNG_PROFILE && this.frameActions + n <= this.limits.maxActions;
+    if (!can) {
+      this.events.push({ type: 'authority', base: req.base });
+      return;
+    }
+    this.frameActions += n;
+    const before = this.gc.captureState();
+    const overlays = new Set(this.overlayLabels);
+    const logged = this.gc.events.length;
+    let subs: number[];
+    try {
+      subs = this.speculate(() => this.apply(req, undefined, false));
+    } catch (e) {
+      // Data the runtime refuses partway: the request is unwound to the state before its root.
+      const mutated = this.gc.events.length !== logged;
+      this.gc.restoreState(before, { keepOrder: true });
+      this.overlayLabels = overlays;
+      if (!isDataErrorCode(errorCode(e))) throw e;
+      if (mutated) this.events.push({ type: 'predict', base: req.base });
+      this.events.push({ type: 'unwind', base: req.base });
+      return;
+    }
+    if (subs.length) this.record({ kind: 'request', base: req.base, subs, since: { ms: this.now, frame: this.frame } });
+  }
+
+  private speculate<T>(run: () => T): T {
+    this.gc.speculation = {
+      // An AuthoritativeOnly application is not shown either (§13.7).
+      overlay: (_attempt, _target, def) => {
+        if (!def.authoritativeOnly && !this.presentationRetired.has(this.current)) this.overlayLabels.add(this.current);
+      },
+    };
+    try {
+      return run();
+    } finally {
+      this.gc.speculation = undefined;
+    }
+  }
+
+  /** Activates the request's nodes (only `allowed` ones on a replay); a child needs its parent applied. */
+  private apply(req: ActivationRequest, allowed: number[] | undefined, replay: boolean): number[] {
+    const applied: number[] = [];
+    for (const node of req.nodes) {
+      if (allowed && !allowed.includes(node.sub)) continue;
+      let ok = node.parent === null || applied.includes(node.parent);
+      if (ok) {
+        const handle = this.gc.grantedAbilities().find((g) => g.ability === node.ability)?.handle ?? null;
+        this.current = `${req.base}:${node.sub}`;
+        ok = this.gc.tryActivateAbility(handle, node.target == null ? undefined : this.resolveTarget(node.target)).activated;
+      }
+      if (!ok) {
+        this.events.push({ type: 'ineligible', base: req.base, sub: node.sub });
+        continue;
+      }
+      applied.push(node.sub);
+    }
+    if (applied.length) this.events.push({ type: replay ? 'replay' : 'predict', base: req.base });
+    return applied;
+  }
+
+  private record(action: Action): void {
+    let rec = this.journal.at(-1);
+    if (!rec || rec.frame !== this.frame) this.journal.push((rec = { frame: this.frame, actions: [] }));
+    rec.actions.push(action);
+  }
+
+  /** Both windows run from the oldest retained record; at equality the window is over. */
+  private expired(since?: Since): boolean {
+    const start = this.journal[0]?.actions[0]!.since ?? since!;
+    return this.now - start.ms >= this.limits.maxMillis || this.frame - start.frame >= this.limits.maxFrames;
+  }
+
+  private discard(reason: 'expired' | 'resync' | 'reconnect'): void {
+    this.gc.restoreState(this.baseline, { at: this.gc.time });
+    this.overlayLabels.clear();
+    this.journal = [];
+    this.ready = false;
+    this.events.push({ type: reason });
+  }
+
+  /** One simulated frame: `wallMs` of the host's monotonic time, then `dt` of game time, journaled. */
+  step(wallMs: number, dt: number): void {
+    if (!(wallMs >= 0) || !(dt >= 0)) fail('time-backwards', `step(${wallMs}, ${dt}): time cannot move backwards`);
+    const since = { ms: this.now, frame: this.frame };
+    this.gc.group.advanceMonotonic(wallMs);
+    this.frame++;
+    this.frameActions = 0;
+    if (!this.ready) return;
+    if (this.expired(since)) {
+      this.discard('expired');
+      return;
+    }
+    const simStart = this.gc.time;
+    this.speculate(() => this.gc.advance(dt));
+    this.record({ kind: 'step', dt, simStart, simEnd: this.gc.time, since });
+  }
+
+  /** Moves the monotonic clock only, and discards speculation once the window is over; simulates nothing. */
+  checkClock(wallMs: number): void {
+    if (!(wallMs >= 0)) fail('time-backwards', `checkClock(${wallMs}): time cannot move backwards`);
+    this.gc.group.advanceMonotonic(wallMs);
+    if (this.journal.length && this.expired()) this.discard('expired');
+  }
+
+  /** The authority's receipt of a request; throws `unknown-request` for a Base the client does not know. */
+  receipt(base: number): void {
+    if (!this.requests.has(base)) fail('unknown-request', `receipt: unknown Base ${base}`);
+  }
+
+  /** Retires a request's presentation: its overlays go and do not come back on a replay. */
+  cancel(base: number): void {
+    const req = this.requests.get(base);
+    if (!req) return;
+    for (const n of req.nodes) {
+      this.presentationRetired.add(`${base}:${n.sub}`);
+      this.overlayLabels.delete(`${base}:${n.sub}`);
+    }
+    this.events.push({ type: 'cancel', base });
+  }
+
+  /** A new session epoch (§13.4.3): identities restart, speculation is discarded until the next update. */
+  reconnect(epoch: number, owner?: string): void {
+    if (epoch === this.epoch) fail('epoch-unchanged', `reconnect: already in epoch ${epoch}`);
+    if (this.retiredEpochs.has(epoch)) fail('epoch-retired', `reconnect: epoch ${epoch} is retired`);
+    this.retiredEpochs.add(this.epoch);
+    this.epoch = epoch;
+    if (owner !== undefined) this.owner = owner;
+    this.requests.clear();
+    this.terminal.clear();
+    this.presentationRetired.clear();
+    this.revision = this.watermark = 0;
+    this.nextBase = 1;
+    this.discard('reconnect');
+  }
+
+  /**
+   * An authoritative update. Another epoch or owner, or an old revision, is ignored. An invalid one
+   * discards speculation and answers `resync` with the reason. Otherwise the checkpoint is
+   * installed and the journal replayed on top of it: a step if its frame is after the checkpoint
+   * frame, a request unless it has an outcome or is included; each node is rechecked by a real
+   * activation, and a dropped one stays dropped.
+   */
+  receive(u: PredictionUpdate): UpdateResult {
+    if (u.epoch !== this.epoch || u.owner !== this.owner || u.revision <= this.revision) return { status: 'ignored' };
+    const resolved = new Map<number, boolean[]>();
+    const invalid = ((): PredictionErrorCode | undefined => {
+      if (u.resolvedThrough < this.watermark) return 'watermark-decreasing';
+      if (u.resolvedThrough >= this.nextBase) return 'watermark-beyond-allocation';
+      for (const group of u.outcomes) {
+        if (group.base <= this.watermark) continue;
+        const req = this.requests.get(group.base);
+        if (resolved.has(group.base) || !req) return 'outcome-group-unknown-or-duplicate';
+        if (group.accepted.length !== req.nodes.length) return 'outcome-partial';
+        for (const [i, n] of req.nodes.entries())
+          if (group.accepted[i] && n.parent !== null && !group.accepted[n.parent]) return 'outcome-dependency';
+        const known = this.terminal.get(group.base);
+        if (known && !same(known, group.accepted)) return 'outcome-changed';
+        resolved.set(group.base, [...group.accepted]);
+      }
+      for (const base of this.requests.keys())
+        if (base <= u.resolvedThrough && !resolved.has(base) && !this.terminal.has(base)) return 'watermark-crossed-pending';
+      return undefined;
+    })();
+    if (invalid) {
+      this.discard('resync');
+      return { status: 'resync', reason: invalid };
+    }
+
+    this.revision = u.revision;
+    this.watermark = u.resolvedThrough;
+    this.baseline = u.state;
+    this.overlayLabels.clear();
+    const incorporated = new Set([...u.included, ...resolved.keys()]);
+    for (const [base, accepted] of resolved) this.terminal.set(base, accepted);
+    for (const [base, req] of [...this.requests]) {
+      if (base > u.resolvedThrough) continue;
+      this.requests.delete(base);
+      this.terminal.delete(base);
+      for (const n of req.nodes) this.presentationRetired.delete(`${base}:${n.sub}`);
+    }
+    if (!u.completeHistory) {
+      this.discard('resync');
+      return { status: 'resync', reason: 'history-gap' };
+    }
+    this.ready = true;
+
+    // Installed at the local game time the first replayed step started from, so the replayed
+    // suffix ends at the present; with nothing to replay, at the present.
+    const first = this.journal.flatMap((r) => (r.frame > u.checkpointFrame ? r.actions.filter((a) => a.kind === 'step') : []))[0];
+    this.gc.restoreState(u.state, { at: first?.kind === 'step' ? first.simStart : this.gc.time });
+    const kept: JournalRecord[] = [];
+    this.speculate(() => {
+      for (const rec of this.journal) {
+        const actions: Action[] = [];
+        for (const a of rec.actions) {
+          if (a.kind === 'request') {
+            if (incorporated.has(a.base)) continue;
+            const subs = this.apply(this.requests.get(a.base)!, a.subs, true);
+            if (subs.length) actions.push({ ...a, subs });
+          } else if (rec.frame > u.checkpointFrame) {
+            this.gc.advanceUntil(a.simEnd);
+            this.gc.flush();
+            this.events.push({ type: 'replay-step', frame: rec.frame });
+            actions.push(a);
+          }
+        }
+        if (actions.length) kept.push({ frame: rec.frame, actions });
+      }
+    });
+    this.journal = kept;
+    this.events.push({ type: 'update', revision: u.revision });
+    return { status: 'applied' };
+  }
+}

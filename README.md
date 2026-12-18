@@ -129,9 +129,9 @@ The formats are in the [UGAS spec](https://ugas.jbltx.com). What the engine adds
 | Schema | 16/16 valid accepted, 50/50 invalid rejected |
 | Core | 91 of 91 pass |
 | Engine | 7 of 7 pass |
-| Behaviour | 37 of 90 pass: the random generator and asynchronous activation; 53 unsupported |
+| Behaviour | 90 of 90 pass: the random generator, asynchronous activation and the owning client's prediction |
 
-The rest of the behaviour corpus needs asynchronous validation and prediction, which are not implemented yet. Cues, persistence and networking are not implemented either. See [docs/conformance.md](docs/conformance.md).
+Prediction covers the owning client of one controller; the authority side, the wire format, cues and persistence are not implemented. See [docs/conformance.md](docs/conformance.md).
 
 ## Repository layout
 

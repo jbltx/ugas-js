@@ -6,6 +6,7 @@ import { UNSUPPORTED, type CoreObservation, type CoreScenario, type Json } from 
 import { loadPack } from './pack.ts';
 import { runAsyncFixture } from './async-model.ts';
 import { runRngFixture } from './rng-model.ts';
+import { runPredictionFixture } from './prediction-model.ts';
 
 export {
   UNSUPPORTED,
@@ -38,9 +39,9 @@ export function runCoreScenario(s: CoreScenario, step = Infinity): CoreObservati
 /**
  * Every core scenario, inline or pack, runs on the GameplayController; so do the engine scenarios without abilities.
  * Behaviour fixtures of model `rng` run on DeterministicRng, model `async` on a GameplayController's
- * asynchronous activation (§8.8 Path A); model `prediction` is unsupported.
+ * asynchronous activation (§8.8 Path A), model `prediction` on a GameplayController through PredictionClient (§13.4, §13.5, §13.8).
  */
 export const adapter: ConformanceAdapter = {
   core: (s) => runCoreScenario(s),
-  behavior: (f) => (f.model === 'rng' ? runRngFixture(f) : f.model === 'async' ? runAsyncFixture(f) : UNSUPPORTED),
+  behavior: (f) => (f.model === 'rng' ? runRngFixture(f) : f.model === 'async' ? runAsyncFixture(f) : f.model === 'prediction' ? runPredictionFixture(f) : UNSUPPORTED),
 };

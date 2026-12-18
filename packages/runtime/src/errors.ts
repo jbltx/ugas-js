@@ -12,8 +12,21 @@
  * - `time-backwards`: the monotonic clock asked to move backwards (or by a non-finite amount).
  * - `checkpoint-unresolved`: a controller checkpoint (§13.8.3) that cannot be captured or restored
  *   as it is: a reference to a controller outside the group, or a name or attribute the controller lacks.
+ * - The `PredictionErrorCode`s: a request or an authoritative update the prediction client
+ *   (§13.4, §13.5) refuses; see `src/gc/prediction.ts`.
  */
-export type RuntimeErrorCode = DataErrorCode | 'invalid-timeout' | 'request-identity-reused' | 'request-budget-exhausted' | 'time-backwards' | 'checkpoint-unresolved';
+export type RuntimeErrorCode = DataErrorCode | 'invalid-timeout' | 'request-identity-reused' | 'request-budget-exhausted' | 'time-backwards' | 'checkpoint-unresolved' | PredictionErrorCode;
+/**
+ * The prediction client's refusals: a Base out of sequence (`invalid-base`), a Sub or parent out of
+ * order (`invalid-sub`, `invalid-parent`), an update whose watermark goes back or past what was
+ * allocated, an outcome group unknown, repeated, partial, accepting a child of a rejected parent or
+ * changing a terminal outcome, a watermark crossing a pending request, a receipt for an unknown
+ * request, and a reconnect to the same or a retired epoch.
+ */
+export type PredictionErrorCode =
+  | 'invalid-base' | 'invalid-sub' | 'invalid-parent' | 'watermark-decreasing' | 'watermark-beyond-allocation'
+  | 'outcome-group-unknown-or-duplicate' | 'outcome-partial' | 'outcome-dependency' | 'outcome-changed'
+  | 'watermark-crossed-pending' | 'unknown-request' | 'epoch-unchanged' | 'epoch-retired';
 /** The codes that say data cannot be used: a limit of this runtime, or a rule of the specification. */
 export type DataErrorCode = 'not-implemented' | 'data-refused';
 export const isDataErrorCode = (c: RuntimeErrorCode | undefined): c is DataErrorCode => c === 'not-implemented' || c === 'data-refused';
