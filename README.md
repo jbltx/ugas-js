@@ -149,6 +149,7 @@ The rest of the behaviour corpus needs asynchronous validation and prediction, w
 - [Playtests](docs/playtest.md): validating games, the script format, snapshots and the sample workflows.
 - [Conformance](docs/conformance.md): the conformance harness and its baseline.
 - [Grading API](docs/grading.md): options, result shape and determinism of grading.
+- [Replay](docs/replay.md): stepping through a saved grade result in the viewer.
 - [Runtime notes](docs/runtime-notes.md): what the runtime refuses, its choices and known limits.
 - [Spec status](docs/spec-status.md): the pinned spec version and the unreleased spec changes followed.
 - [Releasing](RELEASING.md): how versions are published.

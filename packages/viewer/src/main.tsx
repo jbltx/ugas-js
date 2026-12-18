@@ -6,6 +6,7 @@ import { loadFromUrl, type Loaded } from './load.ts';
 import { Scene, DT } from './Scene.tsx';
 import { Hud } from './Hud.tsx';
 import { bindKeyboard } from './keys.ts';
+import { ReplayPage } from './replay/Replay.tsx';
 
 const params = new URLSearchParams(location.search);
 const paused = params.get('paused') === '1';
@@ -41,4 +42,5 @@ function App() {
   );
 }
 
-createRoot(document.getElementById('root')!).render(<App />);
+// ?replay=1 opens the replay page (plain DOM, no scene); the game viewer is the default.
+createRoot(document.getElementById('root')!).render(params.get('replay') === '1' ? <ReplayPage /> : <App />);
