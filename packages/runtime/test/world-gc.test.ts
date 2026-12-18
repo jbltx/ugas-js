@@ -202,3 +202,15 @@ test('a region\'s application has no instigator: its cues carry source null (§1
   move(w, 'g', [100, 0, 0]);
   expect(w.drainCues().map((c) => [c.type, c.instance, c.source, c.level])).toEqual([['Add', 'g', null, 1], ['Remove', 'g', null, 1]]);
 });
+
+test('world.activeCues lists the looping cues that are on, by instance id (§12.4 GetActiveCues)', () => {
+  const files = arenaFiles().filter((f) => f.path !== 'arena_scene.yaml');
+  files.push({ path: 'scene.yaml', text: `$schema: ${S}/scene.json\nName: Test\nPlacements:\n  - Controller: Goblin\n    InstanceId: g\n    Position: [100, 0, 0]\nRegions:\n  - Name: Fire\n    Shape: Sphere\n    Origin: [0, 0, 0]\n    Radius: 2\n    AppliedEffects: [Burning]\n` });
+  files.push({ path: 'effects.yaml', text: effect('Name: Burning\nDurationPolicy: Infinite\nGameplayCues: [GameplayCue.Burning]\n') });
+  const w = createWorld(loadGame(files).game);
+  expect(w.activeCues()).toEqual([]);
+  move(w, 'g', [0, 0, 0]);
+  expect(w.activeCues()).toEqual([{ tag: 'GameplayCue.Burning', instance: 'g', source: null, effect: 'Burning', level: 1, count: 1 }]);
+  move(w, 'g', [100, 0, 0]);
+  expect(w.activeCues()).toEqual([]);
+});

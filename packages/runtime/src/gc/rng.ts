@@ -32,6 +32,11 @@ export interface RngState {
   draws: number;
 }
 
+/** True when `text` is a valid Seed: an unsigned 64-bit decimal, the rule the constructor applies. */
+export function isValidSeed(text: string | null | undefined): text is string {
+  return typeof text === 'string' && /^(0|[1-9][0-9]*)$/.test(text) && BigInt(text) <= MASK64;
+}
+
 function parseU64(text: string, what: string): bigint {
   if (!/^(0|[1-9][0-9]*)$/.test(text)) throw new RngError('invalid-argument', `${what} must be an unsigned decimal string`);
   const v = BigInt(text);

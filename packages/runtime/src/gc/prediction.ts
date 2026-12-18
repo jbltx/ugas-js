@@ -39,7 +39,7 @@
 import { errorCode, isDataErrorCode, UgasError, type PredictionErrorCode } from '../errors.ts';
 import type { ControllerCheckpoint } from './checkpoint.ts';
 import type { GameplayController } from './controller.ts';
-import { DeterministicRng, RNG_PROFILE } from './rng.ts';
+import { DeterministicRng, isValidSeed, RNG_PROFILE } from './rng.ts';
 
 /** One node of an activation request: `sub` its index, `parent` an earlier node's `sub` (null for the root). */
 export interface RequestNode { sub: number; parent: number | null; ability: string; target?: string }
@@ -235,7 +235,8 @@ export class PredictionClient {
 
   private predict(req: ActivationRequest): void {
     const n = req.nodes.length;
-    const can = this.ready && req.seed != null && req.rngProfile === RNG_PROFILE && this.frameActions + n <= this.limits.maxActions;
+    // An invalid Seed counts as missing: the request is not predicted (§13.4).
+    const can = this.ready && isValidSeed(req.seed) && req.rngProfile === RNG_PROFILE && this.frameActions + n <= this.limits.maxActions;
     if (!can) {
       this.events.push({ type: 'authority', base: req.base });
       return;
@@ -244,6 +245,7 @@ export class PredictionClient {
     const before = this.gc.captureState();
     const overlays = new Set(this.overlayLabels);
     const logged = this.gc.events.length;
+    const cues = this.gc.group.cueMark();
     let subs: number[];
     try {
       subs = this.speculate(() => this.apply(req, undefined, false));
@@ -251,6 +253,8 @@ export class PredictionClient {
       // Data the runtime refuses partway: the request is unwound to the state before its root.
       const mutated = this.gc.events.length !== logged;
       this.gc.restoreState(before, { keepOrder: true });
+      // Nor any cue: the state they describe is gone (§13.8.5).
+      this.gc.group.unwindCues(cues);
       this.overlayLabels = overlays;
       for (const node of req.nodes) this.streams.delete(predictedAttemptId(req.base, node.sub));
       if (!isDataErrorCode(errorCode(e))) throw e;

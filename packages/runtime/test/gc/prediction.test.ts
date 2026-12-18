@@ -13,6 +13,7 @@ const effects: Record<string, unknown> = {
   Shield: { Name: 'Shield', DurationPolicy: 'Infinite', GameplayCues: ['GameplayCue.Shield'] },
   Aura: { Name: 'Aura', DurationPolicy: 'Infinite', GameplayCues: ['GameplayCue.Aura'] },
   Tick: { Name: 'Tick', DurationPolicy: 'Infinite', Period: { Period: 10, ExecuteOnApplication: false }, GameplayCues: ['GameplayCue.Tick'] },
+  Broken: { Name: 'Broken', DurationPolicy: 'Instant', Executions: [{ Calculation: 'X' }] },
   HitAO: { Name: 'HitAO', DurationPolicy: 'Instant', EffectTags: ['Gameplay.Effect.AuthoritativeOnly'], Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -1 }] },
 };
 const wait = { Type: 'WaitGameplayEvent', Params: { EventTag: 'Event.Never' } };
@@ -27,6 +28,7 @@ const abilities: Record<string, unknown> = {
   },
   AuraUp: { Name: 'AuraUp', Tasks: [{ Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Aura' } }, wait] },
   TickUp: { Name: 'TickUp', Tasks: [{ Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Tick' } }, wait] },
+  Break: { Name: 'Break', Tasks: [{ Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Broken' } }, wait] },
   StrikeAO: { Name: 'StrikeAO', Tasks: [{ Type: 'ApplyEffectToTarget', Params: { EffectClass: 'HitAO' } }, wait] },
 };
 
@@ -39,7 +41,7 @@ function setup(options: Partial<PredictionOptions> = {}) {
   const enemy = new GameplayController({ group, attributes: [{ Name: 'Health', BaseValue: 100 }] });
   for (const a of Object.keys(abilities)) gc.grantAbility(a);
   const client = new PredictionClient(gc, { epoch: 1, owner: 'p', resolveTarget: () => enemy, ...options });
-  const fire = (base: number, ability = 'Fire', seed: string | null = 's') => client.submit({ base, ...(seed !== null && { seed }), nodes: [{ sub: 0, parent: null, ability }] });
+  const fire = (base: number, ability = 'Fire', seed: string | null = '42') => client.submit({ base, ...(seed !== null && { seed }), nodes: [{ sub: 0, parent: null, ability }] });
   const update = (u: Partial<PredictionUpdate> & { revision: number; state: ControllerCheckpoint }): PredictionUpdate => ({
     epoch: 1, owner: 'p', checkpointFrame: 0, resolvedThrough: 0, outcomes: [], includedBases: [], completeHistory: true, ...u,
   });
@@ -142,9 +144,9 @@ describe('PredictionClient', () => {
     fire(1);
     fire(1); // a retransmission
     expect(mana()).toBe(90);
-    expect(codeOf(() => client.submit({ base: 1, seed: 's', nodes: [{ sub: 0, parent: null, ability: 'Strike' }] }))).toBe('request-identity-reused');
+    expect(codeOf(() => client.submit({ base: 1, seed: '42', nodes: [{ sub: 0, parent: null, ability: 'Strike' }] }))).toBe('request-identity-reused');
     expect(codeOf(() => fire(3))).toBe('invalid-base');
-    expect(codeOf(() => client.submit({ base: 2, seed: 's', nodes: [{ sub: 0, parent: null, ability: 'Fire' }, { sub: 1, parent: 5, ability: 'Fire' }] }))).toBe('invalid-parent');
+    expect(codeOf(() => client.submit({ base: 2, seed: '42', nodes: [{ sub: 0, parent: null, ability: 'Fire' }, { sub: 1, parent: 5, ability: 'Fire' }] }))).toBe('invalid-parent');
   });
 
   test('the request budget bounds the identities known at once', () => {
@@ -160,9 +162,42 @@ describe('PredictionClient', () => {
     expect(client.pending()).toEqual([1]);
   });
 
+  test('an invalid or missing seed is not predicted: no speculative state, stream or cue (§13.4)', () => {
+    for (const seed of ['s', '-1', '01', '18446744073709551616', null]) {
+      const { client, gc, group } = setup();
+      const before = JSON.stringify(gc.captureState());
+      client.submit({ base: 1, ...(seed !== null && { seed }), nodes: [{ sub: 0, parent: null, ability: 'Guard' }] });
+      expect(JSON.stringify(gc.captureState())).toBe(before);
+      expect(client.stream(1, 0)).toBeUndefined();
+      expect(group.drainCues()).toEqual([]);
+      expect(client.events).toEqual([{ type: 'authority', base: 1 }, { type: 'send', base: 1 }]);
+    }
+    const { client } = setup();
+    client.submit({ base: 1, seed: '18446744073709551615', nodes: [{ sub: 0, parent: null, ability: 'Fire' }] });
+    expect(client.events.map((e) => e.type)).toEqual(['predict', 'send']);
+  });
+
+  test('an unwound prediction leaves no cue; cues from before the call stay (§13.8.5)', () => {
+    const { client, group, gc } = setup();
+    gc.tryActivateAbility(gc.grantedAbilities().find((g) => g.ability === 'AuraUp')!.handle);
+    const earlier = group.drainCues().map(({ cue }) => cue.cue);
+    expect(earlier).toEqual(['GameplayCue.Aura']);
+    gc.tryActivateAbility(gc.grantedAbilities().find((g) => g.ability === 'TickUp')!.handle);
+    const kept = group.cueMark();
+    // Node 0 adds the Shield loop and executes the Cast cue; node 1 is refused data: the request unwinds.
+    client.submit({ base: 1, seed: '42', nodes: [{ sub: 0, parent: null, ability: 'Guard' }, { sub: 1, parent: 0, ability: 'Break' }] });
+    expect(client.events.at(-2)).toEqual({ type: 'unwind', base: 1 });
+    expect(group.cueMark()).toBe(kept);
+    expect(kept).toBe(1);
+    expect(gc.activeCues().map((c) => c.cue)).toEqual(['GameplayCue.Aura', 'GameplayCue.Tick']);
+    // The same request without the refused node keeps its cues.
+    client.submit({ base: 2, seed: '42', nodes: [{ sub: 0, parent: null, ability: 'Guard' }] });
+    expect(group.drainCues().map(({ cue }) => `${cue.type} ${cue.cue}`)).toEqual(['Add GameplayCue.Tick', 'Execute GameplayCue.Cast', 'Add GameplayCue.Shield']);
+  });
+
   test('an application on another controller is an overlay; cancel retires it', () => {
     const { client, enemy } = setup();
-    client.submit({ base: 1, seed: 's', nodes: [{ sub: 0, parent: null, ability: 'Strike', target: 'enemy' }] });
+    client.submit({ base: 1, seed: '42', nodes: [{ sub: 0, parent: null, ability: 'Strike', target: 'enemy' }] });
     expect(client.overlays()).toEqual(['1:0']);
     expect(enemy.currentValue('Health')).toBe(100);
     client.cancel(1);
@@ -172,7 +207,7 @@ describe('PredictionClient', () => {
 
   test('an AuthoritativeOnly effect is not predicted', () => {
     const { client, enemy } = setup();
-    client.submit({ base: 1, seed: 's', nodes: [{ sub: 0, parent: null, ability: 'StrikeAO', target: 'enemy' }] });
+    client.submit({ base: 1, seed: '42', nodes: [{ sub: 0, parent: null, ability: 'StrikeAO', target: 'enemy' }] });
     expect(client.overlays()).toEqual([]);
     expect(enemy.currentValue('Health')).toBe(100);
   });
