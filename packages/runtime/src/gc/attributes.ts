@@ -145,7 +145,8 @@ export class Attributes {
   }
 
   /**
-   * Replaces the magnitudes of one effect instance's Current-Value modifiers, keeping their place
+   * Replaces the magnitudes (and the controller a live one reads) of one effect instance's
+   * Current-Value modifiers, keeping their place
    * in each attribute's list (a `RunInMerge` re-application, §9.6: the instance is not made the
    * last applied). `modifiers` are the instance's, in the order they were added.
    */
@@ -153,7 +154,7 @@ export class Attributes {
     for (const [name, s] of this.state) {
       const next = modifiers.filter((m) => m.attribute === name);
       let k = 0;
-      s.modifiers = s.modifiers.map((m) => (m.owner === owner ? { ...m, magnitude: next[k++]!.magnitude } : m));
+      s.modifiers = s.modifiers.map((m) => (m.owner === owner ? { ...m, magnitude: next[k]!.magnitude, from: next[k++]!.from } : m));
     }
   }
 

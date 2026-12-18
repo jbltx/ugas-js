@@ -487,15 +487,12 @@ export class GameplayController {
         if (def.durationPolicy === 'Infinite') inst.expireAt = undefined;
         else inst.expireAt = Math.max(inst.expireAt, now + duration!);
       }
-      // The latest application's Level replaces the instance's, and the magnitudes read from a
-      // curve are evaluated again at it, in place: the merge does not make the instance the last
-      // applied (§9.6). Other magnitudes keep what the first application evaluated.
+      // A merge is an application: its Level replaces the instance's and every magnitude is
+      // evaluated again from its context (a Snapshot captured again, a live one bound to its
+      // source), in place: the merge does not make the instance the last applied (§9.6, §9.4.2).
       inst.level = level;
-      const fromCurve = this.applicable(def.modifiers).map((m) => isCurve(m.magnitude));
-      if (fromCurve.some(Boolean)) {
-        inst.modifiers = inst.modifiers.map((m, k) => (fromCurve[k] ? modifiers[k]! : m));
-        this.attributes.replaceMagnitudes(inst.handle, def.period ? inst.modifiers.filter((m) => m.operation === 'Multiply') : inst.modifiers);
-      }
+      inst.modifiers = modifiers;
+      this.attributes.replaceMagnitudes(inst.handle, def.period ? modifiers.filter((m) => m.operation === 'Multiply') : modifiers);
       this.emit('merged', def.name, now, inst.handle);
       return { outcome: 'merged', handle: inst.handle };
     }

@@ -1,11 +1,11 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
+import { runCoreScenario } from '../../conformance/adapter.ts';
 import { compareCore } from '../../conformance/compare.ts';
 import { CurveTable, curveValue } from '../../src/gc/curves.ts';
 import { ControllerGroup, GameplayController } from '../../src/gc/controller.ts';
 import { normalizeEffect } from '../../src/gc/effects.ts';
 import { controllerFromConfig, loadGame } from '../../src/index.ts';
-import { playCoreScenario } from '../../src/scenario/driver.ts';
 import type { CoreScenario } from '../../src/scenario/types.ts';
 
 const damage = { Name: 'DamageByLevel', Points: [{ In: 1, Out: 25 }, { In: 5, Out: 60 }, { In: 10, Out: 90 }] };
@@ -225,15 +225,15 @@ Modifiers:
   });
 });
 
-describe("spec main's series M and X22 (copies, see fixtures/README.md)", () => {
+describe("spec main's series M, X22, X23 and E09 to E12 (copies, see fixtures/README.md)", () => {
   const dir = new URL('../fixtures/spec-main/', import.meta.url);
   const scenarios = readdirSync(dir).filter((f) => f.endsWith('.json')).sort()
     .map((f) => JSON.parse(readFileSync(new URL(f, dir), 'utf8')) as CoreScenario);
 
-  test('there are 15', () => expect(scenarios.length).toBe(15));
+  test('there are 22', () => expect(scenarios.length).toBe(22));
   test.each(scenarios.map((s) => [s.id, s] as const))('%s', (_id, s) => {
-    const play = playCoreScenario(s);
-    if (typeof play === 'symbol') throw new Error('unsupported');
-    expect(compareCore(s, play.observations)).toEqual([]);
+    const observations = runCoreScenario(s);
+    if (typeof observations === 'symbol') throw new Error('unsupported');
+    expect(compareCore(s, observations)).toEqual([]);
   });
 });
