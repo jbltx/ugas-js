@@ -225,15 +225,24 @@ Modifiers:
   });
 });
 
-describe("spec main's series M, X22, X23 and E09 to E16 (copies, see fixtures/README.md)", () => {
+/**
+ * Scenarios of spec main whose expectation this runtime does not produce, by id, with what it
+ * produces and the section read. Each still plays, and its test asserts the listed difference, so
+ * the list documents a disagreement instead of hiding it. E17 to E36 (scenes, regions and
+ * movement, jbltx/ugas#196) were derived by hand and first executed here: none disagrees.
+ */
+const KNOWN_DISAGREEMENTS: Record<string, string[]> = {};
+
+describe("spec main's series M, X22, X23 and E09 to E36 (copies, see fixtures/README.md)", () => {
   const dir = new URL('../fixtures/spec-main/', import.meta.url);
   const scenarios = readdirSync(dir).filter((f) => f.endsWith('.json')).sort()
     .map((f) => JSON.parse(readFileSync(new URL(f, dir), 'utf8')) as CoreScenario);
 
-  test('there are 24', () => expect(scenarios.length).toBe(24));
-  test.each(scenarios.map((s) => [s.id, s] as const))('%s', (_id, s) => {
-    const observations = runCoreScenario(s);
+  test('there are 44', () => expect(scenarios.length).toBe(44));
+  // E28 and the waits only tell runtimes apart at large and small steps (conformance/engine/README.md).
+  test.each(scenarios.flatMap((s) => [Infinity, 0.1].map((step) => [s.id, step, s] as const)))('%s at step %s', (_id, step, s) => {
+    const observations = runCoreScenario(s, step);
     if (typeof observations === 'symbol') throw new Error('unsupported');
-    expect(compareCore(s, observations)).toEqual([]);
+    expect(compareCore(s, observations)).toEqual(KNOWN_DISAGREEMENTS[s.id] ?? []);
   });
 });

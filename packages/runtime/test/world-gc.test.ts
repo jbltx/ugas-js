@@ -85,7 +85,7 @@ Regions:
     Shape: Sphere
     Origin: [0, 0, 50]
     Radius: 2
-    Filter: { RequireTags: [State], ExcludeTags: [State.Combat], Affiliation: Hostile, MaxResults: 1 }
+    Filter: { RequireTags: [State], ExcludeTags: [State.Combat] }
     GrantedTags: [Zone.Hazard]
 `;
 

@@ -40,6 +40,19 @@ export class UgasError extends Error {
   }
 }
 
+/**
+ * A scene the runtime refuses to load (§18.2): an authoring error, such as an override on an
+ * attribute the controller does not register. A scene with one is not loaded at all (§18.2 rule
+ * 11): no placement and no region of it exists. Code `data-refused`.
+ */
+export class SceneRefusedError extends UgasError {
+  readonly scene: string;
+  constructor(scene: string, message: string, options?: { cause?: unknown }) {
+    super('data-refused', message, options);
+    this.scene = scene;
+  }
+}
+
 /** The code of an error or of the first coded error in its `cause` chain. */
 export function errorCode(e: unknown): RuntimeErrorCode | undefined {
   for (let x = e, depth = 0; x instanceof Error && depth < 32; x = x.cause, depth++)

@@ -58,6 +58,7 @@ function coreObservations(s: CoreScenario): CoreObservation[] {
       case 'affordable': return { affordable: e.affordable };
       case 'activation': return { outcome: e.outcome };
       case 'active': return { active: e.active };
+      case 'scene': return { loaded: e.loaded };
     }
   });
 }

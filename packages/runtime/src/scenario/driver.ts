@@ -1,8 +1,9 @@
 // Drives one core conformance scenario on GameplayControllers and observes what its `expect`
 // entries ask about. Expectations are read only for what to observe (which moment, names, effect,
 // id), never for a value; comparing is compare.ts's job.
-import { UgasError } from '../errors.ts';
-import type { Game } from '../game.ts';
+import { SceneRefusedError, UgasError } from '../errors.ts';
+import type { Entity, Game } from '../game.ts';
+import { createWorld, regionTagsEffect, STARTUP_TAGS_EFFECT, type World } from '../world.ts';
 import type { ActivationResult } from '../gc/abilities.ts';
 import type { AttributeDefinition } from '../gc/attributes.ts';
 import { activationOwnedTagsEffect } from '../gc/abilities.ts';
@@ -12,6 +13,8 @@ import {
 import { tagAndParents } from '../gc/tags.ts';
 import { packController, type PackSpec } from './pack.ts';
 import { ScenarioError, UNSUPPORTED, type CoreObservation, type CoreScenario, type Json } from './types.ts';
+
+type Position = [number, number, number];
 
 /** One controller's state in a frame. */
 export interface ControllerState {
@@ -29,8 +32,14 @@ export interface Frame { at: number; controllers: Record<string, ControllerState
 
 export interface EventRecord { at: number; controller: string; effect: string; event: string }
 
-/** One controller's state in a run trace (conformance/core/trace.schema.json). */
-export interface TraceState { current: Record<string, number>; base: Record<string, number>; tags: Record<string, number> }
+/**
+ * One controller's state in a run trace (conformance/core/trace.schema.json). `position` and
+ * `regions` only in a scene scenario: `position` when the controller has an anchor.
+ */
+export interface TraceState {
+  current: Record<string, number>; base: Record<string, number>; tags: Record<string, number>;
+  position?: Position; regions?: string[];
+}
 
 /** One event of a run trace: `state` with one controller, `controller` and `states` with several. */
 export interface TraceEvent {
@@ -38,6 +47,8 @@ export interface TraceEvent {
   event: string;
   effect?: string;
   ability?: string;
+  /** `entered` and `left` (a scene scenario): the region's Name. */
+  region?: string;
   timeline?: number;
   controller?: string;
   state?: TraceState;
@@ -86,13 +97,16 @@ export function unsupportedPart(s: CoreScenario): string | undefined {
  * of events, and each other's spatial candidates): written inline (`world`, one or several) or
  * built from `game` (`pack`, one or several). Each is created completely before the next.
  */
-function controllersFor(s: CoreScenario, group: ControllerGroup, game: Game | undefined): Map<string, GameplayController> {
+function controllersFor(s: CoreScenario, group: ControllerGroup, game: Game | undefined,
+  positions: Map<string, Position>): Map<string, GameplayController> {
   if (s.pack) {
     if (!game) throw new Error(`${s.id}: a pack scenario needs a game`);
     if (s.pack.controllers) {
       const entries = s.pack.controllers as unknown as PackEntry[];
+      // An anchor a `move` entry can set.
+      for (const c of entries) if (c.position) positions.set(c.id, c.position);
       return new Map(entries.map((c) => [c.id, packController(s, game, { ...c, name: s.pack!.name }, {
-        group, ...(c.position && { anchor: c.position as Vec3 }), ...(c.team !== undefined && { team: c.team }),
+        group, ...(c.position && { anchor: () => positions.get(c.id) as Vec3 }), ...(c.team !== undefined && { team: c.team }),
       })]));
     }
     return new Map([[ONLY, packController(s, game, undefined, { group })]]);
@@ -103,6 +117,46 @@ function controllersFor(s: CoreScenario, group: ControllerGroup, game: Game | un
   });
   if (!world.controllers) return new Map([[ONLY, make(world.attributes ?? [], world.owned_tags)]]);
   return new Map(world.controllers.map((c) => [c.id, make(c.attributes, c.owned_tags)]));
+}
+
+/** A scene scenario's scene and the game it is loaded from (engine part "Scenes, regions and movement"). */
+interface SceneSpec { game: Game; scene: Entity; curves?: readonly unknown[] }
+
+/**
+ * The scene a scenario states, or undefined. An inline world's configurations and effects become
+ * a game of their own (one attribute set per configuration); a pack scene is the pack's entity of
+ * that `Name` or a scene written inline over the pack's entities.
+ */
+function sceneOf(s: CoreScenario, game: Game | undefined): SceneSpec | undefined {
+  if (s.world?.scene) {
+    const w = s.world;
+    const sets: Record<string, Entity> = {};
+    const configs: Record<string, Entity> = {};
+    for (const c of w.configurations ?? []) {
+      const set = `${c.name} attributes`;
+      sets[set] = { Name: set, Attributes: (c.attributes as Entity[]).map(({ BaseValue, ...a }) => ({ ...a, DefaultBaseValue: BaseValue })) };
+      configs[c.name] = {
+        Name: c.name, AttributeSets: [{ Name: set }], OwnedTags: c.owned_tags ?? [],
+        ActiveEffects: (c.active_effects ?? []).map((e) => ({ EffectClass: e })), ...(c.team !== undefined && { Team: c.team }),
+      };
+    }
+    const effects = Object.fromEntries(((w.effects ?? []) as Entity[]).map((e) => [e.Name, e]));
+    return {
+      game: { entities: [], byType: { attribute_set: sets, gameplay_controller: configs, gameplay_effect: effects } },
+      scene: w.scene as Entity, ...(w.curves && { curves: w.curves }),
+    };
+  }
+  const named = s.pack?.scene;
+  if (named === undefined) return undefined;
+  if (!game) throw new Error(`${s.id}: a pack scenario needs a game`);
+  const scene = typeof named === 'string'
+    ? game.byType.scene?.[named] ?? (() => { throw new ScenarioError('scenario-missing', `${s.id}: no scene named ${JSON.stringify(named)}`); })()
+    : named as Entity;
+  // The README's runner refuses a pack scene that extends another or has a disabled placement.
+  if (scene.Extends !== undefined || (scene.Placements ?? []).some((p: Entity) => p.Enabled === false))
+    throw new ScenarioError('scenario-invalid', `${s.id}: scene ${JSON.stringify(scene.Name)} extends another or has a disabled placement`);
+  const curves = Object.values(game.byType.curve ?? {});
+  return { game, scene, ...(curves.length && { curves }) };
 }
 
 function controllerState(gc: GameplayController): ControllerState {
@@ -130,10 +184,34 @@ export function playCoreScenario(s: CoreScenario, options: PlayOptions = {}): Pl
   if (unsupportedPart(s)) return UNSUPPORTED;
   const step = options.step ?? Infinity;
   const trace = options.trace ?? false;
-  // An inline world's curves are shared by all its controllers (§9.4.2).
-  const group = new ControllerGroup(s.world?.curves ? { curves: s.world.curves } : {});
-  const recorder = trace ? traceRecorder(group) : undefined;
-  const gcs = controllersFor(s, group, options.game);
+  // A scene, and whether the scenario asserts that it is refused (a `scene` check stands alone).
+  const sceneSpec = sceneOf(s, options.game);
+  const refusalChecked = s.expect.some((e) => e.check === 'scene');
+  if (refusalChecked && !sceneSpec) throw new ScenarioError('scenario-invalid', `${s.id}: a scene check needs a scene`);
+  // An inline world's curves are shared by all its controllers (§9.4.2), and so are a pack scene's.
+  const curves = s.world?.curves ?? sceneSpec?.curves;
+  const group = new ControllerGroup(curves ? { curves } : {});
+  const recorder = trace ? traceRecorder(group, sceneSpec) : undefined;
+  const positions = new Map<string, Position>();
+  let world: World | undefined;
+  let gcs: Map<string, GameplayController>;
+  if (sceneSpec) {
+    // The harness owns the instants: one evaluation at load (in createWorld, §18.3 step 4), one per
+    // `evaluate` entry, none else. Load does not flush the group: the t = 0 timeline comes first.
+    const ids = placementIds(sceneSpec.scene);
+    try {
+      world = createWorld(sceneSpec.game, undefined, {
+        scene: sceneSpec.scene, group,
+        onRegion: (r) => recorder?.region(group.controllers[ids.indexOf(r.instance)]!, r.event, r.region),
+      });
+    } catch (e) {
+      if (refusalChecked && e instanceof SceneRefusedError)
+        return { observations: s.expect.map(() => ({ loaded: false })), states: [], events: [] };
+      throw e;
+    }
+    const w = world;
+    gcs = new Map(w.instanceIds.map((id) => [id, w.controller(id)]));
+  } else gcs = controllersFor(s, group, options.game, positions);
   options.onControllers?.(gcs);
   const all = [...gcs.values()];
   const idOf = new Map([...gcs].map(([id, gc]) => [gc, id]));
@@ -163,15 +241,21 @@ export function playCoreScenario(s: CoreScenario, options: PlayOptions = {}): Pl
   };
 
   // Everything the scenario names, before anything is played.
-  const worldEffects = s.world ? new Set(s.world.effects.map((e) => (e as { Name?: unknown } | null)?.Name)) : undefined;
+  const worldEffects = s.world ? new Set((s.world.effects ?? []).map((e) => (e as { Name?: unknown } | null)?.Name)) : undefined;
   for (const e of s.timeline) {
     for (const id of [e.controller, e.target, e.source]) if (id !== undefined) gcOf(id);
-    if (e.activate !== undefined) gcOf(e.controller); else gcOf(e.target);
+    if (e.move !== undefined) {
+      if (gcOf(e.move).anchor === undefined)
+        throw new ScenarioError('scenario-invalid', `${s.id}: move names ${JSON.stringify(e.move)}, which has no position`);
+    } else if (e.evaluate !== undefined) {
+      if (!world) throw new ScenarioError('scenario-invalid', `${s.id}: an evaluate entry needs a scene`);
+    } else if (e.activate !== undefined) gcOf(e.controller); else gcOf(e.target);
     if (e.apply !== undefined && worldEffects && !worldEffects.has(e.apply))
       throw new ScenarioError('scenario-missing', `${s.id}: no effect named ${JSON.stringify(e.apply)}`);
     if (e.activate !== undefined) grantOf(gcOf(e.controller), e.activate);
   }
   for (const e of s.expect) {
+    if (e.check === 'scene') continue;
     if (e.check === 'application' || e.check === 'activation') { indexOf(e.id); continue; }
     const gc = gcOf(e.controller);
     if (e.check === 'state') {
@@ -249,6 +333,20 @@ export function playCoreScenario(s: CoreScenario, options: PlayOptions = {}): Pl
       if (!sameInstant(e.at, t)) return;
       if (wantBefore.has(i)) before.set(i, snapAll());
       const mark = recorder?.events.length ?? 0;
+      if (e.move !== undefined) {
+        // Sets the anchor; nothing else happens until the next evaluation.
+        const to: Position = [e.to![0], e.to![1], e.to![2]];
+        if (world) world.setAnchorPose(e.move, to, [0, 0, 0, 1]); else positions.set(e.move, to);
+        recorder?.moved(gcOf(e.move), t, i);
+        if (wantAfter.has(i)) after.set(i, snapAll());
+        return;
+      }
+      if (e.evaluate !== undefined) {
+        world!.evaluateRegions();
+        recorder?.markAll(i, mark);
+        if (wantAfter.has(i)) after.set(i, snapAll());
+        return;
+      }
       if (e.activate !== undefined) {
         const gc = gcOf(e.controller);
         activations.set(i, gc.tryActivateAbility(grantOf(gc, e.activate), e.target === undefined ? undefined : gcOf(e.target)));
@@ -319,6 +417,7 @@ export function playCoreScenario(s: CoreScenario, options: PlayOptions = {}): Pl
         return { outcome: r.activated ? 'activated' : 'rejected' };
       }
       case 'active': return { active: active.get(j)! };
+      case 'scene': return { loaded: true };
     }
   });
 
@@ -328,23 +427,37 @@ export function playCoreScenario(s: CoreScenario, options: PlayOptions = {}): Pl
   return { observations, states: frames, events, ...(recorder && { trace: recorder.finish(s, idOf) }) };
 }
 
-const generated = (effect: string): boolean =>
-  effect === OWNED_TAGS_EFFECT || effect.startsWith(activationOwnedTagsEffect(''));
+/** The ids a scene's placements get (`InstanceId`, as `createWorld` names them), in order. */
+const placementIds = (scene: Entity): string[] =>
+  ((scene.Placements ?? []) as Entity[]).flatMap((p, i) => (p.Enabled === false ? [] : [p.InstanceId ?? `${p.Controller}#${i}`]));
 
-const traceState = (gc: GameplayController): TraceState => {
-  const { current, base, tags } = controllerState(gc);
-  return { current, base, tags };
-};
+const REGION_TAGS = regionTagsEffect('').slice(0, regionTagsEffect('').indexOf(' ') + 1);
+
+/** The effects generated for owned tags (§9.7), a placement's `StartupTags` and a region's `GrantedTags`. */
+const generated = (effect: string): boolean =>
+  effect === OWNED_TAGS_EFFECT || effect === STARTUP_TAGS_EFFECT || effect.startsWith(REGION_TAGS) ||
+  effect.startsWith(activationOwnedTagsEffect(''));
 
 interface Recorded { gc: GameplayController; event: TraceEvent; states: Map<GameplayController, TraceState> }
 
 /**
  * Records a run trace from the group's events as they are processed: every controller's state after
- * each event. The effects generated for owned tags (§9.7) have no event.
+ * each event. The generated effects have no event. With a scene, a state also has the controller's
+ * `position` and its `regions`, which follow the `entered` and `left` events.
  */
-function traceRecorder(group: ControllerGroup) {
+function traceRecorder(group: ControllerGroup, scene: SceneSpec | undefined) {
   const initial = new Map<GameplayController, TraceState>();
   const events: Recorded[] = [];
+  const declared: string[] = ((scene?.scene.Regions ?? []) as Entity[]).map((r) => r.Name);
+  const members = new Map<GameplayController, Set<string>>();
+  const traceState = (gc: GameplayController): TraceState => {
+    const { current, base, tags } = controllerState(gc);
+    if (!scene) return { current, base, tags };
+    const a = gc.anchor;
+    const inside = members.get(gc);
+    return { current, base, tags, ...(a && { position: [a[0], a[1], a[2]] as Position }),
+      regions: declared.filter((r) => inside?.has(r)) };
+  };
   const push = (gc: GameplayController, event: TraceEvent) =>
     events.push({ gc, event, states: new Map(group.controllers.map((c) => [c, traceState(c)])) });
   group.observer = {
@@ -354,6 +467,21 @@ function traceRecorder(group: ControllerGroup) {
   };
   return {
     events,
+    /** A region entry or exit, after its applications or removals. */
+    region(gc: GameplayController, event: 'entered' | 'left', region: string) {
+      const set = members.get(gc) ?? new Set<string>();
+      members.set(gc, set);
+      if (event === 'entered') set.add(region); else set.delete(region);
+      push(gc, { at: gc.time, event, region });
+    },
+    /** A `move` entry's event, with the new position in its state. */
+    moved(gc: GameplayController, at: number, i: number) {
+      push(gc, { at, event: 'moved', timeline: i });
+    },
+    /** Every event since `from` belongs to timeline entry `i` (an evaluation's entries and exits). */
+    markAll(i: number, from: number) {
+      for (const r of events.slice(from)) r.event.timeline = i;
+    },
     /**
      * Timeline entry `i` directly caused, among the events since `from`: an application, the first
      * event and an execution on application right after it; an activation, every event up to its
@@ -374,7 +502,7 @@ function traceRecorder(group: ControllerGroup) {
     },
     finish(s: CoreScenario, idOf: ReadonlyMap<GameplayController, string>): RunTrace {
       group.observer = undefined;
-      const many = group.controllers.length > 1;
+      const many = group.controllers.length > 1 || scene !== undefined;
       // A controller created after an event has, in that event's states, the state it is created with.
       const statesOf = (m: Map<GameplayController, TraceState>) =>
         Object.fromEntries(group.controllers.map((c) => [idOf.get(c)!, m.get(c) ?? initial.get(c)!]));

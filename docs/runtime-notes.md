@@ -56,8 +56,9 @@ Where the spec leaves room, the runtime does this:
 ## Known limits
 
 - Scene `Extends` is ignored.
+- A scene with an authoring error (an unknown controller, a duplicate `InstanceId` or `PlayerIndex`, an override on an attribute the controller does not register, an unknown region `Shape`, a region `Filter` key other than `RequireTags` and `ExcludeTags`) is not loaded at all (§18.2 rule 11): `createWorld` throws a `SceneRefusedError` before creating any controller.
 - Placements with `Enabled: false` are skipped.
-- `curve` entities in game files are not loaded yet: the pinned `@ugas/spec` does not know them. A `Game` gives no curves to its controllers, so `GradeResult` and the snapshot have no curve refusals.
+- `curve` entities in game files are not loaded yet: the pinned `@ugas/spec` does not know them. A `Game` gives no curves to its controllers, so `GradeResult` and the snapshot have no curve refusals. A host gives a world curves through `createWorld`'s `group` option (`new ControllerGroup({ curves })`); the scenario driver does that for `world.curves`.
 - A binding the runtime cannot honour does not throw: the world is created without it, and it is listed in `refusedBindings()` on the `InputRouter` and in `refusedBindings` in the snapshot, each `{ set, action, input?, code, reason }`. `not-implemented`: a binding with `HoldThreshold`, or a `Custom` modifier or a `ResponseCurve` of type `SCurve` on a `Digital` binding. `data-refused`: a modifier name the game does not define; the loader already reports it as a reference issue, so this only happens in a game loaded past its issues.
 - Rebinding (§11.8), more than one local player (§11.9), `HoldThreshold`, `OnTap`/`OnDoubleTap` and modifiers on axis actions are not implemented. `ActionTags` have no effect.
 - Input is routed once per tick. A tag change made between two ticks is seen before that tick's input calls, whatever the call order.
