@@ -1,5 +1,21 @@
 # @ugas/viewer
 
+## 0.2.0
+
+### Minor Changes
+
+- eaae551: [Added] A replay page (`?replay=1`) that loads a saved grade result from a file, a drop, `?result=<url>` or `window.ugasReplay.load`, and steps through its run trace: events, every controller's state with the changes marked, and the checks with their times. `window.ugasReplay` gives agents the same positions as plain data.
+
+### Patch Changes
+
+- Updated dependencies [468f70c]
+- Updated dependencies [699b0bf]
+- Updated dependencies [435238e]
+- Updated dependencies [aaa9078]
+- Updated dependencies [d603325]
+- Updated dependencies [435238e]
+  - @ugas/runtime@0.2.0
+
 ## 0.1.0
 
 ### Minor Changes
