@@ -121,7 +121,7 @@ describe('GameplayController: AttributeBased', () => {
     expect(gc.activeEffects()).toEqual([]);
   });
 
-  test('a live dependency cycle is refused and the application changes nothing', () => {
+  test('a live dependency cycle is rejected (§9.1 test 4) and the application changes nothing', () => {
     const gc = new GameplayController({
       attributes: [{ Name: 'A', BaseValue: 1 }, { Name: 'B', BaseValue: 1 }],
       effects: [
@@ -130,7 +130,8 @@ describe('GameplayController: AttributeBased', () => {
       ],
     });
     gc.applyEffect('AfromB');
-    expect(() => gc.applyEffect('BfromA')).toThrow(/circular attribute dependency/);
+    expect(gc.applyEffect('BfromA')).toEqual({ outcome: 'rejected', handle: null });
+    expect(gc.events.at(-1)).toMatchObject({ event: 'rejected', effect: 'BfromA' });
     expect(gc.tagCount('T.B')).toBe(0);
     expect([gc.currentValue('A'), gc.currentValue('B')]).toEqual([2, 1]);
   });
