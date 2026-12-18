@@ -1,11 +1,13 @@
 import { useSyncExternalStore } from 'react';
 import type { ViewerPort } from '@ugas/runtime';
+import { cueColor, type CueFeed } from './cues.ts';
 
 const f = (n: number) => n.toFixed(2);
 const v = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2));
 
-export function Hud({ port, game }: { port: ViewerPort; game: string }) {
+export function Hud({ port, feed, game }: { port: ViewerPort; feed: CueFeed; game: string }) {
   const s = useSyncExternalStore((l) => port.subscribe(l), () => port.getSnapshot());
+  const cues = useSyncExternalStore((l) => feed.subscribe(l), () => feed.recent());
   return (
     <div className="hud">
       <h1>{game} / {s.scene}</h1>
@@ -43,6 +45,16 @@ export function Hud({ port, game }: { port: ViewerPort; game: string }) {
           {i.regions.length > 0 && <div className="muted">in {i.regions.join(', ')}</div>}
         </div>
       ))}
+      {cues.length > 0 && (
+        <div className="cues">
+          <div className="muted">cues</div>
+          {cues.map((c, n) => (
+            <div key={n} className="cue">
+              <span style={{ color: cueColor(c.tag) }}>■</span> {c.tag} <span className="muted">{c.type} on {c.instance}{c.source !== null && ` from ${c.source}`} · t {f(c.at)}s</span>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

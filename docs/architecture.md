@@ -15,7 +15,7 @@ Milestone 3. Implemented:
 - Spatial queries and the default team model (§17.1 to §17.3, `src/gc/spatial.ts`). Teams come from the data: the controller configuration's `Team`, replaced by the placement's.
 - Input routing (§11, `src/input.ts`): mappings, action sets, `OnPressed`, `OnReleased` and `WhileHeld`, routing to grants by `InputID`.
 
-Not implemented: cues, asynchronous validation, prediction, persistence, networking, and the §9.5.1 random generator.
+Not implemented: asynchronous validation, prediction, persistence, networking, and the §9.5.1 random generator.
 
 ## Rules
 

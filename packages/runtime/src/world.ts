@@ -4,6 +4,7 @@ import { InputRouter, moveKeys, RawInput, type MoveKeys } from './input.ts';
 import type { ViewerPort } from './port.ts';
 import { containsPoint, type RegionShape } from './region-geometry.ts';
 import {
+  type CueSnapshot,
   freeze,
   type InstanceSnapshot,
   type Quat,
@@ -327,6 +328,19 @@ export function createWorld(game: Game, sceneName?: string): World {
   evaluateRegions();
   group.flush();
 
+  // Cues (§12) are read off the group after the gameplay of a tick is done; nothing reads them back.
+  const idOf = new Map(instances.map((inst) => [inst.gc, inst.id] as const));
+  let pendingCues: CueSnapshot[] = [];
+  let tickCues: CueSnapshot[] = [];
+  function collectCues(): void {
+    tickCues = group.drainCues().map(({ controller, cue }) => ({
+      tag: cue.cue, type: cue.type, instance: idOf.get(controller) ?? '',
+      source: cue.source ? idOf.get(cue.source) ?? null : null, effect: cue.effect, at: cue.at,
+    }));
+    pendingCues.push(...tickCues);
+  }
+  collectCues();
+
   function build(): Snapshot {
     const move = input.move(keys);
     const list: InstanceSnapshot[] = instances.map((inst) => {
@@ -372,6 +386,7 @@ export function createWorld(game: Game, sceneName?: string): World {
       actions: { Move: move },
       actionSets: activeSetsOf(controlledInst).map((s) => s.name),
       refusedBindings: router.refusedBindings().map((r) => ({ ...r })),
+      cues: tickCues.map((c) => ({ ...c })),
     });
   }
 
@@ -401,6 +416,7 @@ export function createWorld(game: Game, sceneName?: string): World {
       processInput();
       evaluateRegions();
       group.flush();
+      collectCues();
       snapshot = null;
       for (const l of [...listeners]) l();
     },
@@ -408,6 +424,11 @@ export function createWorld(game: Game, sceneName?: string): World {
       if (!byId.has(id)) throw new Error(`setAnchorPose: unknown instance "${id}"`);
       anchors.set(id, position, rotation);
       snapshot = null;
+    },
+    drainCues() {
+      const out = pendingCues;
+      pendingCues = [];
+      return out;
     },
     setRawInput(name, value) {
       input.set(name, value);

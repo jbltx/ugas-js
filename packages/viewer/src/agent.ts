@@ -1,10 +1,12 @@
-import { parseScript, runScript, type Snapshot } from '@ugas/runtime';
+import { parseScript, runScript, type CueSnapshot, type Snapshot } from '@ugas/runtime';
 
 export interface UgasHook {
   snapshot(): Snapshot;
   set(input: string, value: number): void;
   /** Resolves once round(seconds * 60) physics ticks have run. */
   advance(seconds: number): Promise<void>;
+  /** The cues (§12) since the last call, in processing order; a `run` observation lists those since the previous one. */
+  drainCues(): CueSnapshot[];
   run(script: unknown): Promise<Record<string, Snapshot>>;
 }
 

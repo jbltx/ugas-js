@@ -30,7 +30,7 @@ Script format, shared by both hosts:
 ] }
 ```
 
-A snapshot has `tick`, `time`, `scene`, `instances[]`, `regions[]`, `spawnPoints[]`, `actions`, `actionSets` (the controlled instance's active action sets, in declaration order) and `refusedBindings` (bindings the runtime left out, each `{ set, action, input?, code, reason }`; `code` is `not-implemented` or `data-refused`; empty with none). Each instance has:
+A snapshot has `tick`, `time`, `scene`, `instances[]`, `regions[]`, `spawnPoints[]`, `actions`, `actionSets` (the controlled instance's active action sets, in declaration order), `refusedBindings` (bindings the runtime left out, each `{ set, action, input?, code, reason }`; `code` is `not-implemented` or `data-refused`; empty with none) and `cues`. In an observation, `cues` lists every Gameplay Cue (§12) since the previous observation, or since the script started, in processing order; each is `{ tag, type, instance, source, effect, at }`: `type` is `Execute` (a burst), `Add` or `Remove` (a looping cue starts or stops), `instance` the one it is on, `source` the instigator or null, `at` the gameplay time. In `window.ugas.snapshot()` it lists the last tick's cues; `window.ugas.drainCues()` returns those since its last call. To check that a hit produced its cue, assert that the observation after it lists the tag on the instance that was hit. Each instance has:
 
 - `id`, `controller`, `team` (string or null), `position`, `rotation`, `controlled`, `intent.velocity`;
 - `attributes`: Current Values;

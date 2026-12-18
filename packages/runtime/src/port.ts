@@ -1,4 +1,4 @@
-import type { Quat, Snapshot, Vec3 } from './snapshot.ts';
+import type { CueSnapshot, Quat, Snapshot, Vec3 } from './snapshot.ts';
 
 /** The only surface a host (viewer, headless) receives. Suits React's useSyncExternalStore. */
 export interface ViewerPort {
@@ -12,4 +12,6 @@ export interface ViewerPort {
   setAnchorPose(id: string, position: Vec3, rotation?: Quat): void;
   /** Seam 2: raw input value, e.g. setRawInput('Key.W', 1). */
   setRawInput(input: string, value: number): void;
+  /** The cues triggered since the last call (or since load), in processing order; presentation only (§12). */
+  drainCues(): CueSnapshot[];
 }

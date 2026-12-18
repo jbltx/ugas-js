@@ -36,6 +36,22 @@ export interface EffectEvent {
   handle: EffectHandle | null;
 }
 
+/**
+ * A Gameplay Cue notification (§12.4): `Execute` a burst, `Add`/`Remove` a looping cue whose count
+ * of active carrying effects on the controller went 0 → 1 / 1 → 0. Presentation only.
+ */
+export type CueType = 'Execute' | 'Add' | 'Remove';
+export interface CueEvent {
+  /** The cue tag (`GameplayCue.*`). */
+  cue: string;
+  type: CueType;
+  /** The effect that triggered it. */
+  effect: string;
+  at: number;
+  /** The instigator of the application, when known; null for a periodic execution or a removal. */
+  source: GameplayController | null;
+}
+
 export interface ApplyResult {
   outcome: Outcome;
   /** The started, queued or merged-into instance; null for Instant and rejected applications. */
@@ -243,6 +259,19 @@ export class ControllerGroup {
   }
 
   private readonly log: { controller: GameplayController; event: EffectEvent }[] = [];
+  private cueLog: { controller: GameplayController; cue: CueEvent }[] = [];
+
+  /** @internal Called by a member for each cue it triggers (§12). Never read by gameplay. */
+  recordCue(controller: GameplayController, cue: CueEvent): void {
+    this.cueLog.push({ controller, cue });
+  }
+
+  /** The cues triggered since the last call, in processing order; the group forgets them (§12). */
+  drainCues(): { controller: GameplayController; cue: CueEvent }[] {
+    const out = this.cueLog;
+    this.cueLog = [];
+    return out;
+  }
 
   /** Every member's effect events, in the one order they were processed in across the group. */
   get events(): readonly { controller: GameplayController; event: EffectEvent }[] {
@@ -616,6 +645,7 @@ export class GameplayController {
       // Every magnitude is evaluated before the write starts (§9.4.2: at the execution).
       this.attributes.write(modifiers.map((m) => this.resolve(m)));
       this.emit('applied', def.name, now, null);
+      this.cues(def, 'Execute', now, source);
       return { outcome: 'applied', handle: null };
     }
 
@@ -652,7 +682,7 @@ export class GameplayController {
       this.emit('queued', def.name, now, inst.handle);
       return { outcome: 'queued', handle: inst.handle };
     }
-    this.start(inst, now);
+    this.start(inst, now, source);
     return { outcome: 'applied', handle: inst.handle };
   }
 
@@ -914,7 +944,7 @@ export class GameplayController {
   }
 
   // ------------------------------------------------------------ internals
-  private start(inst: Instance, now: number): void {
+  private start(inst: Instance, now: number, source: GameplayController | null = null): void {
     const def = inst.def;
     // The cycle was checked at application (§9.4.2); a queued instance's held dependencies
     // become its modifiers.
@@ -927,6 +957,7 @@ export class GameplayController {
     this.active.push(inst);
     for (const t of def.grantedTags) this.tags.add(t);
     this.emit('applied', def.name, now, inst.handle);
+    for (const c of def.cues ?? []) if (this.cueCount(c) === 1) this.cue(c, 'Add', def, now, source);
     if (def.period?.executeOnApplication) this.execute(inst, now);
     this.abilities.settleTagWaits();
   }
@@ -935,6 +966,7 @@ export class GameplayController {
     // A live magnitude is evaluated at each execution (§9.4.2), all before the write starts.
     this.attributes.write(periodicWrites(inst.modifiers).map((m) => this.resolve(m)));
     this.emit('executed', inst.def.name, at, inst.handle);
+    this.cues(inst.def, 'Execute', at, null);
   }
 
   /** When the next scheduled execution is due: `start + n × period`, put on the expiry when it is the same instant. */
@@ -984,6 +1016,7 @@ export class GameplayController {
     this.attributes.removeModifiers(inst.handle);
     for (const t of inst.def.grantedTags) this.tags.remove(t);
     this.emit(kind, inst.def.name, at, inst.handle);
+    for (const c of inst.def.cues ?? []) if (this.cueCount(c) === 0) this.cue(c, 'Remove', inst.def, at, null);
     // RunInSequence: the next queued application starts the instant this one ends.
     const next = this.queue(inst.def.name).shift();
     if (next) this.start(next, at);
@@ -1013,6 +1046,21 @@ export class GameplayController {
     let q = this.queues.get(name);
     if (!q) this.queues.set(name, (q = []));
     return q;
+  }
+
+  /** Active instances on this controller whose effect carries cue tag `cue` (§12.4 reference count). */
+  private cueCount(cue: string): number {
+    let n = 0;
+    for (const i of this.active) if (i.def.cues?.includes(cue)) n++;
+    return n;
+  }
+
+  private cues(def: EffectDefinition, type: CueType, at: number, source: GameplayController | null): void {
+    for (const c of def.cues ?? []) this.cue(c, type, def, at, source);
+  }
+
+  private cue(cue: string, type: CueType, def: EffectDefinition, at: number, source: GameplayController | null): void {
+    this.group.recordCue(this, { cue, type, effect: def.name, at, source });
   }
 
   private emit(event: EffectEventKind, effect: string, at: number, handle: EffectHandle | null): void {

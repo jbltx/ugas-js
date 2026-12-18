@@ -4,9 +4,10 @@ import {
   CapsuleCollider, CuboidCollider, RigidBody, useAfterPhysicsStep, useBeforePhysicsStep, useRapier,
   type RapierRigidBody,
 } from '@react-three/rapier';
-import { Quaternion, Vector3 } from 'three';
+import { Color, Quaternion, Vector3, type Mesh, type MeshBasicMaterial } from 'three';
 import type { InstanceSnapshot, RegionSnapshot, SpawnPointSnapshot, ViewerPort } from '@ugas/runtime';
 import { makeHook } from './agent.ts';
+import { cueColor, type CueFeed } from './cues.ts';
 
 export const DT = 1 / 60;
 const RADIUS = 0.4;
@@ -87,8 +88,92 @@ function SpawnMarker({ s }: { s: SpawnPointSnapshot }) {
   );
 }
 
+const BURSTS = 12;
+const LOOPS = 12;
+/** How long a burst cue shows, in seconds of frame time (one frame counts at most 1/30 s). */
+const BURST_LIFE = 1.2;
+
+/**
+ * The cue convention (§12, docs/conventions.md): a burst (`Execute`) is an expanding ring with a
+ * fading flash on the instance; a looping cue (`Add` to `Remove`) a pulsing ring around it while it
+ * runs. Coloured by a hash of the cue tag. Animated with the frame clock; never touches the runtime.
+ */
+function CueVisuals({ feed, bodies }: { feed: CueFeed; bodies: Bodies }) {
+  const rings = useRef<(Mesh | null)[]>([]);
+  const flashes = useRef<(Mesh | null)[]>([]);
+  const loops = useRef<(Mesh | null)[]>([]);
+  const bursts = useRef<{ instance: string; color: Color; age: number }[]>([]);
+  const seen = useRef(0);
+  const clock = useRef(0);
+  useFrame((_, delta) => {
+    const dt = Math.min(delta, 1 / 30);
+    clock.current += dt;
+    for (const { n, cue } of feed.since(seen.current)) {
+      seen.current = n + 1;
+      if (cue.type === 'Execute') bursts.current.push({ instance: cue.instance, color: new Color(cueColor(cue.tag)), age: 0 });
+    }
+    for (const b of bursts.current) b.age += dt;
+    bursts.current = bursts.current.filter((b) => b.age < BURST_LIFE).slice(-BURSTS);
+    const at = (id: string) => {
+      const t = bodies.get(id)?.translation();
+      return t && new Vector3(t.x, t.y - CENTER, t.z);
+    };
+    for (let k = 0; k < BURSTS; k++) {
+      const ring = rings.current[k], flash = flashes.current[k], b = bursts.current[k];
+      if (!ring || !flash) continue;
+      const p = b && at(b.instance);
+      ring.visible = flash.visible = !!p;
+      if (!b || !p) continue;
+      const u = b.age / BURST_LIFE;
+      ring.position.set(p.x, p.y + 0.05, p.z);
+      ring.scale.setScalar(0.5 + 2 * u);
+      flash.position.set(p.x, p.y + CENTER, p.z);
+      flash.scale.setScalar(1 + 0.5 * u);
+      for (const m of [ring, flash]) {
+        const mat = m.material as MeshBasicMaterial;
+        mat.color.copy(b.color);
+        mat.opacity = (m === flash ? 0.45 : 0.9) * (1 - u);
+      }
+    }
+    const running = [...feed.looping.values()];
+    for (let k = 0; k < LOOPS; k++) {
+      const m = loops.current[k], c = running[k];
+      if (!m) continue;
+      const p = c && at(c.instance);
+      m.visible = !!p;
+      if (!c || !p) continue;
+      m.position.set(p.x, p.y + 0.03, p.z);
+      m.scale.setScalar(1 + 0.15 * Math.sin(clock.current * 6 + k));
+      (m.material as MeshBasicMaterial).color.set(cueColor(c.tag));
+    }
+  });
+  const flat: [number, number, number] = [-Math.PI / 2, 0, 0];
+  return (
+    <>
+      {Array.from({ length: BURSTS }, (_, k) => (
+        <group key={k}>
+          <mesh ref={(m) => { rings.current[k] = m; }} rotation={flat} visible={false}>
+            <ringGeometry args={[0.45, 0.6, 32]} />
+            <meshBasicMaterial transparent depthWrite={false} side={2} />
+          </mesh>
+          <mesh ref={(m) => { flashes.current[k] = m; }} visible={false}>
+            <sphereGeometry args={[RADIUS * 1.6, 16, 12]} />
+            <meshBasicMaterial transparent depthWrite={false} />
+          </mesh>
+        </group>
+      ))}
+      {Array.from({ length: LOOPS }, (_, k) => (
+        <mesh key={k} ref={(m) => { loops.current[k] = m; }} rotation={flat} visible={false}>
+          <ringGeometry args={[0.6, 0.7, 32]} />
+          <meshBasicMaterial transparent opacity={0.8} depthWrite={false} side={2} />
+        </mesh>
+      ))}
+    </>
+  );
+}
+
 /** Ticks the runtime once per physics step, applies intents, reports anchors, drives the camera and the agent hook. */
-function Driver({ port, bodies, paused }: { port: ViewerPort; bodies: Bodies; paused: boolean }) {
+function Driver({ port, feed, bodies, paused }: { port: ViewerPort; feed: CueFeed; bodies: Bodies; paused: boolean }) {
   const { step } = useRapier();
   const waiters = useRef<{ left: number; resolve: () => void }[]>([]);
 
@@ -118,6 +203,7 @@ function Driver({ port, bodies, paused }: { port: ViewerPort; bodies: Bodies; pa
     window.ugas = makeHook({
       snapshot: () => port.getSnapshot(),
       set: (input, value) => port.setRawInput(input, value),
+      drainCues: () => feed.drainForAgent(),
       advance: (seconds) => {
         const n = Math.round(seconds * 60);
         if (n <= 0) return Promise.resolve();
@@ -132,7 +218,7 @@ function Driver({ port, bodies, paused }: { port: ViewerPort; bodies: Bodies; pa
       delete window.ugas;
       window.ugasReady = false;
     };
-  }, [port, step, paused]);
+  }, [port, feed, step, paused]);
 
   const target = useMemo(() => new Vector3(), []);
   const first = useRef(true);
@@ -154,7 +240,7 @@ function Driver({ port, bodies, paused }: { port: ViewerPort; bodies: Bodies; pa
   return null;
 }
 
-export function Scene({ port, paused }: { port: ViewerPort; paused: boolean }) {
+export function Scene({ port, feed, paused }: { port: ViewerPort; feed: CueFeed; paused: boolean }) {
   const bodies = useMemo<Bodies>(() => new Map(), []);
   // Layout is fixed at load; bodies own positions afterwards.
   const [initial] = useState(() => port.getSnapshot());
@@ -173,7 +259,8 @@ export function Scene({ port, paused }: { port: ViewerPort; paused: boolean }) {
       {initial.instances.filter((i) => i.position).map((i) => <Placement key={i.id} inst={i} bodies={bodies} />)}
       {initial.regions.map((r) => <Region key={r.name} r={r} />)}
       {initial.spawnPoints.map((s) => <SpawnMarker key={s.name} s={s} />)}
-      <Driver port={port} bodies={bodies} paused={paused} />
+      <CueVisuals feed={feed} bodies={bodies} />
+      <Driver port={port} feed={feed} bodies={bodies} paused={paused} />
     </>
   );
 }

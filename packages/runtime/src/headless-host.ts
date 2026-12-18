@@ -30,5 +30,8 @@ export function createHeadlessHost(world: World, options?: { step?: number }): P
     snapshot() {
       return world.getSnapshot();
     },
+    drainCues() {
+      return world.drainCues();
+    },
   };
 }
