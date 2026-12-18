@@ -149,6 +149,27 @@ describe('Gameplay Cues (§12)', () => {
     expect(old.cues()).toEqual(['Execute GameplayCue.Burning on a by - (Dot@1)', 'Execute GameplayCue.Burning on a by - (Dot@2)', 'Remove GameplayCue.Burning on a by - (Dot@2.5)']);
   });
 
+  test('activeCues lists the looping cues that are on, with the first-activated instance and the count (§12.4 GetActiveCues)', () => {
+    const { group, a, b } = setup([Hit, Burn('Burn'), Burn('Seq', { ExecutionPolicy: 'RunInSequence' })]);
+    const on = () => a.activeCues().map((c) => `${c.cue} ${c.effect} by ${c.source === b ? 'b' : c.source === a ? 'a' : '-'} @${c.level} x${c.count}`);
+    a.applyEffect('Hit', { source: b });
+    expect(on()).toEqual([]);
+    a.applyEffect('Burn', { source: b, level: 2 });
+    group.advance(1);
+    a.applyEffect('Burn', { source: a });
+    expect(on()).toEqual(['GameplayCue.Burning Burn by b @2 x2']);
+    const saved = a.captureState();
+    group.advance(2.5);
+    expect(on()).toEqual(['GameplayCue.Burning Burn by a @1 x1']);
+    group.advance(1);
+    expect(on()).toEqual([]);
+    a.applyEffect('Seq', { source: b });
+    a.applyEffect('Seq', { source: a });
+    expect(on()).toEqual(['GameplayCue.Burning Seq by b @1 x1']);
+    a.restoreState(saved);
+    expect(on()).toEqual(['GameplayCue.Burning Burn by b @2 x2']);
+  });
+
   test('a RunInMerge re-application fires no cue (§9.6)', () => {
     const { a, cues } = setup([Burn('M', { ExecutionPolicy: 'RunInMerge' })]);
     a.applyEffect('M');

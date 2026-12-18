@@ -41,6 +41,16 @@ export interface EffectEvent {
  * of active carrying effects on the controller went 0 → 1 / 1 → 0. Presentation only.
  */
 export type CueType = 'Execute' | 'Add' | 'Remove';
+/** A looping cue that is on (§12.4 `GetActiveCues`): a `CueEvent` without its type and time, with its count. */
+export interface ActiveCue {
+  cue: string;
+  effect: string;
+  level: number;
+  source: GameplayController | null;
+  /** Running instances on the controller carrying the tag. */
+  count: number;
+}
+
 export interface CueEvent {
   /** The cue tag (`GameplayCue.*`). */
   cue: string;
@@ -275,6 +285,16 @@ export class ControllerGroup {
   /** @internal Called by a member for each cue it triggers (§12). Never read by gameplay. */
   recordCue(controller: GameplayController, cue: CueEvent): void {
     this.cueLog.push({ controller, cue });
+  }
+
+  /** @internal The length of the cue log, to unwind back to (see `unwindCues`). */
+  cueMark(): number {
+    return this.cueLog.length;
+  }
+
+  /** @internal Forgets the cues recorded since `mark`: an unwound prediction leaves none (§13.8.5). */
+  unwindCues(mark: number): void {
+    this.cueLog.length = Math.min(mark, this.cueLog.length);
   }
 
   /** The cues triggered since the last call, in processing order; the group forgets them (§12). */
@@ -1084,6 +1104,15 @@ export class GameplayController {
     let n = 0;
     for (const i of this.active) if (i.def.cues?.includes(cue)) n++;
     return n;
+  }
+
+  /**
+   * The looping cues that are on (§12.4 `GetActiveCues`), in ordinal tag order: each tag with its
+   * count and the context of the first-activated running instance carrying it. A host reads it to
+   * start looping cues from restored state, after a load or a rollback.
+   */
+  activeCues(): ActiveCue[] {
+    return [...this.loopingCues()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([cue, c]) => ({ cue, effect: c.effect, level: c.level, source: c.source, count: c.count }));
   }
 
   /**

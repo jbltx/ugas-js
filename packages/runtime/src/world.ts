@@ -514,6 +514,11 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
       pendingCues = [];
       return out;
     },
+    activeCues() {
+      return instances.flatMap((inst) => inst.gc.activeCues().map((c) => ({
+        tag: c.cue, instance: inst.id, source: c.source ? idOf.get(c.source) ?? null : null, effect: c.effect, level: c.level, count: c.count,
+      })));
+    },
     setRawInput(name, value) {
       input.set(name, value);
       pending.push([name, value]);
