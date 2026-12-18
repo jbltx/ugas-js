@@ -21,8 +21,19 @@ export interface AttributeBasedMagnitude {
   snapshot: boolean;
 }
 
-/** A static number, or an `AttributeBased` magnitude evaluated by the controller. */
-export type Magnitude = number | AttributeBasedMagnitude;
+/**
+ * A `ScalableFloat` that reads a curve (§9.4.2): `Curve(Level)`, or `value × Curve(Level)` when
+ * `value` is given, at the Level of the application (§9.9). Resolved to a number when the
+ * application is made, from the curves of the controller the effect is on.
+ */
+export interface CurveMagnitude {
+  type: 'Curve';
+  curve: string;
+  value?: number;
+}
+
+/** A static number, an `AttributeBased` magnitude, or a curve read at the application's level. */
+export type Magnitude = number | AttributeBasedMagnitude | CurveMagnitude;
 
 export interface EffectModifier {
   attribute: string;
@@ -68,13 +79,16 @@ const EXECUTION_POLICIES = new Set<ExecutionPolicy>(['RunInParallel', 'RunInSequ
 
 const AB_FIELDS = new Set(['Type', 'BackingAttribute', 'Source', 'Coefficient', 'PreMultiplyAdditive', 'PostMultiplyAdditive', 'Snapshot']);
 
+const SF_FIELDS = new Set(['Type', 'Value', 'Curve', 'CurveInput']);
+
 const isObj = (v: unknown): v is Raw => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /**
  * Converts an effect in entity-schema form (or the conformance corpus's simplified form) to an
  * `EffectDefinition`. A `Duration` or `Period` is a number or a `ScalableFloat` with a static
- * `Value`; a `Duration` or a modifier `Magnitude` may also be `AttributeBased` (§9.4.2). Anything this runtime
- * cannot express (curves, `SetByCaller`, `CustomCalculation`, `Executions`, ...) throws, naming
+ * `Value`; a `Duration` or a modifier `Magnitude` may also be `AttributeBased` or a `ScalableFloat`
+ * that reads a `Curve` (§9.4.2); a `Period` reads no curve. Anything this runtime
+ * cannot express (`SetByCaller`, `CustomCalculation`, `Executions`, ...) throws, naming
  * the effect and the field.
  */
 export function normalizeEffect(raw: unknown): EffectDefinition {
@@ -93,12 +107,20 @@ export function normalizeEffect(raw: unknown): EffectDefinition {
     if (typeof v === 'number') return Number.isFinite(v) ? v : fail(field, 'must be finite');
     if (!isObj(v)) return fail(field, `expected a number or a magnitude definition, got ${JSON.stringify(v)}`);
     if (v.Type !== 'ScalableFloat') return fail(field, `magnitude type ${JSON.stringify(v.Type)} is not supported here`, 'not-implemented');
-    if ('Curve' in v) return fail(field, 'a curve is not supported', 'not-implemented');
+    if ('Curve' in v) return fail(field, 'reads no curve (§9.4.2)');
     for (const k of Object.keys(v)) if (k !== 'Type' && k !== 'Value') fail(`${field}.${k}`, 'not supported on a static ScalableFloat', 'not-implemented');
     if (typeof v.Value !== 'number' || !Number.isFinite(v.Value)) return fail(field, 'ScalableFloat needs a finite Value');
     return v.Value;
   };
   const magnitude = (v: unknown, field: string): Magnitude => {
+    if (isObj(v) && v.Type === 'ScalableFloat' && 'Curve' in v) {
+      for (const k of Object.keys(v))
+        if (!SF_FIELDS.has(k)) fail(`${field}.${k}`, 'not supported on a ScalableFloat', 'not-implemented');
+      if ((v.CurveInput ?? 'Level') !== 'Level') fail(`${field}.CurveInput`, `only Level is supported, got ${JSON.stringify(v.CurveInput)}`, 'not-implemented');
+      if (typeof v.Curve !== 'string' || !v.Curve) return fail(`${field}.Curve`, 'must be a curve name');
+      if (v.Value !== undefined && (typeof v.Value !== 'number' || !Number.isFinite(v.Value))) fail(`${field}.Value`, 'must be a finite number');
+      return { type: 'Curve', curve: v.Curve, ...(v.Value !== undefined && { value: v.Value as number }) };
+    }
     if (!isObj(v) || v.Type !== 'AttributeBased') return scalar(v, field);
     for (const k of Object.keys(v))
       if (!AB_FIELDS.has(k)) fail(`${field}.${k}`, 'not a field of an AttributeBased magnitude');

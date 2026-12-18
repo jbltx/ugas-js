@@ -3,7 +3,7 @@
 
 /**
  * - `not-implemented`: the data uses something this runtime does not implement (an `Executions`
- *   field, a curve, an extension task type, ...).
+ *   field, a `CurveInput` other than `Level`, an extension task type, ...).
  * - `data-refused`: valid for the schema, refused by a rule of the specification (a non-Instant
  *   cost, a circular attribute dependency, ...).
  * - `invalid-timeout`: an asynchronous activation request (§8.8.1) whose `TimeoutMs` is not finite and above zero.

@@ -22,7 +22,7 @@ describe('normalizeEffect', () => {
     [{ Executions: [] }, /"E": Executions/],
     [{ Area: {} }, /"E": Area/],
     [{ GrantedAbilities: [] }, /"E": GrantedAbilities/],
-    [{ Modifiers: [{ Attribute: 'H', Operation: 'Add', Magnitude: { Type: 'ScalableFloat', Value: 1, Curve: 'c' } }] }, /Modifiers\[0\]\.Magnitude: a curve/],
+    [{ Modifiers: [{ Attribute: 'H', Operation: 'Add', Magnitude: { Type: 'ScalableFloat', Value: 1, Curve: 'c', CurveInput: 'Time' } }] }, /Modifiers\[0\]\.Magnitude\.CurveInput/],
     [{ DurationPolicy: 'Infinite', Period: { Period: { Type: 'AttributeBased', BackingAttribute: 'H' } } }, /"E": Period\.Period: magnitude type "AttributeBased"/],
     [{ Modifiers: [{ Attribute: 'H', Operation: 'Add', Magnitude: { Type: 'AttributeBased', BackingAttribute: 'H', Curve: 'c' } }] }, /Modifiers\[0\]\.Magnitude\.Curve/],
     [{ Modifiers: [{ Attribute: 'H', Operation: 'Add', Magnitude: { Type: 'SetByCaller', DataTag: 'D' } }] }, /SetByCaller/],
