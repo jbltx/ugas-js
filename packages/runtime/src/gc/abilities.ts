@@ -173,7 +173,12 @@ function normalizeTask(t: unknown, field: string, fail: (field: string, why: str
       allow(['Tasks']);
       const children = params.Tasks;
       if (!Array.isArray(children) || !children.length) return fail(`${at}.Tasks`, 'must be a non-empty list of tasks');
-      return { type, tasks: children.map((c: unknown, i) => normalizeTask(c, `${at}.Tasks[${i}]`, fail)) };
+      const tasks = children.map((c: unknown, i) => normalizeTask(c, `${at}.Tasks[${i}]`, fail));
+      tasks.forEach((c, i) => {
+        if (!WAITS.has(c.type) && c.type !== 'Presentation')
+          fail(`${at}.Tasks[${i}].Type`, `${c.type} is an instantaneous task, not a valid WaitAny child; the ability cannot be granted (§10.7)`);
+      });
+      return { type, tasks };
     }
     default:
       return fail(`${field}.Type`, `extension task type ${JSON.stringify(type)} is not implemented by this runtime; the ability cannot be granted (§10.7)`);
@@ -229,6 +234,8 @@ interface Attempt {
 /** `MatchesTag` between a held (or listed-by-another-ability) tag and a queried one (§7.3). */
 const tagMatches = (held: string, query: string): boolean => held === query || held.startsWith(`${query}.`);
 
+const isCooldownTag = (t: string): boolean => tagAndParents(t)[0] === 'Cooldown';
+
 /** Name of the generated effect granting an ability's `ActivationOwnedTags`; not a legal entity name. */
 export const activationOwnedTagsEffect = (ability: string): string => `<ActivationOwnedTags ${ability}>`;
 
@@ -255,7 +262,33 @@ export class AbilitySystem {
     this.order = order;
   }
 
+  /**
+   * Grants an ability. A `Cooldown` effect that is not durational or grants no `Cooldown.*` tag, or a
+   * `Cost` effect that is not `Instant`, is an authoring error: the grant is refused with the reason (§8.3).
+   */
   grant(def: AbilityDefinition, options: GrantOptions = {}): AbilityHandle {
+    const refuse = (why: string): never => {
+      throw new Error(`ability ${JSON.stringify(def.name)} cannot be granted: ${why} (§8.3)`);
+    };
+    const shape = (role: string, name: string) => {
+      try {
+        return this.owner.effectShape(name);
+      } catch (e) {
+        return refuse(`${role} ${JSON.stringify(name)}: ${(e as Error).message}`);
+      }
+    };
+    if (def.cooldown !== undefined) {
+      const cd = shape('Cooldown', def.cooldown);
+      if (cd.durationPolicy !== 'HasDuration' && cd.durationPolicy !== 'Infinite')
+        refuse(`Cooldown ${JSON.stringify(def.cooldown)} must be durational, not ${JSON.stringify(cd.durationPolicy)}`);
+      if (!cd.grantedTags.some(isCooldownTag))
+        refuse(`Cooldown ${JSON.stringify(def.cooldown)} must grant a Cooldown.* tag`);
+    }
+    if (def.cost !== undefined) {
+      const cost = shape('Cost', def.cost);
+      if (cost.durationPolicy !== 'Instant')
+        refuse(`Cost ${JSON.stringify(def.cost)} must be Instant, not ${JSON.stringify(cost.durationPolicy)}`);
+    }
     const g: Grant = { handle: this.nextHandle++, def, level: options.level ?? 1 };
     if (options.inputId !== undefined) g.inputId = options.inputId;
     this.grants.set(g.handle, g);
@@ -291,7 +324,8 @@ export class AbilitySystem {
     if (def.instancing === 'Single' && this.isActive(handle)) return reject('ConflictingActivation');
     if (!def.activationRequiredTags.every((t) => gc.allTagCount(t) > 0)) return reject('RequiredTags');
     if (def.activationBlockedTags.some((t) => gc.allTagCount(t) > 0)) return reject('BlockedTags');
-    if (this.active.some((o) => o.grant.def.blockAbilitiesWithTags.some((b) => def.abilityTags.some((a) => tagMatches(a, b)))))
+    // Check 5 counts other grants only: a grant never blocks its own attempts (§8.3).
+    if (this.active.some((o) => o.grant !== grant && o.grant.def.blockAbilitiesWithTags.some((b) => def.abilityTags.some((a) => tagMatches(a, b)))))
       return reject('BlockedByAbility');
     const cooldown = def.cooldown === undefined ? undefined : this.cooldownDefinition(def);
     if (cooldown && cooldown.grantedTags.some((t) => gc.allTagCount(t) > 0)) return reject('Cooldown');
@@ -314,8 +348,9 @@ export class AbilitySystem {
         name: activationOwnedTagsEffect(def.name), durationPolicy: 'Infinite', modifiers: [],
         grantedTags: [...def.activationOwnedTags], requiredTags: [], blockedTags: [], executionPolicy: 'RunInParallel', priority: 0,
       }).handle;
+    // Every active attempt of every other matching grant, in activation order (§8.4 step 4).
     for (const other of this.active.slice())
-      if (other !== attempt && other.state === 'active' &&
+      if (other.grant !== grant && other.state === 'active' &&
         def.cancelAbilitiesWithTags.some((c) => other.grant.def.abilityTags.some((a) => tagMatches(a, c))))
         this.end(other, true);
     this.run(attempt);
@@ -446,13 +481,15 @@ export class AbilitySystem {
           w.tagRemoved.push(t.tag);
           return false;
         case 'WaitAny': {
-          let met = false;
-          for (const c of t.tasks) met = add(c) || met;
-          return met;
+          // Declaration order; a child that completes during its own activation completes the
+          // WaitAny, and the children after it are not activated (§10.7).
+          for (const c of t.tasks) if (add(c)) return true;
+          return false;
         }
         case 'Presentation': return true;
         default:
-          throw new Error(`${where}: a WaitAny child of type ${t.type} (not a wait) is not implemented`);
+          // Refused when the ability is read (normalizeTask); reached only by a hand-built definition.
+          throw new Error(`${where}: a WaitAny child of type ${t.type} is an instantaneous task, not a valid child (§10.7)`);
       }
     };
     if (add(task)) return null;
@@ -519,7 +556,7 @@ export class AbilitySystem {
 
   private cooldownDefinition(def: AbilityDefinition): EffectDefinition {
     const cd = this.owner.effectDefinition(def.cooldown!);
-    if (cd.durationPolicy === 'Instant' || !cd.grantedTags.some((t) => tagAndParents(t)[0] === 'Cooldown'))
+    if (cd.durationPolicy === 'Instant' || !cd.grantedTags.some(isCooldownTag))
       throw new Error(`ability ${JSON.stringify(def.name)}: Cooldown ${JSON.stringify(cd.name)} must be durational and grant a Cooldown.* tag (§8.3)`);
     return cd;
   }

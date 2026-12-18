@@ -398,6 +398,22 @@ export class GameplayController {
     return handles.length;
   }
 
+  /**
+   * An effect's `DurationPolicy` and `GrantedTags`, without registering or normalizing it: the
+   * grant-time cost and cooldown check (§8.3) needs only these, and must not fail on a field this
+   * runtime cannot model (such as a `CustomCalculation` duration) until the effect is applied.
+   */
+  effectShape(effect: string): { durationPolicy: unknown; grantedTags: string[] } {
+    const known = this.registry.get(effect);
+    if (known) return { durationPolicy: known.durationPolicy, grantedTags: known.grantedTags };
+    const raw = this.resolveEffect?.(effect);
+    if (raw === undefined || raw === null) throw new Error(`unknown effect ${JSON.stringify(effect)}`);
+    if (isNormalized(raw)) return { durationPolicy: raw.durationPolicy, grantedTags: raw.grantedTags };
+    const r = raw as { DurationPolicy?: unknown; GrantedTags?: unknown };
+    const tags = Array.isArray(r.GrantedTags) ? r.GrantedTags.filter((t): t is string => typeof t === 'string') : [];
+    return { durationPolicy: r.DurationPolicy, grantedTags: tags };
+  }
+
   /** The registered definition of an effect, resolving it on first use. */
   effectDefinition(effect: string): EffectDefinition {
     return this.definition(effect);

@@ -75,11 +75,14 @@ describe('controllerFromConfig: genre packs', () => {
 
   test('effects replace the game\'s own; a startup effect that fails names the entry', () => {
     const game = pack('strategy');
-    expect(() => controllerFromConfig(game, 'GC_Commander', { effects: [] }))
+    // The abilities' cost and cooldown effects are read at grant (§8.3), so they stay resolvable.
+    const own = game.byType.gameplay_effect ?? {};
+    const resolveEffect = (n: string) => (n === 'GE_MineralIncome' ? undefined : own[n]);
+    expect(() => controllerFromConfig(game, 'GC_Commander', { effects: [], resolveEffect }))
       .toThrow(/ActiveEffects\[0\] \(GE_MineralIncome\): unknown effect/);
     const income = { Name: 'GE_MineralIncome', DurationPolicy: 'Infinite', Period: { Period: 1 },
       Modifiers: [{ Attribute: 'Minerals', Operation: 'Add', Magnitude: 1 }] };
-    const gc = controllerFromConfig(game, 'GC_Commander', { effects: [income] });
+    const gc = controllerFromConfig(game, 'GC_Commander', { effects: [income], resolveEffect });
     gc.advance(3);
     expect(gc.baseValue('Minerals')).toBe(56);
   });

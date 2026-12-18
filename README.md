@@ -210,7 +210,8 @@ The runtime throws, naming the field, instead of ignoring what it cannot model (
 
 - effect fields `Executions`, `Area`, `GrantedAbilities`, and any unknown field;
 - a grant of an ability with an extension task type (§10.7) or `AsyncValidation.Required` (§8.8);
-- a cooldown effect that is not durational or grants no `Cooldown.*` tag (§8.3);
+- a grant of an ability whose cooldown effect is not durational or grants no `Cooldown.*` tag, or whose cost effect is not `Instant` (§8.3), with the reason;
+- an ability with an instantaneous core task as a `WaitAny` child (§10.7), when it is read;
 - an `OnTap` or `OnDoubleTap` action on a granted `InputID`, at world creation;
 - magnitude types other than `ScalableFloat` and `AttributeBased` on a modifier, such as `SetByCaller` and `CustomCalculation`;
 - a `ScalableFloat` with a `Curve`, or any field beyond `Value`;
@@ -236,12 +237,8 @@ Where the spec leaves room, the runtime does this:
 - Startup (§18.2): `AttributeOverrides` are applied as Base Values before the configuration's `ActiveEffects`.
 - Everything evaluated at application (§9.4.2: a `Duration`, a `Snapshot` magnitude) is evaluated when the application is made. A queued `RunInSequence` instance keeps those values; only its clocks wait for it to start.
 - Ability `Level` is kept but unused: there is no curve format.
-- A `WaitDelay` of 0 completes at once.
-- A `WaitAny` child must be a wait or a presentation task.
 - Commit tests cost and cooldown before applying either.
-- `CancelAbility` cancels every active attempt of the grant.
-- Ties in spatial queries break by creation order, which is placement order in a scene.
-- An owner without an anchor affects nobody. With `MaxRange` absent or 0, no distance is measured.
+- At grant, only the cost and cooldown effects' `DurationPolicy` and `GrantedTags` are read. The rest of an effect is checked when it is first applied, so a cooldown with a `CustomCalculation` duration is granted and fails at its first Commit. A cost or cooldown effect that cannot be found refuses the grant.
 - Generated effects have names in angle brackets, which no entity can use: `<OwnedTags>`, `<StartupTags>`, `<Region NAME GrantedTags>`.
 
 ## Versions
@@ -264,7 +261,11 @@ All pins live in the `catalog:` of `pnpm-workspace.yaml`, with an override forci
 
 The pin is `@ugas/spec` `1.0.0-draft.17`. Nothing is vendored: the conformance corpora and the arena example come from the installed package. `games/arena/entities/` is a copy of the package's arena example files, unchanged.
 
-Open and not followed yet:
+Followed, merged on spec `main`, not released yet:
 
-- [jbltx/ugas#175](https://github.com/jbltx/ugas/pull/175): a grant never blocks its own attempts, a bad cost or cooldown is refused at grant, `WaitAny` children.
-- [jbltx/ugas#177](https://github.com/jbltx/ugas/pull/177): the GC identifier is creation order, which is what this runtime already does.
+- [jbltx/ugas#175](https://github.com/jbltx/ugas/pull/175): block and cancel tags act on other grants only, a cancel reaches every attempt in activation order, a bad cost or cooldown is refused at grant, a `WaitAny` child can wait and the first to complete at once stops the rest, `WaitDelay` 0 is no wait.
+- [jbltx/ugas#177](https://github.com/jbltx/ugas/pull/177): the GC identifier is creation order. No change was needed: its scenario `E08` passes when run from spec `main`.
+
+Open and not followed:
+
+- [jbltx/ugas#179](https://github.com/jbltx/ugas/pull/179): input and tick time. This runtime would move on two points. A set that becomes active while a bound input is held should trigger nothing until the input is released and pressed again. Several `Inputs` of one `Digital` binding are a chord (all must be on), where this runtime treats them as alternatives.

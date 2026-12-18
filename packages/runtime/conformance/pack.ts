@@ -112,13 +112,13 @@ export function packController(s: CoreScenario, spec: PackSpec = s.pack as unkno
         fail(`${at}: backing attribute ${JSON.stringify(mag.BackingAttribute)} has an attribute-referenced bound`);
     }
 
-  // An ability's cost, cooldown and task effects (series E, "Ability activation") are the pack's
-  // own entities, looked up when first applied: the runtime throws only on what it applies.
+  // An ability's cost, cooldown and task effects are the pack's own entities. The runtime reads the
+  // cost and cooldown's DurationPolicy and GrantedTags when it grants (§8.3), and normalizes an
+  // effect only when it first applies it.
   const effectDocs = game.byType.gameplay_effect ?? {};
-  const activates = s.timeline.some((e) => e.activate !== undefined);
   return controllerFromConfig(game, spec.controller, {
     ...options, ...placement, startupEffects, effects,
-    ...(activates && { resolveEffect: (name: string) => (Object.hasOwn(effectDocs, name) ? effectDocs[name] : undefined) }),
+    resolveEffect: (name: string) => (Object.hasOwn(effectDocs, name) ? effectDocs[name] : undefined),
   });
 }
 

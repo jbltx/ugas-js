@@ -12,6 +12,8 @@ const effects = [
   { Name: 'Tick', DurationPolicy: 'Infinite', Period: { Period: 1 }, Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -1 }] },
   { Name: 'Heal', DurationPolicy: 'Instant', Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: 10 }] },
   { Name: 'Silence', DurationPolicy: 'Infinite', GrantedTags: ['State.Silenced'] },
+  { Name: 'CostOverTime', DurationPolicy: 'HasDuration', Duration: 1, Modifiers: [{ Attribute: 'Mana', Operation: 'Add', Magnitude: -1 }] },
+  { Name: 'InstantCD', DurationPolicy: 'Instant', GrantedTags: ['Cooldown.Ability.A'] },
   { Name: 'NeedsX', DurationPolicy: 'HasDuration', Duration: 1, GrantedTags: ['Cooldown.X'], ApplicationRequiredTags: ['State.X'] },
 ];
 
@@ -95,9 +97,79 @@ describe('§8.3 activation checks, in order', () => {
     expect(gc.tryActivateAbility(h('A')).failed).toBe('Commit');
     expect(gc.currentValue('Mana')).toBe(25);
   });
-  test('a cooldown effect without a Cooldown.* tag is a data error', () => {
-    const { gc, h } = make([A({ Cooldown: 'Buff' })]);
-    expect(() => gc.tryActivateAbility(h('A'))).toThrow(/Cooldown\.\*/);
+  test('5 a grant never blocks its own attempts; Instancing alone decides', () => {
+    const self = { Instancing: 'Multiple', Tags: { AbilityTags: ['Ability.Spell'], BlockAbilitiesWithTags: ['Ability.Spell'] },
+      Tasks: [{ Type: 'WaitDelay', Params: { Duration: 1 } }] };
+    const { gc, h } = make([A(self)]);
+    expect(gc.tryActivateAbility(h('A')).activated).toBe(true);
+    expect(gc.tryActivateAbility(h('A')).activated).toBe(true);
+  });
+  test('5 two grants of one ability are two grants and block each other', () => {
+    const { gc } = make([A({ Tags: { AbilityTags: ['Ability.Spell'], BlockAbilitiesWithTags: ['Ability.Spell'] },
+      Tasks: [{ Type: 'WaitDelay', Params: { Duration: 1 } }] })]);
+    const [g1, g2] = [gc.grantAbility('A'), gc.grantAbility('A')];
+    expect(gc.tryActivateAbility(g1).activated).toBe(true);
+    expect(gc.tryActivateAbility(g2).failed).toBe('BlockedByAbility');
+  });
+});
+
+describe('cancel tags and CancelAbility act on other grants, every attempt (§8.4, §8.6)', () => {
+  const wait = [{ Type: 'WaitDelay', Params: { Duration: 5 } }];
+  test('a Multiple grant whose own AbilityTags match its CancelAbilitiesWithTags keeps its attempts', () => {
+    const { gc, h } = make([A({ Instancing: 'Multiple',
+      Tags: { AbilityTags: ['Ability.Spell'], CancelAbilitiesWithTags: ['Ability.Spell'], ActivationOwnedTags: ['State.Casting'] }, Tasks: wait })]);
+    gc.tryActivateAbility(h('A'));
+    gc.tryActivateAbility(h('A'));
+    expect(gc.tagCount('State.Casting')).toBe(2);
+  });
+  test('two grants of one ability cancel each other: every attempt of the other grant', () => {
+    const { gc } = make([A({ Instancing: 'Multiple',
+      Tags: { AbilityTags: ['Ability.Spell'], CancelAbilitiesWithTags: ['Ability.Spell'], ActivationOwnedTags: ['State.Casting'] }, Tasks: wait })]);
+    const [g1, g2] = [gc.grantAbility('A'), gc.grantAbility('A')];
+    gc.tryActivateAbility(g1);
+    gc.tryActivateAbility(g1);
+    gc.tryActivateAbility(g2);
+    expect([gc.isAbilityActive(g1), gc.isAbilityActive(g2), gc.tagCount('State.Casting')]).toEqual([false, true, 1]);
+  });
+  test('cancel order is activation order across grants', () => {
+    // Each cancelled attempt runs its cleanup task; Mark is removed by the first, Buff by the second.
+    const cleanup = (fx: string) => [...wait, { Type: 'RemoveEffectFromOwner', Params: { EffectClass: fx } }];
+    const { gc, h } = make([
+      { Name: 'P', Tags: { AbilityTags: ['Ability.Spell.P'] }, Tasks: cleanup('Buff') },
+      { Name: 'Q', Instancing: 'Multiple', Tags: { AbilityTags: ['Ability.Spell.Q'] }, Tasks: cleanup('Mark') },
+      { Name: 'C', Tags: { CancelAbilitiesWithTags: ['Ability.Spell'] } },
+    ]);
+    gc.tryActivateAbility(h('Q'));
+    gc.tryActivateAbility(h('P'));
+    gc.tryActivateAbility(h('Q'));
+    const order: string[] = [];
+    const removed = gc.removeEffectsNamed.bind(gc);
+    gc.removeEffectsNamed = (n: string) => { order.push(n); return removed(n); };
+    gc.tryActivateAbility(h('C'));
+    expect(order).toEqual(['Mark', 'Buff', 'Mark']);
+    expect([gc.isAbilityActive(h('P')), gc.isAbilityActive(h('Q'))]).toEqual([false, false]);
+  });
+});
+
+describe('grant refuses a bad cost or cooldown (§8.3)', () => {
+  test('a cooldown without a Cooldown.* tag', () => {
+    const { gc } = make([]);
+    expect(() => gc.grantAbility(normalizeAbility(A({ Cooldown: 'Buff' }))))
+      .toThrow(/ability "A" cannot be granted: Cooldown "Buff" must grant a Cooldown\.\* tag/);
+  });
+  test('an Instant cooldown', () => {
+    expect(() => make([A({ Cooldown: 'InstantCD' })])).toThrow(/Cooldown "InstantCD" must be durational, not "Instant"/);
+  });
+  test('a cost that is not Instant', () => {
+    expect(() => make([A({ Cost: 'CostOverTime' })])).toThrow(/ability "A" cannot be granted: Cost "CostOverTime" must be Instant, not "HasDuration"/);
+  });
+  test('an unknown cost or cooldown effect', () => {
+    expect(() => make([A({ Cost: 'Nope' })])).toThrow(/Cost "Nope": unknown effect/);
+  });
+  test('a refused grant leaves no grant', () => {
+    const { gc } = make([]);
+    expect(() => gc.grantAbility(normalizeAbility(A({ Cost: 'CostOverTime' })))).toThrow();
+    expect(gc.grantedAbilities()).toEqual([]);
   });
 });
 
@@ -203,6 +275,31 @@ describe('tasks', () => {
     gc.tryActivateAbility(h('A'));
     gc.advance(2);
     expect(gc.isAbilityActive(h('A'))).toBe(false);
+  });
+  test('WaitAny: children in declaration order; one that completes at once stops the rest', () => {
+    // WaitTagAdded completes during its own activation (the tag is held); the WaitGameplayEvent
+    // after it is never activated, so the WaitAny completes then and there.
+    const { gc, h } = make([A({ Tasks: [{ Type: 'WaitAny', Params: { Tasks: [
+      { Type: 'WaitDelay', Params: { Duration: 5 } },
+      { Type: 'WaitTagAdded', Params: { Tag: 'State.Alive' } },
+      { Type: 'WaitInputRelease', Params: { InputID: 'Jump' } },
+    ] } }, { Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Mark' } }] })]);
+    gc.setInputHeld('Jump', true);
+    gc.tryActivateAbility(h('A'));
+    expect(gc.isAbilityActive(h('A'))).toBe(false);
+    expect(gc.tagCount('State.Marked')).toBe(1);
+  });
+  test('WaitDelay 0 is no wait, also as a WaitAny child', () => {
+    const { gc, h } = make([A({ Tasks: [{ Type: 'WaitAny', Params: { Tasks: [
+      { Type: 'WaitGameplayEvent', Params: { EventTag: 'Event.X' } }, { Type: 'WaitDelay', Params: { Duration: 0 } },
+    ] } }] })]);
+    gc.tryActivateAbility(h('A'));
+    expect(gc.isAbilityActive(h('A'))).toBe(false);
+  });
+  test('an instantaneous task as a WaitAny child is refused when the ability is read', () => {
+    expect(() => normalizeAbility({ Name: 'X', Tasks: [{ Type: 'WaitAny', Params: { Tasks: [
+      { Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Buff' } }, { Type: 'WaitDelay', Params: { Duration: 1 } },
+    ] } }] })).toThrow(/Tasks\[0\]\.Params\.Tasks\[0\]\.Type: ApplyEffectToOwner is an instantaneous task, not a valid WaitAny child/);
   });
   test('presentation tasks complete at once; RemoveEffectFromOwner removes every instance', () => {
     const { gc, h } = make([A({ Tasks: [{ Type: 'PlayMontageAndWait', Params: {} }, { Type: 'RemoveEffectFromOwner', Params: { EffectClass: 'Buff' } }] })]);
