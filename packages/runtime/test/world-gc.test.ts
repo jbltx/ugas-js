@@ -210,7 +210,7 @@ test('world.activeCues lists the looping cues that are on, by instance id (§12.
   const w = createWorld(loadGame(files).game);
   expect(w.activeCues()).toEqual([]);
   move(w, 'g', [0, 0, 0]);
-  expect(w.activeCues()).toEqual([{ tag: 'GameplayCue.Burning', instance: 'g', source: null, effect: 'Burning', level: 1, count: 1 }]);
+  expect(w.activeCues()).toEqual([{ tag: 'GameplayCue.Burning', type: 'Add', instance: 'g', source: null, effect: 'Burning', level: 1, at: w.getSnapshot().time, count: 1 }]);
   move(w, 'g', [100, 0, 0]);
   expect(w.activeCues()).toEqual([]);
 });
