@@ -37,6 +37,8 @@ export interface EffectInstanceState {
   expireAt?: number;
   /** Ordering key in the group's one sequence; -1 for a queued instance. */
   order: number;
+  /** The instigator's id in the group (§9.9); absent or null when the instance has none. */
+  source?: number | null;
   modifiers: ModifierState[];
 }
 

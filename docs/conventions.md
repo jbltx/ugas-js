@@ -30,7 +30,7 @@ In the arena, the left mouse button casts the fireball (action `Fire`).
 The viewer and runtime apply these without any authoring.
 
 - **Visuals by primitive.** Each placement is a capsule with feet at `Position`, coloured from its controller name. Regions are translucent spheres, boxes or capsules with no collider. Spawn points are small rings. The ground is a fixed plane at y = 0.
-- **Cues (§12).** The viewer shows every cue on the instance it is on, coloured by a hash of its tag: a burst (`Execute`) is a ring that expands on the ground with a fading flash around the capsule, for about a second; a looping cue (`Add` until `Remove`) is a pulsing ring at the feet. The HUD lists the last six cues with their tag, type, instance, source and time. No cue asset is needed; nothing in the data picks a visual.
+- **Cues (§12).** The viewer shows every cue on the instance it is on, coloured by a hash of its tag: a burst (`Execute`) is a ring that expands on the ground with a fading flash around the capsule, for about a second; a looping cue (`Add` until `Remove`) is a pulsing ring at the feet. The HUD lists the last six cues with their tag, type, instance, source, level and time. No cue asset is needed; nothing in the data picks a visual.
 - **Physics.** Rapier runs in the viewer at 1/60 s. Placements are dynamic bodies with locked rotation. After each step the viewer reports every body pose as an anchor.
 - **Mover.**
   - The controlled instance is the enabled placement with `PlayerIndex: 0` (§11.9, §18.2). There is one local player. A scene without such a placement has no controlled instance and receives no input. A placement with another `PlayerIndex` receives no input. Two enabled placements with one `PlayerIndex` are refused at load.

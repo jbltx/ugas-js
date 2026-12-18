@@ -47,8 +47,14 @@ export interface CueEvent {
   type: CueType;
   /** The effect that triggered it. */
   effect: string;
+  /** The `Level` of the effect instance that caused it (§9.9). */
+  level: number;
   at: number;
-  /** The instigator of the application, when known; null for a periodic execution or a removal. */
+  /**
+   * The instigator of the effect instance that caused it (§12.4 Context): the application, the
+   * periodic execution, the start of a queued instance; for `Remove`, the instance whose end took
+   * the count to 0. Null when the instance has none (a region's application, §17.4).
+   */
   source: GameplayController | null;
 }
 
@@ -62,9 +68,10 @@ export interface ApplyOptions {
   /**
    * The instigator (§9.9 `InstigatorGC`): the controller an `AttributeBased` magnitude with
    * `Source: Source` reads (§9.4.2). Default: the target itself, as for a self-applied effect or
-   * one without an instigator (a region's, §17.4). Its clock must be at the target's time.
+   * one without an instigator. `null`: the application has no instigator (a region's, §17.4); a
+   * `Source: Source` magnitude then reads the target. Its clock must be at the target's time.
    */
-  source?: GameplayController;
+  source?: GameplayController | null;
   /**
    * The application's `Level` (§9.9), an integer of at least 1 that a curve reads (§9.4.2).
    * Default 1.
@@ -321,6 +328,8 @@ interface Instance {
   order: number;
   /** The `Level` of its application, replaced by a `RunInMerge` re-application (§9.6, §9.9). */
   level: number;
+  /** The instigator of its application (§9.9), replaced by a `RunInMerge` re-application; null when none. */
+  source: GameplayController | null;
   expireAt?: number;
   /** A HasDuration instance's duration, evaluated when it was applied; its clock starts when it starts. */
   duration?: number;
@@ -525,6 +534,8 @@ export class GameplayController {
       state: i.state as 'active' | 'queued', level: i.level, start: i.start, ticks: i.ticks,
       ...(i.duration !== undefined && { duration: i.duration }), ...(i.expireAt !== undefined && { expireAt: i.expireAt }),
       order: i.order,
+      // An instigator outside the group is gone: the instance has none (§12.4).
+      ...(i.source && { source: members.includes(i.source) ? members.indexOf(i.source) : null }),
       modifiers: i.modifiers.map((m) => ({
         attribute: m.attribute, operation: m.operation, magnitude: m.magnitude,
         ...(m.channel !== undefined && { channel: m.channel }),
@@ -578,6 +589,8 @@ export class GameplayController {
       });
       return {
         handle: e.handle, def, state: e.state, start: e.start, order: e.order, level: e.level, ticks: e.ticks, modifiers,
+        // A checkpoint without `source` (none, or one older than the field) restores no instigator.
+        source: typeof e.source === 'number' ? member(e.source) : null,
         ...(e.duration !== undefined && { duration: e.duration }), ...(e.expireAt !== undefined && { expireAt: e.expireAt }),
       };
     });
@@ -625,7 +638,8 @@ export class GameplayController {
   applyEffect(effect: string | EffectDefinition, options: ApplyOptions = {}): ApplyResult {
     const def = this.definition(effect);
     const now = this.now;
-    const source = options.source ?? this;
+    const instigator = options.source === undefined ? this : options.source;
+    const source = instigator ?? this;
     const level = levelOf(options.level);
     if (this.speculation && def.authoritativeOnly) return this.reject(def, now);
     if (!sameInstant(source.now, now))
@@ -645,7 +659,7 @@ export class GameplayController {
       // Every magnitude is evaluated before the write starts (§9.4.2: at the execution).
       this.attributes.write(modifiers.map((m) => this.resolve(m)));
       this.emit('applied', def.name, now, null);
-      this.cues(def, 'Execute', now, source);
+      this.cues(def, 'Execute', now, level, instigator);
       return { outcome: 'applied', handle: null };
     }
 
@@ -666,6 +680,7 @@ export class GameplayController {
       // evaluated again from its context (a Snapshot captured again, a live one bound to its
       // source), in place: the merge does not make the instance the last applied (§9.6, §9.4.2).
       inst.level = level;
+      inst.source = instigator;
       inst.modifiers = modifiers;
       this.attributes.replaceMagnitudes(inst.handle, def.period ? modifiers.filter((m) => m.operation === 'Multiply') : modifiers);
       this.emit('merged', def.name, now, inst.handle);
@@ -674,7 +689,7 @@ export class GameplayController {
     if (def.maxInstances !== undefined && running.length + queue.length >= def.maxInstances)
       return this.reject(def, now);
 
-    const inst: Instance = { handle: this.nextHandle++, def, state: 'queued', start: now, order: -1, level, ticks: 0, duration, modifiers };
+    const inst: Instance = { handle: this.nextHandle++, def, state: 'queued', start: now, order: -1, level, source: instigator, ticks: 0, duration, modifiers };
     this.instances.set(inst.handle, inst);
     if (def.executionPolicy === 'RunInSequence' && running.length) {
       queue.push(inst);
@@ -682,7 +697,7 @@ export class GameplayController {
       this.emit('queued', def.name, now, inst.handle);
       return { outcome: 'queued', handle: inst.handle };
     }
-    this.start(inst, now, source);
+    this.start(inst, now);
     return { outcome: 'applied', handle: inst.handle };
   }
 
@@ -944,7 +959,7 @@ export class GameplayController {
   }
 
   // ------------------------------------------------------------ internals
-  private start(inst: Instance, now: number, source: GameplayController | null = null): void {
+  private start(inst: Instance, now: number): void {
     const def = inst.def;
     // The cycle was checked at application (§9.4.2); a queued instance's held dependencies
     // become its modifiers.
@@ -957,7 +972,7 @@ export class GameplayController {
     this.active.push(inst);
     for (const t of def.grantedTags) this.tags.add(t);
     this.emit('applied', def.name, now, inst.handle);
-    for (const c of def.cues ?? []) if (this.cueCount(c) === 1) this.cue(c, 'Add', def, now, source);
+    for (const c of def.cues ?? []) if (this.cueCount(c) === 1) this.cue(c, 'Add', def, now, inst.level, inst.source);
     if (def.period?.executeOnApplication) this.execute(inst, now);
     this.abilities.settleTagWaits();
   }
@@ -966,7 +981,7 @@ export class GameplayController {
     // A live magnitude is evaluated at each execution (§9.4.2), all before the write starts.
     this.attributes.write(periodicWrites(inst.modifiers).map((m) => this.resolve(m)));
     this.emit('executed', inst.def.name, at, inst.handle);
-    this.cues(inst.def, 'Execute', at, null);
+    this.cues(inst.def, 'Execute', at, inst.level, inst.source);
   }
 
   /** When the next scheduled execution is due: `start + n × period`, put on the expiry when it is the same instant. */
@@ -1016,7 +1031,7 @@ export class GameplayController {
     this.attributes.removeModifiers(inst.handle);
     for (const t of inst.def.grantedTags) this.tags.remove(t);
     this.emit(kind, inst.def.name, at, inst.handle);
-    for (const c of inst.def.cues ?? []) if (this.cueCount(c) === 0) this.cue(c, 'Remove', inst.def, at, null);
+    for (const c of inst.def.cues ?? []) if (this.cueCount(c) === 0) this.cue(c, 'Remove', inst.def, at, inst.level, inst.source);
     // RunInSequence: the next queued application starts the instant this one ends.
     const next = this.queue(inst.def.name).shift();
     if (next) this.start(next, at);
@@ -1055,12 +1070,12 @@ export class GameplayController {
     return n;
   }
 
-  private cues(def: EffectDefinition, type: CueType, at: number, source: GameplayController | null): void {
-    for (const c of def.cues ?? []) this.cue(c, type, def, at, source);
+  private cues(def: EffectDefinition, type: CueType, at: number, level: number, source: GameplayController | null): void {
+    for (const c of def.cues ?? []) this.cue(c, type, def, at, level, source);
   }
 
-  private cue(cue: string, type: CueType, def: EffectDefinition, at: number, source: GameplayController | null): void {
-    this.group.recordCue(this, { cue, type, effect: def.name, at, source });
+  private cue(cue: string, type: CueType, def: EffectDefinition, at: number, level: number, source: GameplayController | null): void {
+    this.group.recordCue(this, { cue, type, effect: def.name, level, at, source });
   }
 
   private emit(event: EffectEventKind, effect: string, at: number, handle: EffectHandle | null): void {

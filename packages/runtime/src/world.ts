@@ -371,7 +371,7 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
           const apply = (effect: string | EffectDefinition) => {
             let result;
             try {
-              result = inst.gc.applyEffect(effect);
+              result = inst.gc.applyEffect(effect, { source: null }); // a region has no instigator (§12.4, §17.4)
             } catch (e) {
               const n = typeof effect === 'string' ? effect : effect.name;
               throw new Error(`Region "${region.name}" applying ${n} to "${inst.id}": ${e instanceof Error ? e.message : String(e)}`);
@@ -407,7 +407,7 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
   function collectCues(): void {
     tickCues = group.drainCues().map(({ controller, cue }) => ({
       tag: cue.cue, type: cue.type, instance: idOf.get(controller) ?? '',
-      source: cue.source ? idOf.get(cue.source) ?? null : null, effect: cue.effect, at: cue.at,
+      source: cue.source ? idOf.get(cue.source) ?? null : null, effect: cue.effect, level: cue.level, at: cue.at,
     }));
     pendingCues.push(...tickCues);
   }

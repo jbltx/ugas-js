@@ -191,3 +191,14 @@ test('a region effect on an attribute the instance lacks is skipped; the advance
   move(w, 'g', [100, 0, 0]);
   expect([gc.tagCount('Zone.Hazard.Fire'), gc.tagCount('State.Debuff.Burning'), gc.currentValue('AttackPower')]).toEqual([0, 0, attack]);
 });
+
+test('a region\'s application has no instigator: its cues carry source null (§12.4, §17.4)', () => {
+  const files = arenaFiles().filter((f) => f.path !== 'arena_scene.yaml');
+  files.push({ path: 'scene.yaml', text: `$schema: ${S}/scene.json\nName: Test\nPlacements:\n  - Controller: Goblin\n    InstanceId: g\n    Position: [100, 0, 0]\nRegions:\n  - Name: Fire\n    Shape: Sphere\n    Origin: [0, 0, 0]\n    Radius: 2\n    AppliedEffects: [Burning]\n` });
+  files.push({ path: 'effects.yaml', text: effect('Name: Burning\nDurationPolicy: Infinite\nGameplayCues: [GameplayCue.Burning]\n') });
+  const w = createWorld(loadGame(files).game);
+  w.drainCues();
+  move(w, 'g', [0, 0, 0]);
+  move(w, 'g', [100, 0, 0]);
+  expect(w.drainCues().map((c) => [c.type, c.instance, c.source, c.level])).toEqual([['Add', 'g', null, 1], ['Remove', 'g', null, 1]]);
+});
