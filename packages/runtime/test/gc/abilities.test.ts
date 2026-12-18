@@ -107,7 +107,7 @@ describe('§8.3 activation checks, in order', () => {
   test('5 two grants of one ability are two grants and block each other', () => {
     const { gc } = make([A({ Tags: { AbilityTags: ['Ability.Spell'], BlockAbilitiesWithTags: ['Ability.Spell'] },
       Tasks: [{ Type: 'WaitDelay', Params: { Duration: 1 } }] })]);
-    const [g1, g2] = [gc.grantAbility('A'), gc.grantAbility('A')];
+    const [g1, g2] = [gc.grantAbility('A')!, gc.grantAbility('A')!];
     expect(gc.tryActivateAbility(g1).activated).toBe(true);
     expect(gc.tryActivateAbility(g2).failed).toBe('BlockedByAbility');
   });
@@ -125,7 +125,7 @@ describe('cancel tags and CancelAbility act on other grants, every attempt (§8.
   test('two grants of one ability cancel each other: every attempt of the other grant', () => {
     const { gc } = make([A({ Instancing: 'Multiple',
       Tags: { AbilityTags: ['Ability.Spell'], CancelAbilitiesWithTags: ['Ability.Spell'], ActivationOwnedTags: ['State.Casting'] }, Tasks: wait })]);
-    const [g1, g2] = [gc.grantAbility('A'), gc.grantAbility('A')];
+    const [g1, g2] = [gc.grantAbility('A')!, gc.grantAbility('A')!];
     gc.tryActivateAbility(g1);
     gc.tryActivateAbility(g1);
     gc.tryActivateAbility(g2);
@@ -151,25 +151,53 @@ describe('cancel tags and CancelAbility act on other grants, every attempt (§8.
   });
 });
 
-describe('grant refuses a bad cost or cooldown (§8.3)', () => {
-  test('a cooldown without a Cooldown.* tag', () => {
+describe('grant refuses a bad cost or cooldown (§8.3, §4.3)', () => {
+  const refusal = (over: Record<string, unknown>) => {
     const { gc } = make([]);
-    expect(() => gc.grantAbility(normalizeAbility(A({ Cooldown: 'Buff' }))))
-      .toThrow(/ability "A" cannot be granted: Cooldown "Buff" must grant a Cooldown\.\* tag/);
+    const handle = gc.grantAbility(normalizeAbility(A(over)));
+    return { gc, handle, refused: gc.refusedGrants() };
+  };
+  test('a cooldown without a Cooldown.* tag', () => {
+    const { handle, refused } = refusal({ Cooldown: 'Buff' });
+    expect(handle).toBeNull();
+    expect(refused).toEqual([{ ability: 'A', code: 'data-refused', reason: expect.stringMatching(/ability "A" cannot be granted: Cooldown "Buff" must grant a Cooldown\.\* tag/) }]);
   });
   test('an Instant cooldown', () => {
-    expect(() => make([A({ Cooldown: 'InstantCD' })])).toThrow(/Cooldown "InstantCD" must be durational, not "Instant"/);
+    expect(refusal({ Cooldown: 'InstantCD' }).refused[0]!.reason).toMatch(/Cooldown "InstantCD" must be durational, not "Instant"/);
   });
   test('a cost that is not Instant', () => {
-    expect(() => make([A({ Cost: 'CostOverTime' })])).toThrow(/ability "A" cannot be granted: Cost "CostOverTime" must be Instant, not "HasDuration"/);
+    expect(refusal({ Cost: 'CostOverTime' }).refused[0]!.reason).toMatch(/ability "A" cannot be granted: Cost "CostOverTime" must be Instant, not "HasDuration"/);
   });
-  test('an unknown cost or cooldown effect', () => {
-    expect(() => make([A({ Cost: 'Nope' })])).toThrow(/Cost "Nope": unknown effect/);
+  test('an unknown cost or cooldown effect is a data refusal', () => {
+    expect(refusal({ Cost: 'Nope' }).refused).toEqual([{ ability: 'A', code: 'data-refused', reason: expect.stringMatching(/Cost "Nope": unknown effect/) }]);
   });
-  test('a refused grant leaves no grant', () => {
-    const { gc } = make([]);
-    expect(() => gc.grantAbility(normalizeAbility(A({ Cost: 'CostOverTime' })))).toThrow();
+  test('a refused grant leaves no grant, and its invalid handle fails Granted', () => {
+    const { gc, handle } = refusal({ Cost: 'CostOverTime' });
     expect(gc.grantedAbilities()).toEqual([]);
+    expect(gc.tryActivateAbility(handle)).toEqual({ activated: false, failed: 'Granted' });
+  });
+});
+
+describe('a refused grant does not stop the controller (§4.3)', () => {
+  test('one refused and one valid grant: the valid one activates, the refused one is listed', () => {
+    const { gc, h } = make([A({ Tasks: [{ Type: 'Teleport' }] }), { Name: 'B', Cost: 'Cost10' }]);
+    expect(h('A')).toBeNull();
+    expect(gc.grantedAbilities().map((g) => g.ability)).toEqual(['B']);
+    expect(gc.refusedGrants()).toEqual([{ ability: 'A', code: 'not-implemented', reason: expect.stringMatching(/Tasks\[0\]\.Type: extension/) }]);
+    expect(gc.tryActivateAbility(h('B')).activated).toBe(true);
+    expect(gc.currentValue('Mana')).toBe(15);
+  });
+  test('a later grantAbility of a refused ability returns null and changes nothing', () => {
+    const { gc } = make([{ Name: 'B' }, A({ AsyncValidation: { Required: true } })]);
+    const before = { grants: gc.grantedAbilities(), effects: gc.activeEffects(), mana: gc.currentValue('Mana') };
+    expect(gc.grantAbility('A')).toBeNull();
+    expect({ grants: gc.grantedAbilities(), effects: gc.activeEffects(), mana: gc.currentValue('Mana') }).toEqual(before);
+    expect(gc.refusedGrants().map((r) => [r.ability, r.code])).toEqual([['A', 'not-implemented'], ['A', 'not-implemented']]);
+  });
+  test('an ability nothing defines is refused, not thrown', () => {
+    const { gc } = make([]);
+    expect(gc.grantAbility('Ghost')).toBeNull();
+    expect(gc.refusedGrants()).toEqual([{ ability: 'Ghost', code: 'data-refused', reason: 'unknown ability "Ghost"' }]);
   });
 });
 

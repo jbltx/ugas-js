@@ -50,6 +50,12 @@ export interface GradeResult {
   observations: object[] | null;
   checks: GradeCheck[];
   states: { at: number; controllers: Record<string, ControllerState> }[];
+  /**
+   * Grants the runtime refused while creating the scenario's controllers (§4.3), in controller then
+   * configuration order; `controller` is the scenario's id for it (`''` for a single controller).
+   * Always present, empty when none.
+   */
+  refusedGrants: RefusedGrantRecord[];
   events: { at: number; controller: string; effect: string; event: string }[];
   replay: {
     format: 'ugas-js/grade@1';
@@ -59,6 +65,8 @@ export interface GradeResult {
   };
   runtime: RuntimeInfo;
 }
+
+export interface RefusedGrantRecord { controller: string; ability: string; code: string; reason: string }
 
 export interface RuntimeInfo { name: '@ugas/runtime'; version: string; spec: string }
 
@@ -108,13 +116,14 @@ export function gradeWith(game: Game, scenario: unknown, options: GradeOptions, 
     runtime: runtimeInfo(),
   };
 
+  let refusedGrants: RefusedGrantRecord[] = [];
   const stop = (status: 'unsupported' | 'error', error: GradeError): GradeResult => ({
     scenario: id, status, error, pass: false, observations: null,
     checks: expect.map((e, index) => ({
       index, check: isObj(e) && typeof e.check === 'string' ? e.check : '', pass: false,
       expected: isObj(e) ? expectedValue(e as unknown as CoreExpectation) : {}, observed: null, diffs: [],
     })),
-    states: [], events: [], ...base,
+    states: [], refusedGrants, events: [], ...base,
   });
 
   const inline = isObj(scenario) && scenario.world !== undefined && scenario.pack === undefined;
@@ -134,7 +143,12 @@ export function gradeWith(game: Game, scenario: unknown, options: GradeOptions, 
 
   let play;
   try {
-    play = playCoreScenario(s, { game, ...(step !== undefined && { step }), trace });
+    play = playCoreScenario(s, {
+      game, ...(step !== undefined && { step }), trace,
+      onControllers: (gcs) => {
+        refusedGrants = [...gcs].flatMap(([controller, gc]) => gc.refusedGrants().map((r) => ({ controller, ...r })));
+      },
+    });
   } catch (e) {
     if (e instanceof ScenarioError) return stop('error', { stage: 'scenario', code: e.code, message: e.message });
     const code = errorCode(e);
@@ -151,6 +165,6 @@ export function gradeWith(game: Game, scenario: unknown, options: GradeOptions, 
   });
   return {
     scenario: id, status: 'graded', pass: checks.every((c) => c.pass), observations: play.observations, checks,
-    states: play.states, events: play.events, ...base,
+    states: play.states, refusedGrants, events: play.events, ...base,
   };
 }

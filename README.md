@@ -77,7 +77,11 @@ The viewer and runtime apply these without any authoring.
   - Action sets are active by the tags of the controlled instance (§11.3).
   - An action edge activates the controlled instance's grants whose `InputID` equals the action `Name`.
   - No target is supplied, so tasks that need one pick the nearest.
-  - Raw input set between two ticks is processed at the next tick, in call order.
+  - Raw input set between two ticks is processed at the next tick, in call order, before the events due at it (§11.10).
+  - Several bindings of one action are alternatives. Several `Inputs` of one `Digital` binding are a chord: all must be on. An axis binding is on when one of its inputs is.
+  - `WhileHeld` triggers when the action turns on, then once at each later tick while it stays on.
+  - A set that becomes active while a bound input is held keeps the action off until the next press. A set that stops being active turns its actions off without `OnReleased`, unless another active set still provides them.
+  - Two active sets of equal `Priority` with one action: the set whose `Name` comes first in ordinal order wins.
 - **Key names** (`packages/viewer/src/keys.ts`, from `KeyboardEvent.code`). Both name key positions on a US QWERTY layout:
   - Used by the pinned spec's examples and genre packs: `Key.<Letter>` (`Key.W`), the digit row as `Key.0`..`Key.9`, `Key.Space`, `Key.LeftShift`, `Key.Escape`.
   - The rest follows the §11.4 keyboard catalogue ([jbltx/ugas#162](https://github.com/jbltx/ugas/pull/162)): `Key.F1`..`Key.F12`, `Key.Enter`, `Key.Tab`, `Key.Backspace`, `Key.Delete`, `Key.Insert`, `Key.Home`, `Key.End`, `Key.PageUp`, `Key.PageDown`, `Key.CapsLock`, Left/Right `Shift`, `Ctrl`, `Alt`, `Meta` (`Key.LeftCtrl`), `Key.UpArrow` and the other arrows, `Key.Minus`, `Key.Equals`, `Key.LeftBracket`, `Key.RightBracket`, `Key.Backslash`, `Key.Semicolon`, `Key.Quote`, `Key.Comma`, `Key.Period`, `Key.Slash`, `Key.Backquote`, `Key.Numpad0`..`Key.Numpad9`, `Key.NumpadAdd`, `Key.NumpadSubtract`, `Key.NumpadMultiply`, `Key.NumpadDivide`, `Key.NumpadDecimal`, `Key.NumpadEnter`.
@@ -119,7 +123,8 @@ A snapshot has `tick`, `time`, `scene`, `instances[]`, `regions[]`, `spawnPoints
 - `tags`: the tags the controller holds;
 - `effects`: active effect names, in application order;
 - `regions`: names of the scene regions it is inside;
-- `abilities`: granted abilities in grant order, each `{ ability, level, inputId?, active }`.
+- `abilities`: granted abilities in grant order, each `{ ability, level, inputId?, active }`;
+- `refusedAbilities`: grants the runtime refused (§4.3), each `{ ability, code, reason }`. `code` is `not-implemented` or `data-refused`.
 
 Assert on gameplay state (`attributes`, `tags`, `effects`, `regions`), not on positions. Positions differ between hosts and, in the browser, by a few hundredths.
 
@@ -232,6 +237,7 @@ The result:
 - `checks`: one per `expect` entry, with `expected`, `observed` and `diffs` (paths such as `current.Health` or `sequence[2].at`).
 - `states`: every controller's state at each instant the scenario visits. With `trace`, also at every instant an event happens.
 - `events`: every controller's effect events, in processing order.
+- `refusedGrants`: grants refused when the scenario's controllers were created (§4.3), each `{ controller, ability, code, reason }`. Always present, empty when none. A scenario that activates a refused ability is `unsupported` when the code is `not-implemented`, and `error` when it is `data-refused`.
 - `replay`: the scenario, the file hashes and the options, enough to run it again.
 - `runtime`: what `runtimeInfo()` returns.
 
@@ -246,9 +252,7 @@ Install the published package with `npm install @ugas/runtime` (Node 24 or newer
 The runtime throws, naming the field, instead of ignoring what it cannot model (`src/gc/effects.ts`, `normalizeEffect`; `src/gc/from-config.ts`):
 
 - effect fields `Executions`, `Area`, `GrantedAbilities`, and any unknown field;
-- a grant of an ability with an extension task type (§10.7) or `AsyncValidation.Required` (§8.8);
-- a grant of an ability whose cooldown effect is not durational or grants no `Cooldown.*` tag, or whose cost effect is not `Instant` (§8.3), with the reason;
-- an ability with an instantaneous core task as a `WaitAny` child (§10.7), when it is read;
+- an ability normalised on its own (`normalizeAbility`) with an extension task type (§10.7), `AsyncValidation.Required` (§8.8), or an instantaneous core task as a `WaitAny` child (§10.7);
 - an `OnTap` or `OnDoubleTap` action on a granted `InputID`, at world creation;
 - magnitude types other than `ScalableFloat` and `AttributeBased` on a modifier, such as `SetByCaller` and `CustomCalculation`;
 - a `ScalableFloat` with a `Curve`, or any field beyond `Value`;
@@ -257,6 +261,8 @@ The runtime throws, naming the field, instead of ignoring what it cannot model (
 - `AttributeOverrides` naming an attribute the controller does not register.
 
 `EffectTags`, `GameplayCues` and `Metadata` are accepted and have no effect.
+
+A refused grant does not throw (§4.3). The controller is created without the ability, and activating it fails the `Granted` check. Refusals: an extension task type, `AsyncValidation.Required`, an instantaneous `WaitAny` child, a cooldown that is not durational or grants no `Cooldown.*` tag, a cost that is not `Instant`, a cost or cooldown effect that cannot be found, and an ability name the game does not define. `grantAbility` returns `null` for them. The refusal shows in `refusedGrants()` on the controller, in `refusedAbilities` in the snapshot, and in `refusedGrants` in a grading result. `pnpm validate` checks schemas and references only; it does not report refused grants.
 
 Not errors, by rule (§9.1):
 
@@ -276,6 +282,9 @@ Where the spec leaves room, the runtime does this:
 - Ability `Level` is kept but unused: there is no curve format.
 - Commit tests cost and cooldown before applying either.
 - At grant, only the cost and cooldown effects' `DurationPolicy` and `GrantedTags` are read. The rest of an effect is checked when it is first applied, so a cooldown with a `CustomCalculation` duration is granted and fails at its first Commit. A cost or cooldown effect that cannot be found refuses the grant.
+- An ability name the game does not define, or a cost or cooldown effect that cannot be found, is a `data-refused` refusal (§4.3 does not name these cases).
+- A refused grant is listed each time it is attempted.
+- Input (§11.10 rule 5): an action latched off by a set change stays off until all its bindings are off. A set change is seen before each input call and at the end of each tick's input.
 - Generated effects have names in angle brackets, which no entity can use: `<OwnedTags>`, `<StartupTags>`, `<Region NAME GrantedTags>`.
 
 ## Versions
@@ -295,7 +304,8 @@ The repo uses [Changesets](https://changesets.dev). Every change that affects a 
 - Scene `Extends` is ignored.
 - Placements with `Enabled: false` are skipped.
 - There is no effect level.
-- Input buffering, modifiers on Digital actions, `ConsumeInput`, rebinding and more than one local player are not implemented.
+- Input buffering, modifiers on Digital actions, binding `Priority`, `ConsumeInput`, rebinding and more than one local player are not implemented.
+- Input is routed once per tick. A tag change made between two ticks is seen before that tick's input calls, whatever the call order.
 - The headless host has no gravity and no collisions.
 - The mover is the only movement. Bodies pushed by the player keep sliding for a while; there is no damping.
 - The viewer bundle is one large chunk (about 3.5 MB); Vite warns on build.
@@ -308,7 +318,5 @@ Followed, merged on spec `main`, not released yet:
 
 - [jbltx/ugas#175](https://github.com/jbltx/ugas/pull/175): block and cancel tags act on other grants only, a cancel reaches every attempt in activation order, a bad cost or cooldown is refused at grant, a `WaitAny` child can wait and the first to complete at once stops the rest, `WaitDelay` 0 is no wait.
 - [jbltx/ugas#177](https://github.com/jbltx/ugas/pull/177): the GC identifier is creation order. No change was needed: its scenario `E08` passes when run from spec `main`.
-
-Open and not followed:
-
-- [jbltx/ugas#179](https://github.com/jbltx/ugas/pull/179): input and tick time. This runtime would move on two points. A set that becomes active while a bound input is held should trigger nothing until the input is released and pressed again. Several `Inputs` of one `Digital` binding are a chord (all must be on), where this runtime treats them as alternatives.
+- [jbltx/ugas#179](https://github.com/jbltx/ugas/pull/179): input and tick time (§11.10). Chords, `WhileHeld` on the press, set changes under a held input, and the equal-priority rule.
+- [jbltx/ugas#183](https://github.com/jbltx/ugas/pull/183): a refused grant does not stop the controller (§4.3). The ability is left out and reported.

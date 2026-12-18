@@ -41,7 +41,9 @@ const isObj = (v: unknown): v is Entity => typeof v === 'object' && v !== null &
  *    `Level` changes nothing since curves are not supported; snapshot fields are ignored);
  * 4. its `GrantedAbilities` are granted in declared order, keeping `Level` and `InputID` on the
  *    grant; the game's `gameplay_ability` entities are looked up by `AbilityClass`. An ability this
- *    runtime cannot express (an extension task type, §10.7) throws.
+ *    runtime refuses (an extension task type, §10.7; a cost or cooldown of the wrong kind, §8.3; an
+ *    `AbilityClass` the game does not define) does not stop the initialisation: the controller
+ *    is created without it and lists it in `refusedGrants()` (§4.3).
  * Throws on anything it cannot resolve, naming the configuration.
  */
 export function controllerFromConfig(game: Game, controllerName: string, options: ControllerFromConfigOptions = {}): GameplayController {
@@ -130,6 +132,7 @@ export function controllerFromConfig(game: Game, controllerName: string, options
       const level = entry.Level ?? 1;
       if (typeof level !== 'number' || !Number.isFinite(level)) fail(`GrantedAbilities[${i}].Level must be a number`);
       if (entry.InputID !== undefined && typeof entry.InputID !== 'string') fail(`GrantedAbilities[${i}].InputID must be a string`);
+      // A refusal returns null and is recorded on the controller; only a programming error throws.
       try {
         gc.grantAbility(entry.AbilityClass, { level: level as number, ...(entry.InputID !== undefined && { inputId: entry.InputID as string }) });
       } catch (e) {

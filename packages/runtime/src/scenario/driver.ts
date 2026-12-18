@@ -35,6 +35,8 @@ export interface PlayOptions {
   step?: number;
   /** Also record a frame at every instant an event is due between the visited instants. */
   trace?: boolean;
+  /** Called once the controllers exist, before anything is checked or played, with them by id. */
+  onControllers?: (controllers: ReadonlyMap<string, GameplayController>) => void;
 }
 
 export interface Play { observations: CoreObservation[]; states: Frame[]; events: EventRecord[] }
@@ -105,6 +107,7 @@ export function playCoreScenario(s: CoreScenario, options: PlayOptions = {}): Pl
   const trace = options.trace ?? false;
   const group = new ControllerGroup();
   const gcs = controllersFor(s, group, options.game);
+  options.onControllers?.(gcs);
   const all = [...gcs.values()];
   const idOf = new Map([...gcs].map(([id, gc]) => [gc, id]));
   const gcOf = (id: string | undefined): GameplayController => {
@@ -121,6 +124,10 @@ export function playCoreScenario(s: CoreScenario, options: PlayOptions = {}): Pl
   /** The handle of the controller's one grant of an ability. */
   const grantOf = (gc: GameplayController, ability: string): number => {
     const grants = gc.grantedAbilities().filter((g) => g.ability === ability);
+    // A refused grant (§4.3) is not played as a Granted failure: the scenario needs what this
+    // runtime refused, so the whole scenario carries the refusal's code and reason.
+    const refused = grants.length === 0 ? gc.refusedGrants().find((r) => r.ability === ability) : undefined;
+    if (refused) throw new UgasError(refused.code, `${s.id}: ability ${JSON.stringify(ability)} was refused when granted: ${refused.reason}`);
     if (grants.length === 0)
       throw new ScenarioError('scenario-missing', `${s.id}: the controller holds 0 grants of ${JSON.stringify(ability)}`);
     if (grants.length > 1)

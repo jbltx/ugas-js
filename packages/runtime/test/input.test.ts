@@ -36,9 +36,10 @@ function world(opts: {
 }
 const action = (name: string, trigger: string) => doc('input_action', `Name: ${name}\nValueType: Digital\nTriggerBehavior: ${trigger}\n`);
 const set = (name: string, actions: string[], extra = '') => doc('input_action_set', `Name: ${name}\nActions: [${actions.join(', ')}]\n${extra}`);
+/** Each listed entry is one binding (alternatives, §11.10 rule 2); `A+B` is one chord binding of A and B. */
 const mapping = (setName: string, binds: Record<string, string[]>) =>
-  doc('input_mapping', `ActionSet: ${setName}\nPlatform: PC\nBindings:\n${Object.entries(binds).map(([a, ins]) =>
-    `  - Action: ${a}\n    Inputs:\n${ins.map((i) => `      - { Device: Keyboard, Input: ${i} }\n`).join('')}`).join('')}`);
+  doc('input_mapping', `ActionSet: ${setName}\nPlatform: PC\nBindings:\n${Object.entries(binds).flatMap(([a, ins]) => ins.map((b) =>
+    `  - Action: ${a}\n    Inputs:\n${b.split('+').map((i) => `      - { Device: Keyboard, Input: ${i} }\n`).join('')}`)).join('')}`);
 const hits = (w: World, id = 'p') => w.getSnapshot().instances.find((i) => i.id === id)!.attributes.Hits;
 const basic = (trigger: string, extra: Partial<Parameters<typeof world>[0]> = {}) => world({
   actions: action('Act', trigger), sets: set('Main', ['Act'], 'ActivationTags: { RequiredTags: [State.Alive] }\n'),
@@ -58,7 +59,7 @@ describe('triggers (§11.2)', () => {
     expect(hits(w)).toBe(1);
   });
 
-  test('any bound input makes the action nonzero; a second one held adds no press', () => {
+  test('two bindings of one action are alternatives; a second one held adds no press (§11.10 rule 2)', () => {
     const w = basic('OnPressed');
     w.setRawInput('Key.Space', 1);
     w.setRawInput('Key.E', 1);
@@ -77,6 +78,41 @@ describe('triggers (§11.2)', () => {
     w.setRawInput('Key.Space', 1);
     w.advance(0.1);
     expect(hits(w)).toBe(0);
+    w.setRawInput('Key.Space', 0);
+    w.advance(0.1);
+    w.advance(0.1);
+    expect(hits(w)).toBe(1);
+  });
+
+  test('a chord binding is on only while all its inputs are (§11.10 rule 2)', () => {
+    const w = basic('OnPressed', { mappings: mapping('Main', { Act: ['Key.LeftShift+Key.1'] }) });
+    w.setRawInput('Key.LeftShift', 1);
+    w.advance(0.1);
+    expect(hits(w)).toBe(0);
+    w.setRawInput('Key.1', 1);
+    w.advance(0.1);
+    expect(hits(w)).toBe(1);
+    w.setRawInput('Key.LeftShift', 0);
+    w.setRawInput('Key.LeftShift', 1);
+    w.advance(0.1);
+    expect(hits(w)).toBe(2);
+  });
+
+  test('WhileHeld fires when the action turns on, then once at each later update (§11.10 rule 4)', () => {
+    const w = basic('WhileHeld');
+    w.setRawInput('Key.Space', 1);
+    w.advance(0.1);
+    expect(hits(w)).toBe(1);
+    w.advance(0.1);
+    expect(hits(w)).toBe(2);
+    w.setRawInput('Key.Space', 0);
+    w.advance(0.1);
+    expect(hits(w)).toBe(2);
+  });
+
+  test('WhileHeld: a tap between two updates triggers once, at the press (§11.10 rule 4)', () => {
+    const w = basic('WhileHeld');
+    w.setRawInput('Key.Space', 1);
     w.setRawInput('Key.Space', 0);
     w.advance(0.1);
     w.advance(0.1);
@@ -167,6 +203,107 @@ describe('action sets (§11.3)', () => {
       mappings: mapping('Base', { Act: ['Key.Space'] }) + '\n' + mapping('Modal', { Act: ['Key.E'] }),
     });
     expect(w.getSnapshot().actionSets).toEqual(['Modal']);
+  });
+});
+
+describe('input and time (§11.10)', () => {
+  /** `Act` in `Main` (blocked by State.Busy) and `Vehicle` (requires it), each binding the inputs given. */
+  const sets = (trigger: string, main: string[], vehicle: string[], tasks?: string) => world({
+    actions: action('Act', trigger),
+    sets: set('Main', ['Act'], 'ActivationTags: { BlockedTags: [State.Busy] }\n') + '\n' +
+      set('Vehicle', ['Act'], 'ActivationTags: { RequiredTags: [State.Busy] }\n'),
+    mappings: (main.length ? mapping('Main', { Act: main }) + '\n' : '') + (vehicle.length ? mapping('Vehicle', { Act: vehicle }) : ''),
+    ...(tasks && { tasks }),
+  });
+  const busy = (w: World) => w.controller('p').applyEffect('Busy').handle!;
+  const waitRelease = '  - Type: WaitInputRelease\n    Params: { InputID: Act }\n  - Type: ApplyEffectToOwner\n    Params: { EffectClass: Tick }\n';
+
+  test('rule 5: a set that becomes active under a held input keeps the action off until the next press', () => {
+    const w = sets('OnPressed', [], ['Key.Space']);
+    w.setRawInput('Key.Space', 1);
+    w.advance(0.1);
+    busy(w);
+    w.advance(0.1);
+    w.advance(0.1);
+    expect(w.getSnapshot().actionSets).toEqual(['Vehicle']);
+    expect(hits(w)).toBe(0);
+    w.setRawInput('Key.Space', 0);
+    w.advance(0.1);
+    w.setRawInput('Key.Space', 1);
+    w.advance(0.1);
+    expect(hits(w)).toBe(1);
+  });
+
+  test('rule 5: WhileHeld does not fire either while latched', () => {
+    const w = sets('WhileHeld', [], ['Key.Space']);
+    w.setRawInput('Key.Space', 1);
+    w.advance(0.1);
+    busy(w);
+    w.advance(0.1);
+    w.advance(0.1);
+    expect(hits(w)).toBe(0);
+  });
+
+  test('rule 6: a set that stops being active turns its action off without OnReleased', () => {
+    const w = sets('OnReleased', ['Key.Space'], []);
+    w.setRawInput('Key.Space', 1);
+    w.advance(0.1);
+    busy(w);
+    w.advance(0.1);
+    w.setRawInput('Key.Space', 0);
+    w.advance(0.1);
+    expect(hits(w)).toBe(0);
+  });
+
+  test('rule 6: the action is no longer held, so WaitInputRelease completes', () => {
+    const w = sets('OnPressed', ['Key.Space'], [], waitRelease);
+    w.setRawInput('Key.Space', 1);
+    w.advance(0.1);
+    expect(w.getSnapshot().instances[0]!.abilities[0]!.active).toBe(true);
+    busy(w);
+    w.advance(0.1);
+    expect(hits(w)).toBe(1);
+    expect(w.getSnapshot().instances[0]!.abilities[0]!.active).toBe(false);
+  });
+
+  test('rule 6: an action another active set still provides stays on', () => {
+    const w = world({
+      actions: action('Act', 'OnPressed'),
+      sets: set('Main', ['Act'], 'ActivationTags: { BlockedTags: [State.Busy] }\n') + '\n' + set('Other', ['Act'], 'Priority: -1\n'),
+      mappings: mapping('Main', { Act: ['Key.Space'] }) + '\n' + mapping('Other', { Act: ['Key.Space'] }),
+      tasks: waitRelease,
+    });
+    w.setRawInput('Key.Space', 1);
+    w.advance(0.1);
+    busy(w);
+    w.advance(0.1);
+    expect(w.getSnapshot().actionSets).toEqual(['Other']);
+    expect(hits(w)).toBe(0);
+    expect(w.getSnapshot().instances[0]!.abilities[0]!.active).toBe(true);
+  });
+
+  test('rule 7: equal Priority, the set whose Name comes first in ordinal order wins', () => {
+    const w = world({
+      actions: action('Act', 'OnPressed'),
+      sets: set('Zeta', ['Act']) + '\n' + set('Alpha', ['Act']),
+      mappings: mapping('Zeta', { Act: ['Key.E'] }) + '\n' + mapping('Alpha', { Act: ['Key.Space'] }),
+    });
+    w.setRawInput('Key.E', 1);
+    w.advance(0.1);
+    expect(hits(w)).toBe(0);
+    w.setRawInput('Key.Space', 1);
+    w.advance(0.1);
+    expect(hits(w)).toBe(1);
+  });
+
+  test('rules 1 and 3: every edge triggers, in call order', () => {
+    const w = basic('OnPressed');
+    for (let i = 0; i < 3; i++) {
+      w.setRawInput('Key.Space', 1);
+      w.setRawInput('Key.Space', 0);
+    }
+    w.advance(0.1);
+    expect(hits(w)).toBe(3);
   });
 });
 

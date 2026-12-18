@@ -319,6 +319,7 @@ export function createWorld(game: Game, sceneName?: string): World {
         abilities: gc.grantedAbilities().map((g) => ({
           ability: g.ability, level: g.level, ...(g.inputId !== undefined && { inputId: g.inputId }), active: g.active,
         })),
+        refusedAbilities: gc.refusedGrants(),
       };
     });
     return freeze({

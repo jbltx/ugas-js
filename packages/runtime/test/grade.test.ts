@@ -70,6 +70,45 @@ describe('a broken copy', () => {
   });
 });
 
+describe('a refused grant (§4.3)', () => {
+  const withRefused = (ability: string, change: (a: Record<string, unknown>) => void) => {
+    const { game } = loadGameDir(packDir('combat'));
+    const copy = structuredClone(game);
+    change(copy.byType.gameplay_ability![ability]!);
+    return copy;
+  };
+  const teleport = (a: Record<string, unknown>) => { a.Tasks = [{ Type: 'Teleport' }]; };
+
+  test('a scenario that never activates it grades normally and lists it', () => {
+    const r = gradeScenario(withRefused('GA_Block', teleport), byId('E05'));
+    expect(r.status).toBe('graded');
+    expect(r.pass).toBe(true);
+    expect(r.refusedGrants).toEqual([
+      { controller: '', ability: 'GA_Block', code: 'not-implemented', reason: expect.stringMatching(/Teleport/) },
+    ]);
+  });
+
+  test('a scenario that activates an unimplemented one is unsupported', () => {
+    const r = gradeScenario(withRefused('GA_HeavyAttack', teleport), byId('E05'));
+    expect(r.status).toBe('unsupported');
+    expect(r.error).toMatchObject({ stage: 'data', code: 'not-implemented' });
+    expect(r.error!.message).toMatch(/GA_HeavyAttack" was refused when granted: .*Teleport/);
+    expect(r.refusedGrants.map((g) => g.ability)).toEqual(['GA_HeavyAttack']);
+  });
+
+  test('a scenario that activates one the specification refuses is a data error', () => {
+    const r = gradeScenario(withRefused('GA_HeavyAttack', (a) => { a.Cost = 'GE_Blocking'; }), byId('E05'));
+    expect(r.status).toBe('error');
+    expect(r.error).toMatchObject({ stage: 'data', code: 'data-refused' });
+    expect(r.error!.message).toMatch(/must be Instant/);
+  });
+
+  test('refusedGrants is always present', () => {
+    expect(gradeScenarioDir(packDir('combat'), byId('E05')).refusedGrants).toEqual([]);
+    expect(gradeScenarioDir(packDir('casual'), null).refusedGrants).toEqual([]);
+  });
+});
+
 describe('errors never throw', () => {
   const failing = (r: GradeResult, n: number) => {
     expect(r.pass).toBe(false);

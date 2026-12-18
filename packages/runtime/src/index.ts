@@ -30,20 +30,20 @@ export type { BoundModifier } from './gc/attributes.ts';
 export {
   activationOwnedTagsEffect, normalizeAbility,
   type AbilityDefinition, type AbilityHandle, type ActivationCheck, type ActivationResult, type Affiliation,
-  type AttemptId, type GrantedAbility, type GrantOptions, type TargetFilter, type TaskDefinition,
+  type AttemptId, type GrantedAbility, type GrantOptions, type RefusedGrant, type TargetFilter, type TaskDefinition,
 } from './gc/abilities.ts';
 export { ControllerGroup, defaultTeamModel } from './gc/controller.ts';
 export type { Relation, TeamModel } from './gc/controller.ts';
 export { distance, nearest, overlapSphere, passesFilter, withinRange } from './gc/spatial.ts';
 export type { SpatialFilter } from './gc/spatial.ts';
-export type { AbilitySnapshot } from './snapshot.ts';
+export type { AbilitySnapshot, RefusedAbilitySnapshot } from './snapshot.ts';
 export {
   InputRouter,
   type ActionDefinition, type ActionEdge, type ActionSetDefinition, type TriggerBehavior,
 } from './input.ts';
 export {
   gradeScenario, gradeWith, runtimeInfo,
-  type GradeCheck, type GradeError, type GradeErrorCode, type GradeOptions, type GradeResult, type GradeSource, type RuntimeInfo,
+  type GradeCheck, type GradeError, type GradeErrorCode, type GradeOptions, type GradeResult, type GradeSource, type RefusedGrantRecord, type RuntimeInfo,
 } from './grade.ts';
 export { errorCode, UgasError, type RuntimeErrorCode } from './errors.ts';
 export type { ControllerState } from './scenario/driver.ts';

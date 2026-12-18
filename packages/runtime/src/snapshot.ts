@@ -24,6 +24,15 @@ export interface InstanceSnapshot {
   readonly intent: { readonly velocity: Vec3 } | null;
   /** Granted abilities (§4.5), in grant order. */
   readonly abilities: readonly AbilitySnapshot[];
+  /** Grants the runtime refused (§4.3), in configuration order; the instance exists without them. */
+  readonly refusedAbilities: readonly RefusedAbilitySnapshot[];
+}
+
+export interface RefusedAbilitySnapshot {
+  readonly ability: string;
+  /** `not-implemented`: this runtime lacks a feature; `data-refused`: a rule of the specification refuses it. */
+  readonly code: 'not-implemented' | 'data-refused';
+  readonly reason: string;
 }
 
 export interface AbilitySnapshot {

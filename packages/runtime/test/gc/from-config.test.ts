@@ -108,3 +108,24 @@ describe('controllerFromConfig: Team (§4.6, §17.2)', () => {
     expect(controllerFromConfig(withTeam(''), 'Knight').team).toBeUndefined();
   });
 });
+
+describe('controllerFromConfig: a refused grant (§4.3)', () => {
+  test('the controller is created without it, lists it, and the other grants work', () => {
+    const game = structuredClone(pack('combat'));
+    game.byType.gameplay_ability!.GA_Block!.Tasks = [{ Type: 'Teleport' }];
+    game.byType.gameplay_ability!.GA_Special!.Cost = 'GE_Blocking';
+    const gc = controllerFromConfig(game, 'GC_PlayerCharacter');
+    expect(gc.grantedAbilities().map((g) => g.ability)).toEqual(['GA_LightAttack', 'GA_HeavyAttack']);
+    expect(gc.refusedGrants().map((r) => [r.ability, r.code])).toEqual([['GA_Block', 'not-implemented'], ['GA_Special', 'data-refused']]);
+    expect(gc.refusedGrants()[1]!.reason).toMatch(/Cost "GE_Blocking" must be Instant/);
+    const light = gc.grantedAbilities()[0]!.handle;
+    expect(gc.tryActivateAbility(light).activated).toBe(true);
+  });
+
+  test('an AbilityClass the game does not define is refused', () => {
+    const game = structuredClone(pack('combat'));
+    delete game.byType.gameplay_ability!.GA_Block;
+    expect(controllerFromConfig(game, 'GC_PlayerCharacter').refusedGrants())
+      .toEqual([{ ability: 'GA_Block', code: 'data-refused', reason: 'unknown ability "GA_Block"' }]);
+  });
+});

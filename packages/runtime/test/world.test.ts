@@ -104,3 +104,15 @@ test('the arena teams come from its placements; the goblins are hostile to the p
   const s = createWorld(arena()).getSnapshot();
   expect(s.instances.map((i) => [i.id, i.team, i.controlled])).toEqual([['player-1', 'Player', true], ['goblin-1', 'Enemy', false], ['goblin-2', 'Enemy', false]]);
 });
+
+test('a refused grant does not stop the world; the snapshot lists it (§4.3)', () => {
+  const game = structuredClone(arena());
+  game.byType.gameplay_ability!.FireballAbility!.Tasks = [{ Type: 'Teleport' }];
+  const w = createWorld(game);
+  const player = w.getSnapshot().instances.find((i) => i.controlled)!;
+  expect(player.abilities).toEqual([]);
+  expect(player.refusedAbilities).toEqual([
+    { ability: 'FireballAbility', code: 'not-implemented', reason: expect.stringMatching(/Tasks\[0\]\.Type: extension/) },
+  ]);
+  expect(w.getSnapshot().instances.filter((i) => !i.controlled).every((i) => i.refusedAbilities.length === 0)).toBe(true);
+});

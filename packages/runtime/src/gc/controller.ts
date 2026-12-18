@@ -1,11 +1,12 @@
 // The Gameplay Controller (§4): one owner of attributes, tags and active effects, and its clock.
-import { UgasError } from '../errors.ts';
+import { errorCode, UgasError, type RuntimeErrorCode } from '../errors.ts';
 import { Attributes, type AttributeDefinition, type BoundModifier, type ResolvedModifier } from './attributes.ts';
 import { evaluateAttributeBased, normalizeEffect, type AttributeBasedMagnitude, type EffectDefinition, type EffectModifier } from './effects.ts';
 import { TagContainer } from './tags.ts';
 import {
   AbilitySystem, normalizeAbility,
   type AbilityDefinition, type AbilityHandle, type ActivationResult, type GrantedAbility, type GrantOptions,
+  type RefusedGrant,
 } from './abilities.ts';
 
 /**
@@ -219,6 +220,9 @@ export class GameplayController {
   private now = 0;
   private readonly resolveEffect?: (name: string) => unknown;
   private readonly abilityRegistry = new Map<string, AbilityDefinition>();
+  /** Abilities given to the constructor that cannot be read: refused when granted (§4.3). */
+  private readonly unreadableAbilities = new Map<string, { code: RuntimeErrorCode; reason: string }>();
+  private readonly refused: RefusedGrant[] = [];
   private readonly resolveAbility?: (name: string) => unknown;
   private readonly abilities: AbilitySystem;
   /**
@@ -243,7 +247,17 @@ export class GameplayController {
     this.group.join(this);
     this.abilities = new AbilitySystem(this, () => this.group.nextOrder());
     for (const raw of options.effects ?? []) this.register(raw);
-    for (const raw of options.abilities ?? []) this.registerAbility(raw);
+    for (const raw of options.abilities ?? []) {
+      // An ability that cannot be read is refused when granted, not when registered (§4.3).
+      try {
+        this.registerAbility(raw);
+      } catch (e) {
+        const code = errorCode(e);
+        const name = (raw as { Name?: unknown } | null)?.Name;
+        if (!code || typeof name !== 'string' || this.abilityRegistry.has(name) || this.unreadableAbilities.has(name)) throw e;
+        this.unreadableAbilities.set(name, { code, reason: (e as Error).message });
+      }
+    }
     if (options.ownedTags?.length)
       this.applyEffect({
         name: OWNED_TAGS_EFFECT, durationPolicy: 'Infinite', modifiers: [], grantedTags: [...options.ownedTags],
@@ -444,9 +458,27 @@ export class GameplayController {
   }
 
   // ------------------------------------------------------------ abilities
-  /** Grants an ability by registered `Name` or as a definition (§4.5 `GrantAbility`). */
-  grantAbility(ability: string | AbilityDefinition, options: GrantOptions = {}): AbilityHandle {
-    return this.abilities.grant(typeof ability === 'string' ? this.abilityDefinition(ability) : ability, options);
+  /**
+   * Grants an ability by registered `Name` or as a definition (§4.5 `GrantAbility`). A grant the
+   * runtime refuses (§4.3: an extension task it does not implement, a cost or cooldown of the wrong
+   * kind, an ability it cannot find or read) returns `null`, the invalid handle, is listed by
+   * `refusedGrants()`, and changes nothing else. Only a programming error throws.
+   */
+  grantAbility(ability: string | AbilityDefinition, options: GrantOptions = {}): AbilityHandle | null {
+    const name = typeof ability === 'string' ? ability : ability.name;
+    try {
+      return this.abilities.grant(typeof ability === 'string' ? this.abilityDefinition(ability) : ability, options);
+    } catch (e) {
+      const code = errorCode(e);
+      if (!code) throw e;
+      this.refused.push({ ability: name, code, reason: (e as Error).message });
+      return null;
+    }
+  }
+
+  /** Every refused grant (§4.3), in the order it was attempted. */
+  refusedGrants(): RefusedGrant[] {
+    return this.refused.map((r) => ({ ...r }));
   }
 
   /** Removes a grant, cancelling its active attempts (§8.6 case 5). */
@@ -459,7 +491,9 @@ export class GameplayController {
    * the task sequence up to its first wait (§10.7). On rejection nothing changed and `failed`
    * names the first check that failed.
    */
-  tryActivateAbility(handle: AbilityHandle, target?: GameplayController): ActivationResult {
+  tryActivateAbility(handle: AbilityHandle | null, target?: GameplayController): ActivationResult {
+    // The invalid handle of a refused grant fails the Granted check (§4.3, §8.3 check 1).
+    if (handle === null) return { activated: false, failed: 'Granted' };
     return this.abilities.tryActivate(handle, target);
   }
 
@@ -710,8 +744,11 @@ export class GameplayController {
   private abilityDefinition(name: string): AbilityDefinition {
     const known = this.abilityRegistry.get(name);
     if (known) return known;
+    const unreadable = this.unreadableAbilities.get(name);
+    if (unreadable) throw new UgasError(unreadable.code, unreadable.reason);
     const raw = this.resolveAbility?.(name);
-    if (raw === undefined || raw === null) throw new Error(`unknown ability ${JSON.stringify(name)}`);
+    // Spec silent on a name nothing defines: refused like any grant the data does not allow.
+    if (raw === undefined || raw === null) throw new UgasError('data-refused', `unknown ability ${JSON.stringify(name)}`);
     const def = this.registerAbility(raw);
     if (def.name !== name) {
       this.abilityRegistry.delete(def.name);

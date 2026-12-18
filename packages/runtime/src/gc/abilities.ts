@@ -1,5 +1,5 @@
 // Gameplay Abilities (§8) and their data-authored task sequences (§10.7, §10.8).
-import { rethrown, UgasError, type RuntimeErrorCode } from '../errors.ts';
+import { errorCode, rethrown, UgasError, type RuntimeErrorCode } from '../errors.ts';
 import type { EffectHandle, GameplayController } from './controller.ts';
 import type { EffectDefinition } from './effects.ts';
 import { tagAndParents } from './tags.ts';
@@ -208,6 +208,12 @@ export interface GrantOptions { level?: number; inputId?: string }
 
 export interface GrantedAbility { handle: AbilityHandle; ability: string; level: number; inputId?: string; active: boolean }
 
+/**
+ * A grant the runtime refused (§4.3): the ability, whether this runtime does not implement it or the
+ * specification refuses it, and the reason. The controller exists without the ability.
+ */
+export interface RefusedGrant { ability: string; code: RuntimeErrorCode; reason: string }
+
 interface Grant { handle: AbilityHandle; def: AbilityDefinition; level: number; inputId?: string }
 
 /** What one waiting task is waiting for. A `WaitAny` is the union of its children's conditions. */
@@ -275,7 +281,10 @@ export class AbilitySystem {
       try {
         return this.owner.effectShape(name);
       } catch (e) {
-        throw rethrown(`ability ${JSON.stringify(def.name)} cannot be granted: ${role} ${JSON.stringify(name)}: ${(e as Error).message} (§8.3)`, e);
+        // An effect that cannot be found or read is of no valid kind: a data refusal unless it carries
+        // its own code (spec silent on an unknown name; §8.3 covers the wrong kind).
+        const message = `ability ${JSON.stringify(def.name)} cannot be granted: ${role} ${JSON.stringify(name)}: ${(e as Error).message} (§8.3)`;
+        throw errorCode(e) ? rethrown(message, e) : new UgasError('data-refused', message, { cause: e });
       }
     };
     if (def.cooldown !== undefined) {
