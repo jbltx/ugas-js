@@ -50,7 +50,7 @@ export function Hud({ port, feed, game }: { port: ViewerPort; feed: CueFeed; gam
           <div className="muted">cues</div>
           {cues.map((c, n) => (
             <div key={n} className="cue">
-              <span style={{ color: cueColor(c.tag) }}>■</span> {c.tag} <span className="muted">{c.type} on {c.instance}{c.source !== null && ` from ${c.source}`} · t {f(c.at)}s</span>
+              <span style={{ color: cueColor(c.tag) }}>■</span> {c.tag} <span className="muted">{c.type} on {c.instance}{c.source !== null && ` from ${c.source}`} · L{c.level} · t {f(c.at)}s</span>
             </div>
           ))}
         </div>

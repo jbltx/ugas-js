@@ -75,10 +75,15 @@ export interface CueSnapshot {
   readonly type: 'Execute' | 'Add' | 'Remove';
   /** The instance the cue is on (the effect's target). */
   readonly instance: string;
-  /** The instance that applied the effect, when known; null otherwise. */
+  /**
+   * The instigator of the effect instance that caused it (for `Remove`, the instance whose end took
+   * the count to 0); null when it has none (a region's application) or no longer exists (§12.4).
+   */
   readonly source: string | null;
   /** The effect that triggered it. */
   readonly effect: string;
+  /** The `Level` of that effect instance (§9.9). */
+  readonly level: number;
   /** Gameplay time, in seconds since load. */
   readonly at: number;
 }

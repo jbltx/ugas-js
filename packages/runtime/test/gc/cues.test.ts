@@ -47,9 +47,9 @@ describe('Gameplay Cues (§12)', () => {
     a.applyEffect('Torch'); // the same cue tag on a: shares the running instance
     expect(cues()).toEqual(['Add GameplayCue.Burning on a by a (Lava@0)', 'Add GameplayCue.Burning on b by b (Lava@0)']);
     group.advance(2); // Lava expires on both at 3: only b's count reaches 0
-    expect(cues()).toEqual(['Remove GameplayCue.Burning on b by - (Lava@3)']);
+    expect(cues()).toEqual(['Remove GameplayCue.Burning on b by b (Lava@3)']);
     group.advance(3);
-    expect(cues()).toEqual(['Remove GameplayCue.Burning on a by - (Torch@6)']);
+    expect(cues()).toEqual(['Remove GameplayCue.Burning on a by a (Torch@6)']);
   });
 
   test('an explicit removal stops the looping cue; removing a queued instance does not', () => {
@@ -58,7 +58,7 @@ describe('Gameplay Cues (§12)', () => {
     const queued = a.applyEffect('Seq').handle!;
     a.removeEffect(queued);
     a.removeEffect(first);
-    expect(cues()).toEqual(['Add GameplayCue.Burning on a by a (Seq@0)', 'Remove GameplayCue.Burning on a by - (Seq@0)']);
+    expect(cues()).toEqual(['Add GameplayCue.Burning on a by a (Seq@0)', 'Remove GameplayCue.Burning on a by a (Seq@0)']);
   });
 
   test('a periodic execution fires a burst each time (§9.1), after the Add', () => {
@@ -67,10 +67,86 @@ describe('Gameplay Cues (§12)', () => {
     a.applyEffect('Dot');
     group.advance(3);
     expect(cues()).toEqual([
-      'Add GameplayCue.Burning on a by a (Dot@0)', 'Execute GameplayCue.Burning on a by - (Dot@0)',
-      'Execute GameplayCue.Burning on a by - (Dot@1)', 'Execute GameplayCue.Burning on a by - (Dot@2)',
-      'Remove GameplayCue.Burning on a by - (Dot@2.5)',
+      'Add GameplayCue.Burning on a by a (Dot@0)', 'Execute GameplayCue.Burning on a by a (Dot@0)',
+      'Execute GameplayCue.Burning on a by a (Dot@1)', 'Execute GameplayCue.Burning on a by a (Dot@2)',
+      'Remove GameplayCue.Burning on a by a (Dot@2.5)',
     ]);
+  });
+
+  const Dot = Burn('Dot', { Period: { Period: 1, ExecuteOnApplication: true }, Duration: 2.5,
+    Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -1 }] });
+
+  test('every notification carries the instance\'s instigator: a periodic execution and the Remove too (§12.4 Context)', () => {
+    const { group, a, b, cues } = setup([Dot]);
+    a.applyEffect('Dot', { source: b });
+    group.advance(3);
+    expect(cues()).toEqual([
+      'Add GameplayCue.Burning on a by b (Dot@0)', 'Execute GameplayCue.Burning on a by b (Dot@0)',
+      'Execute GameplayCue.Burning on a by b (Dot@1)', 'Execute GameplayCue.Burning on a by b (Dot@2)',
+      'Remove GameplayCue.Burning on a by b (Dot@2.5)',
+    ]);
+  });
+
+  test('a queued instance\'s start carries its own instigator, not the one of the instance before it', () => {
+    const { group, a, b, cues } = setup([Burn('Seq', { ExecutionPolicy: 'RunInSequence' })]);
+    a.applyEffect('Seq');
+    expect(a.applyEffect('Seq', { source: b }).outcome).toBe('queued');
+    group.advance(6);
+    expect(cues()).toEqual([
+      'Add GameplayCue.Burning on a by a (Seq@0)', 'Remove GameplayCue.Burning on a by a (Seq@3)',
+      'Add GameplayCue.Burning on a by b (Seq@3)', 'Remove GameplayCue.Burning on a by b (Seq@6)',
+    ]);
+  });
+
+  test('a Remove carries the instigator of the instance whose end took the count to 0', () => {
+    const { group, a, b, cues } = setup([Burn('P')]);
+    a.applyEffect('P', { source: b }); // ends at 3
+    group.advance(1);
+    a.applyEffect('P'); // by a, ends at 4
+    group.advance(4);
+    expect(cues()).toEqual(['Add GameplayCue.Burning on a by b (P@0)', 'Remove GameplayCue.Burning on a by a (P@4)']);
+
+    const other = setup([Burn('P')]);
+    const byA = other.a.applyEffect('P').handle!;
+    const byB = other.a.applyEffect('P', { source: other.b }).handle!;
+    other.a.removeEffect(byA);
+    other.a.removeEffect(byB);
+    expect(other.cues()).toEqual(['Add GameplayCue.Burning on a by a (P@0)', 'Remove GameplayCue.Burning on a by b (P@0)']);
+  });
+
+  test('an application without an instigator (source: null, a region\'s) has none on any of its cues', () => {
+    const { group, a, cues } = setup([Dot, Hit]);
+    a.applyEffect('Dot', { source: null });
+    a.applyEffect('Hit', { source: null });
+    group.advance(1);
+    expect(cues()).toEqual([
+      'Add GameplayCue.Burning on a by - (Dot@0)', 'Execute GameplayCue.Burning on a by - (Dot@0)',
+      'Execute GameplayCue.Hit on a by - (Hit@0)', 'Execute GameplayCue.Burning on a by - (Dot@1)',
+    ]);
+  });
+
+  test('a cue carries the Level of the instance that caused it', () => {
+    const { group, a, b } = setup([Dot, Hit]);
+    a.applyEffect('Hit', { source: b, level: 2 });
+    a.applyEffect('Dot', { source: b, level: 3 });
+    group.advance(3);
+    expect(group.drainCues().map(({ cue }) => `${cue.type}@${cue.at}:${cue.level}`)).toEqual(['Execute@0:2', 'Add@0:3', 'Execute@0:3', 'Execute@1:3', 'Execute@2:3', 'Remove@2.5:3']);
+  });
+
+  test('a restored checkpoint keeps the instigator and level of each instance; one without them restores none', () => {
+    const first = setup([Dot]);
+    first.a.applyEffect('Dot', { source: first.b, level: 2 });
+    const cp = JSON.parse(JSON.stringify(first.a.captureState()));
+    expect(cp.effects[0].source).toBe(1);
+    const { group, a, cues } = setup([Dot]);
+    a.restoreState(cp);
+    group.advance(3);
+    expect(cues()).toEqual(['Execute GameplayCue.Burning on a by b (Dot@1)', 'Execute GameplayCue.Burning on a by b (Dot@2)', 'Remove GameplayCue.Burning on a by b (Dot@2.5)']);
+    const old = setup([Dot]);
+    delete cp.effects[0].source;
+    old.a.restoreState(cp);
+    old.group.advance(3);
+    expect(old.cues()).toEqual(['Execute GameplayCue.Burning on a by - (Dot@1)', 'Execute GameplayCue.Burning on a by - (Dot@2)', 'Remove GameplayCue.Burning on a by - (Dot@2.5)']);
   });
 
   test('a RunInMerge re-application fires no cue (§9.6)', () => {
@@ -104,7 +180,7 @@ describe('Gameplay Cues in the world and the playtest', () => {
     const out = await runScript(script(), createHeadlessHost(world()));
     expect(Object.fromEntries(Object.entries(out).map(([k, s]) => [k, s.cues]))).toEqual({
       start: [], casting: [], 'during-cooldown': [], 'after-cooldown': [],
-      hit: [{ tag: 'GameplayCue.Character.Damage', type: 'Execute', instance: 'goblin-1', source: 'player-1', effect: 'SimpleDamageEffect', at: expect.closeTo(0.5167, 3) }],
+      hit: [{ tag: 'GameplayCue.Character.Damage', type: 'Execute', instance: 'goblin-1', source: 'player-1', effect: 'SimpleDamageEffect', level: 1, at: expect.closeTo(0.5167, 3) }],
     });
   });
 
