@@ -1,5 +1,19 @@
 # @ugas/runtime
 
+## 0.2.0
+
+### Minor Changes
+
+- 468f70c: [Added] Asynchronous activation validation (§8.8 Path A) on `GameplayController`: `startAsyncActivation`, `resolveAsyncValidation`, `cancelAttempt`, `ungrantAbilities`, `attempts()` and `attemptEvents`. A pending attempt consumes nothing, blocks its single-instance grant, and commits only on an ok result before its deadline with every requirement rechecked. Timeouts (`timeoutMs`, default `asyncValidation.defaultTimeoutMs` 5000) are milliseconds of real time on a monotonic clock the host drives (`ControllerGroup.monotonicMs`, `advanceMonotonic`, `deliverTimeouts`, option `monotonicClock`), never gameplay time; by default `advance(dt)` moves it by dt × 1000 ms. Attempt IDs are bounded and a reused ID with another payload throws. Error codes `invalid-timeout`, `request-identity-reused` and `request-budget-exhausted` and `time-backwards` join `RuntimeErrorCode`. The behaviour conformance fixtures of series A now pass.
+- 699b0bf: [Added] Curves and levels (§9.4.2, §9.6, §9.9). A `ScalableFloat` magnitude with a `Curve`, on a modifier or a `Duration`, is `Curve(Level)` or `Value × Curve(Level)`. Curves are given to a `ControllerGroup` or a controller (`curves`); a curve with points out of order, and every curve of a repeated name, is listed by `refusedCurves()`, and a magnitude naming an unknown or refused curve fails its application. `applyEffect` takes a `level` (default 1); an ability's cost, cooldown and task effects use the grant level, and a configuration's startup effect its `Level`. A `RunInMerge` re-application takes the latest level. The scenario driver reads `world.curves` and a timeline `level`.
+- aaa9078: [Added] `DeterministicRng`, the UGAS deterministic RNG (profile `ugas-pcg32-v1`, §9.5.1): raw words, `nextFloat()`, unbiased `nextInt(min, max)`, and `save()` / `restore()` of state and draw cursor with 64-bit values as decimal strings. The behaviour conformance fixtures of model `rng` now pass. Effects and abilities do not draw from it yet.
+- d603325: [Added] With `trace: true`, a grade result carries `trace`, the run trace defined by the spec's `trace.schema.json`.
+- 435238e: [Added] `loadGame` checks that each YAML file reads the same under YAML 1.1 and the YAML 1.2 core schema (§1.3, "Data Formats"), following the spec's `scripts/check_yaml_portability.py`. A plain scalar that does not, such as `yes`, `y`, `010`, `1_000`, `1:30`, `0b1`, `0o17`, `-0x1F`, `1e3`, a date or a `<<` merge key, is an issue naming the file, the line and column, and the text. `checkYamlPortability` and `portabilityProblem` are exported.
+
+### Patch Changes
+
+- 435238e: [Fixed] A `RunInMerge` re-application evaluates every magnitude again, as a new application does (§9.6, §9.4.2): a `Snapshot` `AttributeBased` magnitude is captured again from the latest application's context, and a live one reads the latest application's source from then on. Before, only curve magnitudes changed on a merge. The instance keeps its place in application order and its end time rule.
+
 ## 0.1.0
 
 ### Minor Changes
