@@ -57,5 +57,9 @@ export {
   DEFAULT_INT_BUDGET, DeterministicRng, RNG_PROFILE, RngError,
   type RngErrorCode, type RngState,
 } from './gc/rng.ts';
-export { errorCode, isDataErrorCode, UgasError, type DataErrorCode, type RuntimeErrorCode } from './errors.ts';
+export { errorCode, isDataErrorCode, UgasError, type DataErrorCode, type PredictionErrorCode, type RuntimeErrorCode } from './errors.ts';
+export {
+  PredictionClient,
+  type ActivationRequest, type PredictionEvent, type PredictionOptions, type PredictionUpdate, type RequestNode, type UpdateResult,
+} from './gc/prediction.ts';
 export type { ControllerState, RunTrace, TraceEvent, TraceState } from './scenario/driver.ts';
