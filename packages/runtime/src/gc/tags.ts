@@ -43,6 +43,12 @@ export class TagContainer {
     return this.allCount(tag) > 0;
   }
 
+  /** @internal Releases every grant (a checkpoint restore rebuilds them). */
+  clear(): void {
+    this.explicit.clear();
+    this.all.clear();
+  }
+
   /** A copy of the explicit counts. */
   explicitCounts(): Map<string, number> {
     return new Map(this.explicit);

@@ -118,6 +118,17 @@ export class Attributes {
     return applyBounds(pipeline(s.base, resolved), this.bound(s.min), this.bound(s.max));
   }
 
+  /**
+   * @internal A checkpoint restore: sets every Base Value as stored, unclamped, and drops every
+   * Current-Value modifier (the restore adds the active instances' again).
+   */
+  restore(bases: Readonly<Record<string, number>>): void {
+    for (const [name, s] of this.state) {
+      s.base = bases[name]!;
+      s.modifiers = [];
+    }
+  }
+
   /** Resolved `Min`, or undefined when the attribute has none. */
   min(name: string): number | undefined {
     return this.bound(this.get(name).min);

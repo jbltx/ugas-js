@@ -2,6 +2,7 @@
 import { errorCode, rethrown, UgasError, type DataErrorCode } from '../errors.ts';
 import { sameInstant, type EffectHandle, type GameplayController } from './controller.ts';
 import type { EffectDefinition } from './effects.ts';
+import type { ControllerCheckpoint } from './checkpoint.ts';
 import { tagAndParents } from './tags.ts';
 import { nearest, overlapSphere, passesFilter, withinRange, type Affiliation } from './spatial.ts';
 
@@ -672,6 +673,68 @@ export class AbilitySystem {
     }
   }
 
+  // ------------------------------------------------------------ checkpoint (§13.8.3)
+  /** @internal The abilities part of `GameplayController.captureState`. */
+  captureState(ref: { ability(def: AbilityDefinition): string | AbilityDefinition; id(gc: GameplayController): number }): ControllerCheckpoint['abilities'] {
+    return {
+      grants: [...this.grants.values()].map((g) => ({
+        handle: g.handle, ability: ref.ability(g.def), level: g.level, ...(g.inputId !== undefined && { inputId: g.inputId }),
+      })),
+      nextHandle: this.nextHandle,
+      nextAttempt: this.nextAttempt,
+      active: this.active.map((a) => ({
+        id: a.id, grant: a.grant.handle, cursor: a.cursor, ownedTags: a.ownedTags,
+        ...(a.wait && { wait: { ...a.wait, tagAdded: [...a.wait.tagAdded], tagRemoved: [...a.wait.tagRemoved], events: [...a.wait.events], inputs: [...a.wait.inputs] } }),
+        ...(a.target && { target: ref.id(a.target) }),
+        ...(a.request && { request: a.request.id }),
+      })),
+      requests: [...this.requests.values()].map((r) => ({
+        id: r.id, ability: r.ability, timeoutMs: r.timeoutMs, deadline: r.deadline, started: r.started, key: r.key, phase: r.phase,
+        // A grant removed since is never compared equal to a current one: it is left out.
+        ...(r.grant && this.grants.get(r.grant.handle) === r.grant && { grant: r.grant.handle }),
+        ...(r.outcome && { outcome: r.outcome }), ...(r.rejected && { rejected: r.rejected }),
+      })),
+      heldInputs: [...this.heldInputs],
+    };
+  }
+
+  /**
+   * @internal The abilities part of `GameplayController.restoreState`; the controller has checked
+   * every reference. `shift` moves delay due times; without `keepOrder` waits take fresh keys in the
+   * order they began. Runs no task and emits nothing.
+   */
+  restoreState(cp: ControllerCheckpoint['abilities'], ref: { ability(a: string | AbilityDefinition): AbilityDefinition; member(id: number): GameplayController }, shift: number, keepOrder: boolean): void {
+    this.grants.clear();
+    for (const x of cp.grants) {
+      const g: Grant = { handle: x.handle, def: ref.ability(x.ability), level: x.level };
+      if (x.inputId !== undefined) g.inputId = x.inputId;
+      this.grants.set(g.handle, g);
+    }
+    this.nextHandle = cp.nextHandle;
+    this.nextAttempt = cp.nextAttempt;
+    this.requests.clear();
+    for (const x of cp.requests) {
+      const r: AsyncRequest = { id: x.id, ability: x.ability, timeoutMs: x.timeoutMs, deadline: x.deadline, started: x.started, key: x.key, phase: x.phase };
+      const grant = x.grant === undefined ? undefined : this.grants.get(x.grant);
+      if (grant) r.grant = grant;
+      if (x.outcome) r.outcome = x.outcome;
+      if (x.rejected) r.rejected = x.rejected;
+      this.requests.set(r.id, r);
+    }
+    this.active = cp.active.map((x) => {
+      const a: Attempt = { id: x.id, grant: this.grants.get(x.grant)!, cursor: x.cursor, state: 'active', ownedTags: x.ownedTags };
+      if (x.target !== undefined) a.target = ref.member(x.target);
+      if (x.wait) a.wait = { ...x.wait, tagAdded: [...x.wait.tagAdded], tagRemoved: [...x.wait.tagRemoved], events: [...x.wait.events], inputs: [...x.wait.inputs],
+        ...(x.wait.due !== undefined && { due: x.wait.due + shift }) };
+      const r = x.request === undefined ? undefined : this.requests.get(x.request);
+      if (r) { a.request = r; r.attempt = a; }
+      return a;
+    });
+    if (!keepOrder) for (const a of this.waiting()) a.wait!.began = this.order();
+    this.heldInputs.clear();
+    for (const i of cp.heldInputs) this.heldInputs.add(i);
+  }
+
   // ------------------------------------------------------------ internals
   private dueWait(instant: number, same: (a: number, b: number) => boolean): Attempt | undefined {
     return this.waiting().find((x) => x.wait!.due !== undefined && same(x.wait!.due, instant));
@@ -775,7 +838,7 @@ export class AbilitySystem {
           target = nearest(gc, at, 1, task.filter)[0];
           if (!target || !inRange(target)) return;
         }
-        target.applyEffect(gc.effectDefinition(task.effect), { source: gc, level });
+        gc.applyToOther(target, gc.effectDefinition(task.effect), level, a.id);
         return;
       }
       case 'ApplyEffectToActorsInRadius': {
@@ -784,7 +847,7 @@ export class AbilitySystem {
         if (!at) return;
         const def = gc.effectDefinition(task.effect);
         for (const t of overlapSphere(gc, at, task.radius, { ...task.filter, maxResults: task.maxTargets }))
-          t.applyEffect(def, { source: gc, level });
+          gc.applyToOther(t, def, level, a.id);
         return;
       }
       default:

@@ -37,7 +37,11 @@ export {
   type AttemptId, type GrantedAbility, type GrantOptions, type RefusedGrant, type TargetFilter, type TaskDefinition,
 } from './gc/abilities.ts';
 export { ControllerGroup, defaultTeamModel } from './gc/controller.ts';
-export type { Relation, TeamModel } from './gc/controller.ts';
+export type { Relation, Speculation, TeamModel } from './gc/controller.ts';
+export { AUTHORITATIVE_ONLY_TAG } from './gc/effects.ts';
+export type {
+  AsyncRequestState, AttemptState, ControllerCheckpoint, EffectInstanceState, GrantState, ModifierState, RestoreOptions, WaitState,
+} from './gc/checkpoint.ts';
 export { distance, nearest, overlapSphere, passesFilter, withinRange } from './gc/spatial.ts';
 export type { SpatialFilter } from './gc/spatial.ts';
 export type { AbilitySnapshot, RefusedAbilitySnapshot } from './snapshot.ts';

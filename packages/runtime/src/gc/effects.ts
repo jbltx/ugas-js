@@ -65,7 +65,12 @@ export interface EffectDefinition {
   executionPolicy: ExecutionPolicy;
   maxInstances?: number;
   priority: number;
+  /** `EffectTags` lists `Gameplay.Effect.AuthoritativeOnly`: never applied speculatively (§13.7, §13.8.4). */
+  authoritativeOnly?: boolean;
 }
+
+/** The `EffectTags` entry marking an effect only the server applies (§13.7). */
+export const AUTHORITATIVE_ONLY_TAG = 'Gameplay.Effect.AuthoritativeOnly';
 
 type Raw = Record<string, unknown>;
 
@@ -157,6 +162,7 @@ export function normalizeEffect(raw: unknown): EffectDefinition {
     blockedTags: tags('ApplicationBlockedTags'),
     priority: 0,
   };
+  if (Array.isArray(raw.EffectTags) && raw.EffectTags.includes(AUTHORITATIVE_ONLY_TAG)) def.authoritativeOnly = true;
   if (raw.Priority !== undefined) {
     if (typeof raw.Priority !== 'number' || !Number.isFinite(raw.Priority)) fail('Priority', 'must be a number');
     def.priority = raw.Priority as number;

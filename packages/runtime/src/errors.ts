@@ -10,8 +10,10 @@
  * - `request-identity-reused`: an attempt ID repeated with a different payload (§8.8.1: IDs are never reused).
  * - `request-budget-exhausted`: a new attempt ID beyond the controller's bound on the IDs it knows.
  * - `time-backwards`: the monotonic clock asked to move backwards (or by a non-finite amount).
+ * - `checkpoint-unresolved`: a controller checkpoint (§13.8.3) that cannot be captured or restored
+ *   as it is: a reference to a controller outside the group, or a name or attribute the controller lacks.
  */
-export type RuntimeErrorCode = DataErrorCode | 'invalid-timeout' | 'request-identity-reused' | 'request-budget-exhausted' | 'time-backwards';
+export type RuntimeErrorCode = DataErrorCode | 'invalid-timeout' | 'request-identity-reused' | 'request-budget-exhausted' | 'time-backwards' | 'checkpoint-unresolved';
 /** The codes that say data cannot be used: a limit of this runtime, or a rule of the specification. */
 export type DataErrorCode = 'not-implemented' | 'data-refused';
 export const isDataErrorCode = (c: RuntimeErrorCode | undefined): c is DataErrorCode => c === 'not-implemented' || c === 'data-refused';

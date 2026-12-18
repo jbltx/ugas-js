@@ -4,6 +4,7 @@ import { Attributes, type AttributeDefinition, type BoundModifier, type Resolved
 import { evaluateAttributeBased, normalizeEffect, type AttributeBasedMagnitude, type EffectDefinition, type EffectModifier, type Magnitude } from './effects.ts';
 import { CurveTable, curveValue, type RefusedCurve } from './curves.ts';
 import { TagContainer } from './tags.ts';
+import type { ControllerCheckpoint, EffectInstanceState, RestoreOptions } from './checkpoint.ts';
 import {
   AbilitySystem, normalizeAbility,
   type AbilityDefinition, type AbilityHandle, type ActivationResult, type GrantedAbility, type GrantOptions,
@@ -267,6 +268,16 @@ export class ControllerGroup {
 }
 
 /** An ability event of a run trace: `activated` once Commit is done, `ended`/`cancelled` once the owned tags are gone. */
+/**
+ * Set on a controller while a prediction client runs it speculatively (§13.8.4). An ability task's
+ * application on another controller is then handed to `overlay` instead of being made, and an
+ * effect tagged `Gameplay.Effect.AuthoritativeOnly` is refused (§13.7).
+ */
+export interface Speculation {
+  /** An application the attempt `attempt` would make on `target`, recorded instead of applied. */
+  overlay(attempt: number, target: GameplayController, def: EffectDefinition): void;
+}
+
 export interface AbilityEvent { event: 'activated' | 'rejected' | 'ended' | 'cancelled'; ability: string; at: number }
 
 /** Name of the generated effect holding the owned tags; not a legal entity name. */
@@ -448,6 +459,131 @@ export class GameplayController {
     this.flush();
   }
 
+  // ---------------------------------------------------------- speculation
+  /** Set while the controller runs speculatively (§13.8.4); undefined otherwise. */
+  speculation?: Speculation;
+
+  /**
+   * An application an ability task of this controller makes on `target` (§10.8): made at once,
+   * unless the controller is speculating and `target` is another controller, when it is handed to
+   * `speculation.overlay` and nothing is applied (§13.8.4).
+   */
+  applyToOther(target: GameplayController, def: EffectDefinition, level: number, attempt: number): void {
+    if (this.speculation && target !== this) {
+      this.speculation.overlay(attempt, target, def);
+      return;
+    }
+    target.applyEffect(def, { source: this, level });
+  }
+
+  // ----------------------------------------------------------- checkpoint
+  /**
+   * The controller's whole gameplay state as plain JSON data (§13.8.3): Base Values, effect
+   * instances with their timers, levels and captured magnitudes, grants, active and asynchronous
+   * attempts, handle counters and the clock. The event logs are not part of it. A live magnitude
+   * or a target on another controller is named by its id in the group; throws
+   * `checkpoint-unresolved` when that controller is not a member.
+   */
+  captureState(): ControllerCheckpoint {
+    const members = this.group.controllers;
+    const id = (gc: GameplayController | undefined, what: string): number => {
+      const i = gc ? members.indexOf(gc) : -1;
+      if (i < 0) throw new UgasError('checkpoint-unresolved', `captureState: ${what} reads a controller outside the group`);
+      return i;
+    };
+    const encode = (i: Instance): EffectInstanceState => ({
+      handle: i.handle, effect: this.registry.get(i.def.name) === i.def ? i.def.name : i.def,
+      state: i.state as 'active' | 'queued', level: i.level, start: i.start, ticks: i.ticks,
+      ...(i.duration !== undefined && { duration: i.duration }), ...(i.expireAt !== undefined && { expireAt: i.expireAt }),
+      order: i.order,
+      modifiers: i.modifiers.map((m) => ({
+        attribute: m.attribute, operation: m.operation, magnitude: m.magnitude,
+        ...(m.channel !== undefined && { channel: m.channel }),
+        ...(m.from && { from: id(members.find((c) => c.attributes === m.from), `effect ${JSON.stringify(i.def.name)}`) }),
+      })),
+    });
+    // A deep copy, shared with nothing the controller keeps; the data is JSON throughout.
+    return JSON.parse(JSON.stringify({
+      time: this.now,
+      attributes: Object.fromEntries(this.attributes.names.map((n) => [n, this.attributes.base(n)])),
+      effects: [...this.active.map(encode), ...[...this.queues.values()].flat().map(encode)],
+      nextEffectHandle: this.nextHandle,
+      abilities: this.abilities.captureState({
+        ability: (def) => (this.abilityRegistry.get(def.name) === def ? def.name : def),
+        id: (gc) => id(gc, 'an ability target'),
+      }),
+    } satisfies ControllerCheckpoint)) as ControllerCheckpoint;
+  }
+
+  /**
+   * Installs a checkpoint from `captureState` (§13.8.3), replacing the whole gameplay state; tags
+   * and attribute modifiers are rebuilt from the active instances. Emits no event, applies nothing,
+   * runs no task and calls nothing back. See `RestoreOptions` for `at` and `keepOrder`. Throws
+   * `checkpoint-unresolved`, changing nothing, when a reference cannot be resolved: a controller id
+   * that is not a member, an effect, ability or attribute this controller does not know.
+   */
+  restoreState(cp: ControllerCheckpoint, options: RestoreOptions = {}): void {
+    const fail = (why: string, cause?: unknown): never => {
+      throw new UgasError('checkpoint-unresolved', `restoreState: ${why}`, { cause });
+    };
+    const members = this.group.controllers;
+    const member = (i: number): GameplayController => members[i] ?? fail(`controller ${i} is not a member of the group`);
+    for (const n of this.attributes.names)
+      if (typeof cp.attributes[n] !== 'number') fail(`the checkpoint has no Base Value for ${JSON.stringify(n)}`);
+    const effect = (e: string | EffectDefinition): EffectDefinition => {
+      try { return this.definition(e); } catch (x) { return fail(`effect ${JSON.stringify(e)}: ${(x as Error).message}`, x); }
+    };
+    const ability = (a: string | AbilityDefinition): AbilityDefinition => {
+      try { return typeof a === 'string' ? this.abilityDefinition(a) : a; } catch (x) { return fail(`ability ${JSON.stringify(a)}: ${(x as Error).message}`, x); }
+    };
+    // Every reference is resolved before anything changes.
+    const restored = cp.effects.map((e): Instance => {
+      const def = effect(e.effect);
+      const modifiers = e.modifiers.map((m): BoundModifier => {
+        const { from, ...rest } = m;
+        const reads = from === undefined ? this.attributes : member(from).attributes;
+        if (!this.attributes.has(m.attribute)) fail(`effect ${JSON.stringify(def.name)} modifies unknown attribute ${JSON.stringify(m.attribute)}`);
+        if (typeof m.magnitude !== 'number' && !reads.has(m.magnitude.backingAttribute))
+          fail(`effect ${JSON.stringify(def.name)} reads unknown attribute ${JSON.stringify(m.magnitude.backingAttribute)}`);
+        return from === undefined ? rest : { ...rest, from: reads };
+      });
+      return {
+        handle: e.handle, def, state: e.state, start: e.start, order: e.order, level: e.level, ticks: e.ticks, modifiers,
+        ...(e.duration !== undefined && { duration: e.duration }), ...(e.expireAt !== undefined && { expireAt: e.expireAt }),
+      };
+    });
+    const grants = new Map(cp.abilities.grants.map((g) => [g.handle, ability(g.ability)]));
+    for (const a of cp.abilities.active) {
+      if (!grants.has(a.grant)) fail(`attempt ${a.id} names unknown grant ${a.grant}`);
+      if (a.target !== undefined) member(a.target);
+    }
+
+    const at = options.at ?? cp.time;
+    const shift = at - cp.time;
+    this.now = at;
+    this.attributes.restore(cp.attributes);
+    this.tags.clear();
+    this.instances.clear();
+    this.active = [];
+    this.queues.clear();
+    this.nextHandle = cp.nextEffectHandle;
+    // Handle order is application order, which removeEffectsNamed follows.
+    for (const inst of [...restored].sort((x, y) => x.handle - y.handle)) this.instances.set(inst.handle, inst);
+    for (const inst of restored) {
+      if (shift !== 0) {
+        inst.start += shift;
+        if (inst.expireAt !== undefined) inst.expireAt += shift;
+      }
+      if (inst.state === 'queued') { this.queue(inst.def.name).push(inst); continue; }
+      const def = inst.def;
+      this.attributes.addModifiers(inst.handle, def.period ? inst.modifiers.filter((m) => m.operation === 'Multiply') : inst.modifiers, def.priority);
+      if (!options.keepOrder) inst.order = this.group.nextOrder();
+      this.active.push(inst);
+      for (const t of def.grantedTags) this.tags.add(t);
+    }
+    this.abilities.restoreState(cp.abilities, { ability: (a) => ability(a), member }, shift, options.keepOrder ?? false);
+  }
+
   // -------------------------------------------------------------- effects
   /**
    * Applies an effect to this controller, by registered `Name` or as a definition, at the current
@@ -458,6 +594,7 @@ export class GameplayController {
     const now = this.now;
     const source = options.source ?? this;
     const level = levelOf(options.level);
+    if (this.speculation && def.authoritativeOnly) return this.reject(def, now);
     if (!sameInstant(source.now, now))
       throw new Error(`applyEffect(${JSON.stringify(def.name)}): the source's clock (${source.now}) is not at the target's (${now})`);
 

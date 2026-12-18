@@ -1,0 +1,102 @@
+// A controller checkpoint (§13.8.3): one controller's whole gameplay state as plain JSON data, no
+// class instances and no functions, so it can be copied, stored and restored. Tags and attribute
+// modifiers are not in it: they are derived from the active instances, and rebuilt on restore.
+import type { AbilityDefinition, AttemptOutcome, AttemptPhase, RejectionReason } from './abilities.ts';
+import type { AttributeBasedMagnitude, EffectDefinition } from './effects.ts';
+import type { Operation } from './attributes.ts';
+import type { RngState } from './rng.ts';
+
+/**
+ * A modifier of one effect instance, as bound when it was applied: a captured magnitude (a
+ * Snapshot, a curve already read) is a number; a live one is `AttributeBased`. `from` names the
+ * controller a live magnitude reads by its id in the group (`ControllerGroup.idOf`); absent, the
+ * controller the instance is on.
+ */
+export interface ModifierState {
+  attribute: string;
+  operation: Operation;
+  magnitude: number | AttributeBasedMagnitude;
+  channel?: string;
+  from?: number;
+}
+
+/** One active or queued effect instance with its timers. Times are on the controller's clock. */
+export interface EffectInstanceState {
+  handle: number;
+  /** A registered effect's `Name`, or the whole definition (generated and inline effects). */
+  effect: string | EffectDefinition;
+  state: 'active' | 'queued';
+  /** The `Level` of its application (§9.9). */
+  level: number;
+  /** When it became active (a queued one: when it was applied). */
+  start: number;
+  /** Scheduled executions done. */
+  ticks: number;
+  /** A HasDuration instance's evaluated duration. */
+  duration?: number;
+  expireAt?: number;
+  /** Ordering key in the group's one sequence; -1 for a queued instance. */
+  order: number;
+  modifiers: ModifierState[];
+}
+
+/** One ability grant. `ability` is a registered ability's `Name`, or the whole definition. */
+export interface GrantState { handle: number; ability: string | AbilityDefinition; level: number; inputId?: string }
+
+/** What a waiting task waits for; `began` is its ordering key, `due` a delay's due time. */
+export interface WaitState { began: number; due?: number; tagAdded: string[]; tagRemoved: string[]; events: string[]; inputs: string[] }
+
+/** One active attempt. `target` is the supplied target's id in the group; `request` the attempt ID it committed from. */
+export interface AttemptState { id: number; grant: number; cursor: number; wait?: WaitState; ownedTags: number | null; target?: number; request?: string }
+
+/** One known asynchronous attempt ID. `deadline` is on the group's monotonic clock (ms). `grant`: the grant's handle when it is still granted. */
+export interface AsyncRequestState {
+  id: string;
+  ability: string;
+  timeoutMs: number;
+  deadline: number;
+  started: number;
+  key: number;
+  phase: AttemptPhase;
+  grant?: number;
+  outcome?: AttemptOutcome;
+  rejected?: RejectionReason;
+}
+
+export interface ControllerCheckpoint {
+  /** The controller clock. */
+  time: number;
+  /** Base Values by attribute name. */
+  attributes: Record<string, number>;
+  /** Active instances in activation order, then queued ones in queue order. */
+  effects: EffectInstanceState[];
+  nextEffectHandle: number;
+  abilities: {
+    grants: GrantState[];
+    nextHandle: number;
+    nextAttempt: number;
+    /** Active attempts in activation order, with their task cursor and pending wait. */
+    active: AttemptState[];
+    /** Every known asynchronous attempt ID (§8.8.1) in start order, pending ones with their deadlines. */
+    requests: AsyncRequestState[];
+    /** Inputs held for `WaitInputRelease` (§10.8). */
+    heldInputs: string[];
+  };
+  /** Reserved for the controller's random streams by name; not written yet. */
+  rng?: Record<string, RngState>;
+}
+
+export interface RestoreOptions {
+  /**
+   * The controller time the checkpoint's `time` maps to; every absolute time in it (instance
+   * starts and expiries, delay waits) is shifted by the difference. Default: its own `time`.
+   * Validation deadlines are on the group's monotonic clock and are not shifted.
+   */
+  at?: number;
+  /**
+   * Keep the checkpoint's ordering keys (effect instances, waits). Default false: fresh keys are
+   * taken from the group's sequence, in the checkpoint's own order, so the restored state comes
+   * after everything already ordered in the group.
+   */
+  keepOrder?: boolean;
+}
