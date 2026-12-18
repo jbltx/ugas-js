@@ -33,8 +33,8 @@ export interface Frame { at: number; controllers: Record<string, ControllerState
 export interface EventRecord { at: number; controller: string; effect: string; event: string }
 
 /**
- * One controller's state in a run trace (conformance/core/trace.schema.json). `position` and
- * `regions` only in a scene scenario: `position` when the controller has an anchor.
+ * One controller's state in a run trace (conformance/core/trace.schema.json). `position` when the
+ * controller has an anchor, in every scenario; `regions` only in a scene scenario.
  */
 export interface TraceState {
   current: Record<string, number>; base: Record<string, number>; tags: Record<string, number>;
@@ -442,8 +442,9 @@ interface Recorded { gc: GameplayController; event: TraceEvent; states: Map<Game
 
 /**
  * Records a run trace from the group's events as they are processed: every controller's state after
- * each event. The generated effects have no event. With a scene, a state also has the controller's
- * `position` and its `regions`, which follow the `entered` and `left` events.
+ * each event. The generated effects have no event. A state has the controller's `position` when it
+ * has an anchor, in every scenario. With a scene, it also has its `regions`, which follow the
+ * `entered` and `left` events.
  */
 function traceRecorder(group: ControllerGroup, scene: SceneSpec | undefined) {
   const initial = new Map<GameplayController, TraceState>();
@@ -452,11 +453,11 @@ function traceRecorder(group: ControllerGroup, scene: SceneSpec | undefined) {
   const members = new Map<GameplayController, Set<string>>();
   const traceState = (gc: GameplayController): TraceState => {
     const { current, base, tags } = controllerState(gc);
-    if (!scene) return { current, base, tags };
     const a = gc.anchor;
+    const position = a && { position: [a[0], a[1], a[2]] as Position };
+    if (!scene) return { current, base, tags, ...position };
     const inside = members.get(gc);
-    return { current, base, tags, ...(a && { position: [a[0], a[1], a[2]] as Position }),
-      regions: declared.filter((r) => inside?.has(r)) };
+    return { current, base, tags, ...position, regions: declared.filter((r) => inside?.has(r)) };
   };
   const push = (gc: GameplayController, event: TraceEvent) =>
     events.push({ gc, event, states: new Map(group.controllers.map((c) => [c, traceState(c)])) });
