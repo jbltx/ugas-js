@@ -45,5 +45,9 @@ export {
   gradeScenario, gradeWith, runtimeInfo,
   type GradeCheck, type GradeError, type GradeErrorCode, type GradeOptions, type GradeResult, type GradeSource, type RefusedGrantRecord, type RuntimeInfo,
 } from './grade.ts';
+export {
+  DEFAULT_INT_BUDGET, DeterministicRng, RNG_PROFILE, RngError,
+  type RngErrorCode, type RngState,
+} from './gc/rng.ts';
 export { errorCode, UgasError, type RuntimeErrorCode } from './errors.ts';
 export type { ControllerState } from './scenario/driver.ts';

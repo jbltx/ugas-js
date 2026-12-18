@@ -13,7 +13,7 @@ It runs the four corpora shipped in `@ugas/spec` and prints a scoreboard per ser
 - schema (`conformance`): the loader's validator must accept every `valid/` file and reject every `invalid/` file. This one is gating.
 - core (`core-conformance`): run through the scenario driver in `packages/runtime/src/scenario/`, the same code as the [grading API](grading.md). All 91 scenarios pass, including the 16 that build their controller from a genre pack (loaded by `conformance/pack.ts`). A test also runs the corpus at four update step sizes and expects the same results (`conformance/step-size.test.ts`).
 - engine (`engine-conformance`, series E: several controllers, source and target, ability activation): all 7 scenarios pass.
-- behaviour (`behavioral-conformance`): async validation, prediction and RNG are not implemented. All 90 scenarios are `unsupported`.
+- behaviour (`behavioral-conformance`): the 12 fixtures of model `rng` pass, played on `DeterministicRng` (`src/gc/rng.ts`, profile `ugas-pcg32-v1`, §9.5.1) by `conformance/rng-model.ts`. Async validation (series A) and prediction (series N, and the two R4 fixtures, which use model `prediction`) are not implemented; those 78 scenarios are `unsupported`.
 
 All supported scenarios run at four update step sizes.
 

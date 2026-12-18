@@ -4,6 +4,7 @@
 import { runCoreScenario as drive } from '../src/scenario/driver.ts';
 import { UNSUPPORTED, type CoreObservation, type CoreScenario, type Json } from '../src/scenario/types.ts';
 import { loadPack } from './pack.ts';
+import { runRngFixture } from './rng-model.ts';
 
 export {
   UNSUPPORTED,
@@ -33,8 +34,11 @@ export function runCoreScenario(s: CoreScenario, step = Infinity): CoreObservati
   return drive(s, s.pack ? loadPack(s.pack.name) : undefined, step);
 }
 
-/** Every core scenario, inline or pack, runs on the GameplayController; so do the engine scenarios without abilities. */
+/**
+ * Every core scenario, inline or pack, runs on the GameplayController; so do the engine scenarios without abilities.
+ * Behaviour fixtures of model `rng` run on DeterministicRng; models `async` and `prediction` are unsupported.
+ */
 export const adapter: ConformanceAdapter = {
   core: (s) => runCoreScenario(s),
-  behavior: () => UNSUPPORTED,
+  behavior: (f) => (f.model === 'rng' ? runRngFixture(f) : UNSUPPORTED),
 };
