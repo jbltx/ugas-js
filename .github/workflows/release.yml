@@ -1,0 +1,46 @@
+name: release
+
+# On each push to main, changesets/action either opens or updates the "chore: release" PR
+# (while changesets are pending) or, once that PR is merged, runs `pnpm run release`, which
+# builds @ugas/runtime and publishes it with `changeset publish`, then tags and creates the
+# GitHub release. npm auth is trusted publishing (OIDC): no npm token. See RELEASING.md.
+
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  id-token: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24.4
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm -s conformance
+      - name: Version PR or publish
+        uses: changesets/action@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
+        with:
+          version-script: pnpm run version
+          publish-script: pnpm run release
+          pr-title: "chore: release"
+          commit-message: "chore: version packages"
+        env:
+          # pnpm publish exchanges the GitHub OIDC token with npm (trusted publishing).
+          NPM_CONFIG_PROVENANCE: "true"

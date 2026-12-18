@@ -239,7 +239,7 @@ Grading never throws for bad data or a bad scenario. Only an invalid option thro
 
 It is deterministic. The same files, scenario and options give a byte-identical `JSON.stringify(result)`. The result has no timestamps and no absolute paths. `checks` and `observations` do not depend on `step` or `trace`, and the trace frames do not depend on `step`.
 
-The package ships TypeScript source and is not published. A consumer links this checkout (for example `pnpm add link:../ugas-js/packages/runtime`) and runs Node 24 or newer.
+Install the published package with `npm install @ugas/runtime` (Node 24 or newer). For unreleased work, link this checkout instead (for example `pnpm add link:../ugas-js/packages/runtime`).
 
 ## What the runtime refuses
 
@@ -288,7 +288,7 @@ All pins live in the `catalog:` of `pnpm-workspace.yaml`, with an override forci
 
 The repo uses [Changesets](https://changesets.dev). Every change that affects a package adds a file under `.changeset/`: run `pnpm changeset`, or write it by hand. It names the packages with a bump each and says what changed, starting with `[Added]`, `[Changed]` or `[Fixed]`.
 
-`pnpm run version` turns the pending changesets into version bumps and changelog entries. `pnpm changeset status` lists what is pending. Both packages are private, so nothing is published.
+`pnpm changeset status` lists what is pending. Releases go through the `chore: release` PR; see [RELEASING.md](RELEASING.md).
 
 ## Known limits
 
