@@ -879,6 +879,34 @@ describe('hold order and the set latch (§10.7, §11.10)', () => {
     }
   });
 
+  test('edges of one input call trigger in Action order: set Priority, then set Name', () => {
+    // A1 is declared first, but A2's set wins on Priority, then on Name.
+    for (const [setA1, setA2] of [['A', 'B\nPriority: 1'], ['B', 'A']]) {
+      const w = world({
+        actions: action('A1', 'OnPressed') + '\n' + action('A2', 'OnPressed') + '\n' + extra,
+        sets: set(setA1!, ['A1']) + '\n' + set(setA2!, ['A2']),
+        mappings: rawMapping(setA1!.split('\n')[0]!, [['A1', 'Key.1']]) + '\n'
+          + rawMapping(setA2!.split('\n')[0]!, [['A2', 'Key.1']]),
+        grants: grant('Set10', 'A1') + grant('Add1', 'A2'),
+      });
+      w.setRawInput('Key.1', 1);
+      w.advance(0.25);
+      expect(hits(w)).toBe(10); // Add1 (A2), then Set10 (A1); declaration order would give 11
+    }
+  });
+
+  test('edges of one input call in one set trigger in binding declaration order', () => {
+    const w = world({
+      actions: action('A1', 'OnPressed') + '\n' + action('A2', 'OnPressed') + '\n' + extra,
+      sets: set('Main', ['A1', 'A2']),
+      mappings: rawMapping('Main', [['A2', 'Key.1'], ['A1', 'Key.1']]),
+      grants: grant('Set10', 'A1') + grant('Add1', 'A2'),
+    });
+    w.setRawInput('Key.1', 1);
+    w.advance(0.25);
+    expect(hits(w)).toBe(10); // A2's binding is declared first
+  });
+
   test('an input held when its set becomes active starts no hold there; the next press does', () => {
     const w = world({
       actions: action('Act', 'OnPressed'),
@@ -926,6 +954,43 @@ describe('per-set buffering (§11.7)', () => {
     // Dropping the oldest entry of the whole buffer would have lost B.
     w.controller('p').removeEffect(h);
     w.advance(0.1);
+    expect(hits(w)).toBe(1);
+  });
+
+  const blocked = '  - Type: ApplyEffectToOwner\n    Params: { EffectClass: Tick }\nTags:\n  ActivationBlockedTags: [State.Busy]\n';
+
+  test('an entry whose recorded set stops being active is discarded, even if another active set has its Action', () => {
+    // Press while Busy: through Hi (Priority 1, active only while Busy). Busy ends: Lo still has Act.
+    const w = world({
+      actions: action('Act', 'OnPressed'),
+      sets: set('Hi', ['Act'], 'Priority: 1\nActivationTags: { RequiredTags: [State.Busy] }\nInputBuffer: { Enabled: true, BufferWindow: 1, MaxBufferSize: 2 }\n') + '\n'
+        + set('Lo', ['Act'], 'InputBuffer: { Enabled: true, BufferWindow: 1, MaxBufferSize: 2 }\n'),
+      mappings: mapping('Hi', { Act: ['Key.Space'] }) + '\n' + mapping('Lo', { Act: ['Key.Space'] }),
+      tasks: blocked,
+    });
+    const h = w.controller('p').applyEffect('Busy').handle!;
+    w.setRawInput('Key.Space', 1);
+    w.setRawInput('Key.Space', 0);
+    w.advance(0.1);
+    w.controller('p').removeEffect(h);
+    w.advance(0.1);
+    expect(hits(w)).toBe(0);
+  });
+
+  test('a hold that completes and activates nothing is buffered, stamped with its completion instant', () => {
+    const w = world({
+      actions: action('Act', 'OnPressed'),
+      sets: set('Main', ['Act'], 'InputBuffer: { Enabled: true, BufferWindow: 0.15, MaxBufferSize: 2 }\n'),
+      mappings: rawMapping('Main', [['Act', 'Key.Space', '    HoldThreshold: 0.3\n']]),
+      tasks: blocked,
+    });
+    const h = w.controller('p').applyEffect('Busy').handle!;
+    w.setRawInput('Key.Space', 1);
+    w.advance(0.1); // pressed at 0.1
+    w.advance(0.3); // the hold completes at 0.4, blocked: buffered at 0.4
+    expect(hits(w)).toBe(0);
+    w.controller('p').removeEffect(h);
+    w.advance(0.1); // t=0.5: within the window of 0.4, outside that of the press
     expect(hits(w)).toBe(1);
   });
 });

@@ -44,6 +44,7 @@ The viewer and runtime apply these without any authoring.
   - An action edge activates the controlled instance's grants whose `InputID` equals the action `Name`.
   - No target is supplied, so tasks that need one pick the nearest.
   - Raw input set between two ticks is processed at the next tick, in call order, before the events due at it (§11.10).
+  - When one input change turns several actions on or off, their edges trigger by set (higher `Priority` first, then `Name`), then in binding order.
   - Several bindings of one action are alternatives. Several `Inputs` of one `Digital` binding are a chord: all must be on. An axis binding is on when one of its inputs is.
   - `WhileHeld` triggers when the action turns on, then once at each later tick while it stays on.
   - A set that becomes active while a bound input is held keeps the action off until the next press. A set that stops being active turns its actions off without `OnReleased`, unless another active set still provides them.
@@ -52,7 +53,7 @@ The viewer and runtime apply these without any authoring.
   - A binding with `HoldThreshold` turns on once its input has stayed on that long, at that exact instant whatever the tick size. At that instant it is ordered like a wait that began at the press.
   - A set that becomes active while a hold binding's input is held starts no hold. The next press does.
   - An on binding of a `ConsumeInput` action hides its inputs from other actions' bindings of lower `Priority`: give a chord such as Shift+1 a higher `Priority` than a plain 1. A hidden binding is off without `OnReleased` and stays off until its key is released.
-  - A set with `InputBuffer.Enabled` keeps a press that activated nothing for `BufferWindow` seconds and retries it at each tick (§11.7). One buffer holds every set's entries; a set's `MaxBufferSize` drops that set's oldest.
+  - A set with `InputBuffer.Enabled` keeps a press that activated nothing for `BufferWindow` seconds and retries it at each tick (§11.7). A completed hold counts as a press. An entry is dropped once the set it came through is no longer active. One buffer holds every set's entries; a set's `MaxBufferSize` drops that set's oldest.
 - **Key names** (`packages/viewer/src/keys.ts`, from `KeyboardEvent.code`). Both name key positions on a US QWERTY layout:
   - Used by the pinned spec's examples and genre packs: `Key.<Letter>` (`Key.W`), the digit row as `Key.0`..`Key.9`, `Key.Space`, `Key.LeftShift`, `Key.Escape`.
   - The rest follows the §11.4 keyboard catalogue ([jbltx/ugas#162](https://github.com/jbltx/ugas/pull/162)): `Key.F1`..`Key.F12`, `Key.Enter`, `Key.Tab`, `Key.Backspace`, `Key.Delete`, `Key.Insert`, `Key.Home`, `Key.End`, `Key.PageUp`, `Key.PageDown`, `Key.CapsLock`, Left/Right `Shift`, `Ctrl`, `Alt`, `Meta` (`Key.LeftCtrl`), `Key.UpArrow` and the other arrows, `Key.Minus`, `Key.Equals`, `Key.LeftBracket`, `Key.RightBracket`, `Key.Backslash`, `Key.Semicolon`, `Key.Quote`, `Key.Comma`, `Key.Period`, `Key.Slash`, `Key.Backquote`, `Key.Numpad0`..`Key.Numpad9`, `Key.NumpadAdd`, `Key.NumpadSubtract`, `Key.NumpadMultiply`, `Key.NumpadDivide`, `Key.NumpadDecimal`, `Key.NumpadEnter`.
