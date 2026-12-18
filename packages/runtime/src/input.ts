@@ -75,6 +75,8 @@ export interface ActionDefinition {
   trigger: TriggerBehavior;
   /** `ConsumeInput` (§11.2), default true. */
   consume?: boolean;
+  /** `TapThreshold` in seconds (schema default 0.2): the longest press an `OnTap` counts. */
+  tapThreshold?: number;
 }
 
 export interface ActionSetDefinition {
@@ -101,9 +103,91 @@ type Step = (v: number) => number;
  * is. `steps`: the modifier pipeline each input value of a Digital or Axis1D binding goes through
  * (§11.6). `hold`: its `HoldThreshold` in seconds.
  */
-interface Binding { inputs: string[]; chord: boolean; priority: number; order: number; steps: Step[]; hold?: number }
+interface Binding {
+  inputs: string[]; chord: boolean; priority: number; order: number; steps: Step[]; hold?: number;
+  /** An Axis2D or Axis3D binding: its raw vector from the inputs, and its modifier pipeline (§11.5, §11.6). */
+  vector?: { read: (get: (input: string) => number) => number[]; steps: VectorStep[] };
+}
+
+/** A step of an Axis2D or Axis3D binding's modifier pipeline (§11.6), on a vector of 2 or 3 components. */
+type VectorStep = (v: number[]) => number[];
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+
+/** Catalogued inputs that report a 2D vector (§11.4); the runtime reads their `.X` and `.Y` inputs. */
+const VECTOR_INPUTS = new Set(['Mouse.Axis', 'Gamepad.LeftStick', 'Gamepad.RightStick']);
+
+/** Scales `v` to length `len`; the zero vector stays zero. */
+const toLength = (v: number[], len: number) => {
+  const m = Math.hypot(...v);
+  return m === 0 ? v.map(() => 0) : v.map((c) => (c / m) * len);
+};
+
+/**
+ * A modifier as a step on the vector of an Axis2D (`dims` 2) or Axis3D (`dims` 3) binding (§11.6),
+ * with the §11.6 parameter defaults; the components a parameter does not name are kept. A string
+ * instead for what §11.6 does not define on a vector, or this runtime does not implement there: the
+ * reason it is refused.
+ */
+export function vectorModifierStep(m: { Name: string; Type: string; Params?: Record<string, any> }, dims: 2 | 3): VectorStep | string {
+  const p = m.Params ?? {};
+  switch (m.Type) {
+    case 'DeadZone': {
+      const inner = p.InnerThreshold ?? 0, outer = p.OuterThreshold ?? 1;
+      if ((p.DeadZoneShape ?? 'Axial') === 'Axial') {
+        const s = modifierStep(m)!;
+        return (v) => v.map(s);
+      }
+      // Radial: on the magnitude of the 2D vector; below inner gives zero, above outer length 1.
+      if (dims !== 2) return 'a Radial DeadZone is defined on a 2D vector only (§11.6)';
+      return (v) => {
+        const len = Math.hypot(...v);
+        return len < inner ? v.map(() => 0) : len > outer ? toLength(v, 1) : v;
+      };
+    }
+    case 'Sensitivity': {
+      const k = p.Multiplier ?? 1;
+      if (dims === 3 && (p.MultiplierX !== undefined || p.MultiplierY !== undefined)) {
+        return 'MultiplierX and MultiplierY are defined for 2D actions only (§11.6)';
+      }
+      const ks = [p.MultiplierX ?? k, p.MultiplierY ?? k, k];
+      return (v) => v.map((c, i) => c * ks[i]);
+    }
+    case 'ResponseCurve': {
+      const type = p.CurveType ?? 'Linear';
+      // A curve that changes nothing needs no answer to "per component or on the magnitude".
+      const identity = type === 'Linear' || (type === 'Exponential' && (p.Exponent ?? 1) === 1)
+        || (type === 'Custom' && !(p.CurvePoints ?? []).length);
+      if (identity) return (v) => v;
+      if (type === 'SCurve') return 'a ResponseCurve SCurve has no formula (§11.6)';
+      return `a ${type} ResponseCurve on a vector is not defined per component or on the magnitude (§11.6)`;
+    }
+    case 'AxisInvert': return (v) => v.map((c, i) => ((i === 0 && p.InvertX) || (i === 1 && p.InvertY) ? -c : c));
+    case 'AxisScale': {
+      const s = [p.ScaleX ?? 1, p.ScaleY ?? 1, p.ScaleZ ?? 1];
+      return (v) => v.map((c, i) => c * s[i]);
+    }
+    case 'AxisSwizzle': {
+      const order = String(p.SwizzleOrder ?? 'XYZ');
+      if ([...order].sort().join('') !== 'XYZ') return `SwizzleOrder "${order}" is not an order of X, Y and Z`;
+      const from = [...order].map((c) => 'XYZ'.indexOf(c));
+      // out[i] = in[from[i]] and its inverse agree only when the order swaps at most one pair.
+      if (from.some((f, i) => from[f] !== i)) return `SwizzleOrder "${order}": §11.6 does not say whether it names sources or destinations`;
+      // The value is padded with zeros to three components, then cut back (§11.6 "One-Component Values").
+      return (v) => from.slice(0, dims).map((f) => v[f] ?? 0);
+    }
+    case 'RadialScaling': {
+      const r = p.MaxRadius ?? 1;
+      return (v) => (Math.hypot(...v) > r ? toLength(v, r) : v);
+    }
+    case 'Normalize': return (v) => toLength(v, 1);
+    case 'TriggerThreshold': return 'a TriggerThreshold on a vector is not defined (§11.6)';
+    case 'Clamp':
+      if (p.Min === undefined && p.Max === undefined) return (v) => v;
+      return 'a Clamp on a vector is not defined per component or on the magnitude (§11.6)';
+  }
+  return `${m.Type} is not implemented`;
+}
 
 /**
  * A modifier as a scalar step (§11.6 "One-Component Values"), for the value of a Digital or Axis1D
@@ -182,8 +266,13 @@ export interface RefusedBinding {
  * bindings. A binding the router cannot honour (an unimplemented or unknown modifier) or a repeated
  * pair is left out and listed by `refusedBindings()`; the world is still created.
  *
- * Not implemented: modifiers on Axis2D/Axis3D actions, rebinding (§11.8), more than one local
- * player (§11.9), `OnTap`/`OnDoubleTap` (never triggered; `createWorld` rejects grants bound to them).
+ * An Axis2D or Axis3D binding carries a vector (§11.5 "Axis binding", "Composite binding"); its
+ * `Modifiers` process the vector (`vectorModifierStep`) and it is on when a component is nonzero.
+ * `OnTap` triggers on the release edge when it comes no later than `TapThreshold` after the action
+ * turned on; an action turned off without a release (hiding, its set stopping) gives no tap.
+ *
+ * Not implemented: `OnDoubleTap` (its bindings are refused), rebinding (§11.8), more than one
+ * local player (§11.9).
  */
 export class InputRouter {
   readonly actions = new Map<string, ActionDefinition>();
@@ -194,6 +283,8 @@ export class InputRouter {
   private readonly raw = new Map<string, number>();
   /** Actions currently on. */
   private readonly held = new Set<string>();
+  /** Actions currently on -> the tick time they turned on, for `OnTap`. */
+  private readonly onSince = new Map<string, number>();
   /**
    * Actions whose input was held when a set made them available (§11.10 rule 5): they stay off
    * until their bindings are all off, then the next press turns them on.
@@ -215,6 +306,8 @@ export class InputRouter {
   /** Names of the active sets as last seen, to tell a set change from an input change. */
   private lastSets: string | undefined;
   private readonly refused: RefusedBinding[] = [];
+  /** Actions with a binding in a mapping that applies, refused or not. */
+  private readonly declared = new Set<string>();
 
   /** `holdOrder`: ordering keys for holds (§10.7 "began waiting"); the world passes its group's sequence. */
   constructor(game: Game, holdOrder?: () => number) {
@@ -223,6 +316,7 @@ export class InputRouter {
     for (const a of Object.values(game.byType.input_action ?? {})) {
       this.actions.set(a.Name, {
         name: a.Name, valueType: a.ValueType, trigger: a.TriggerBehavior ?? 'OnPressed', consume: a.ConsumeInput !== false,
+        tapThreshold: a.TapThreshold ?? 0.2,
       });
     }
     for (const s of Object.values(game.byType.input_action_set ?? {})) {
@@ -254,8 +348,9 @@ export class InputRouter {
       this.bindings.set(entity.ActionSet, perSet);
       for (const b of entity.Bindings ?? []) {
         const list = perSet.get(b.Action) ?? [];
-        // §11.5, §11.10 rule 2: the `Inputs` of a Digital binding are a chord. For an axis Action they
-        // are components, and a composite's slots are directions: either is on when one input is.
+        // §11.5, §11.10 rule 2: the `Inputs` of a Digital binding are a chord. For an Axis1D Action,
+        // or a composite of one, the binding is on when one input is. An Axis2D or Axis3D binding
+        // composes a vector, on when a component is nonzero after its modifiers.
         const digital = this.actions.get(b.Action)?.valueType === 'Digital';
         const first = (b.Inputs?.[0] ?? Object.values(b.CompositeInputs ?? {})[0]) as { Input: string } | undefined;
         const refuse = (code: RefusedBinding['code'], reason: string) => {
@@ -263,11 +358,25 @@ export class InputRouter {
         };
         const valueType = this.actions.get(b.Action)?.valueType;
         const oneComponent = digital || valueType === 'Axis1D';
+        const dims = valueType === 'Axis2D' ? 2 : valueType === 'Axis3D' ? 3 : undefined;
+        perSet.set(b.Action, list);
+        this.declared.add(b.Action);
+        if (this.actions.get(b.Action)?.trigger === 'OnDoubleTap') {
+          refuse('not-implemented', `action "${b.Action}": TriggerBehavior OnDoubleTap is not implemented (§11.2 does not say what the DoubleTapWindow measures)`);
+          continue;
+        }
         const steps: Step[] = [];
+        const vsteps: VectorStep[] = [];
         let refusedHere = false;
-        for (const n of oneComponent ? (b.Modifiers ?? []) as string[] : []) {
+        for (const n of oneComponent || dims ? (b.Modifiers ?? []) as string[] : []) {
           const m = modifiers[n] as any;
           if (!m) { refuse('data-refused', `unknown modifier "${n}"`); refusedHere = true; break; }
+          if (dims) {
+            const step = vectorModifierStep(m, dims);
+            if (typeof step === 'string') { refuse('not-implemented', `modifier "${n}" on a ${valueType} binding: ${step}`); refusedHere = true; break; }
+            vsteps.push(step);
+            continue;
+          }
           const step = modifierStep(m);
           if (!step) {
             refuse('not-implemented', `modifier "${n}": ${m.Type}${m.Type === 'ResponseCurve' ? ` ${m.Params?.CurveType}` : ''} is not implemented on a ${valueType} binding`);
@@ -276,14 +385,44 @@ export class InputRouter {
           }
           steps.push(step);
         }
-        if (refusedHere) { perSet.set(b.Action, list); continue; }
+        if (refusedHere) continue;
         const priority = b.Priority ?? 0;
         const hold = typeof b.HoldThreshold === 'number' ? { hold: b.HoldThreshold as number } : {};
-        const inputs = (b.Inputs ?? []).map((i: { Input: string }) => i.Input);
-        if (inputs.length) list.push({ inputs, chord: digital, priority, order: order++, steps, ...hold });
-        const composite = (Object.values(b.CompositeInputs ?? {}) as { Input: string }[]).map((c) => c.Input);
-        if (composite.length) list.push({ inputs: composite, chord: false, priority, order: order++, steps, ...hold });
-        perSet.set(b.Action, list);
+        let inputs: string[] = (b.Inputs ?? []).map((i: { Input: string }) => i.Input);
+        const compositeSlots = b.CompositeInputs ?? {};
+        let composite = (Object.values(compositeSlots) as { Input: string }[]).map((c) => c.Input);
+        let vector: Binding['vector'];
+        if (dims) {
+          // §11.5 "Axis binding": one input per component, or one input that reports the vector.
+          if (inputs.length === 1 && dims === 2 && VECTOR_INPUTS.has(inputs[0])) {
+            const [x, y] = [`${inputs[0]}.X`, `${inputs[0]}.Y`];
+            inputs = [inputs[0], x, y];
+            vector = { read: (get) => [get(x), get(y)], steps: vsteps };
+          } else if (inputs.length === dims) {
+            const own = inputs;
+            vector = { read: (get) => own.map(get), steps: vsteps };
+          } else if (inputs.length) {
+            const custom = (b.Inputs ?? []).some((i: { Device?: string }) => i.Device === 'Custom');
+            refuse(custom ? 'not-implemented' : 'data-refused', `a ${valueType} binding needs ${dims} single-axis inputs or one input that reports a ${dims}D vector (§11.5)${custom ? '; this runtime reads no vector from a Custom device' : ''}`);
+            inputs = [];
+          }
+          const slots = Object.keys(compositeSlots);
+          if (composite.length && (dims === 3 || slots.some((s) => s === 'Forward' || s === 'Backward'))) {
+            refuse('not-implemented', `a ${valueType} composite with slots ${slots.join(', ')}: §11.5 does not say which component each slot drives`);
+            composite = [];
+          }
+        }
+        if (inputs.length) list.push({ inputs, chord: digital, priority, order: order++, steps, ...hold, ...(vector && { vector }) });
+        if (composite.length) {
+          const slot = (s: string) => (compositeSlots[s] as { Input: string } | undefined)?.Input;
+          const [up, down, left, right] = ['Up', 'Down', 'Left', 'Right'].map(slot);
+          // §11.5 "Composite binding": Right minus Left is X, Up minus Down is Y, normalised when longer than 1.
+          const read = (get: (input: string) => number) => {
+            const v = [(right ? get(right) : 0) - (left ? get(left) : 0), (up ? get(up) : 0) - (down ? get(down) : 0)];
+            return Math.hypot(...v) > 1 ? toLength(v, 1) : v;
+          };
+          list.push({ inputs: composite, chord: false, priority, order: order++, steps, ...hold, ...(dims && { vector: { read, steps: vsteps } }) });
+        }
       }
     }
   }
@@ -332,7 +471,8 @@ export class InputRouter {
       const set = this.winningSet(a.name, active);
       let raw = false;
       for (const b of (set && this.bindings.get(set.name)?.get(a.name)) || []) {
-        const value = b.chord ? b.inputs.every((i) => isOn(i, b)) : b.inputs.some((i) => isOn(i, b));
+        const value = b.vector ? this.vectorOf(b, this.get).some((c) => c !== 0)
+          : b.chord ? b.inputs.every((i) => isOn(i, b)) : b.inputs.some((i) => isOn(i, b));
         raw ||= value;
         all.push({ action: a.name, b, value, set: set! });
       }
@@ -395,6 +535,37 @@ export class InputRouter {
     return out;
   }
 
+  /** A raw value as the router has processed it. */
+  private readonly get = (input: string) => this.raw.get(input) ?? 0;
+
+  /** The value of an Axis2D or Axis3D binding after its modifiers (§11.5, §11.6), from `get`. */
+  private vectorOf(b: Binding, get: (input: string) => number): number[] {
+    return b.vector!.steps.reduce((v, f) => f(v), b.vector!.read(get));
+  }
+
+  /**
+   * The value of an Axis2D or Axis3D action after modifiers, given the active sets: the value of its
+   * highest-`Priority` binding in its winning set whose value is nonzero, the first declared on a
+   * tie (pinned `input_mapping.json`, `Priority`: "the highest priority binding that is satisfiable
+   * wins"), else zeros. `get` reads raw values; by default as the router has processed them. Hiding,
+   * holds and the rule 5 latch are not applied: this is the value of the inputs, not whether the
+   * action is on. Undefined for an action that is not an axis of 2 or 3 components or that no
+   * applying mapping binds; zeros when its bindings were all refused.
+   */
+  vectorValue(action: string, active: ActionSetDefinition[], get: (input: string) => number = this.get): number[] | undefined {
+    const a = this.actions.get(action);
+    const dims = a?.valueType === 'Axis2D' ? 2 : a?.valueType === 'Axis3D' ? 3 : 0;
+    if (!dims || !this.declared.has(action)) return undefined;
+    const set = this.winningSet(action, active);
+    const list = [...((set && this.bindings.get(set.name)?.get(action)) || [])].filter((b) => b.vector);
+    list.sort((x, y) => y.priority - x.priority || x.order - y.order);
+    for (const b of list) {
+      const v = this.vectorOf(b, get);
+      if (v.some((c) => c !== 0)) return v;
+    }
+    return new Array<number>(dims).fill(0);
+  }
+
   /** The next hold not yet completed, if any (§11.10): the earliest due, then the lowest key. */
   nextHold(): { due: number; key: number } | undefined {
     let next: { due: number; key: number } | undefined;
@@ -422,9 +593,6 @@ export class InputRouter {
     }
   }
 
-  /** The actions this router knows of whose trigger it never fires. */
-  static readonly UNSUPPORTED: readonly TriggerBehavior[] = ['OnTap', 'OnDoubleTap'];
-
   /**
    * Re-evaluates every action, in action declaration order. `byInput`: after an input call, whose
    * edges trigger (rule 3). Otherwise after a change of the active sets: an action that would turn
@@ -444,14 +612,19 @@ export class InputRouter {
       if (bound === was) continue;
       if (bound) this.held.add(a.name);
       else this.held.delete(a.name);
+      const since = this.onSince.get(a.name);
+      if (bound) this.onSince.set(a.name, this.now);
+      else this.onSince.delete(a.name);
       emit({ kind: 'held', action: a.name, held: bound });
       if (bound) turnedOn.add(a.name);
-      // An action turned off by hiding emits no OnReleased (§11.10 "A hidden Action").
+      // An action turned off by hiding emits no OnReleased (§11.10 "A hidden Action"), nor OnTap.
       if (!byInput || (!bound && hiddenOff)) continue;
       const set = this.winningSet(a.name, active)?.name;
       const trigger: ActionEdge = { kind: 'trigger', action: a.name, ...(set !== undefined && { set }), byInput: true };
       if (bound && (a.trigger === 'OnPressed' || a.trigger === 'WhileHeld')) emit(trigger);
       if (!bound && a.trigger === 'OnReleased') emit(trigger);
+      // OnTap (§11.2): a release no later than `TapThreshold` after the action turned on.
+      if (!bound && a.trigger === 'OnTap' && since !== undefined && this.now <= since + a.tapThreshold!) emit(trigger);
     }
   }
 

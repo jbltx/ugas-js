@@ -242,14 +242,6 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
   // Input to abilities (§11). Only the controlled instance receives input (§11.9 rule 4): the
   // placement with `PlayerIndex: 0`. A scene without one has no controlled instance.
   const router = new InputRouter(game, () => group.nextOrder());
-  for (const inst of instances) {
-    for (const g of inst.gc.grantedAbilities()) {
-      const trigger = g.inputId === undefined ? undefined : router.actions.get(g.inputId)?.trigger;
-      if (trigger && InputRouter.UNSUPPORTED.includes(trigger)) {
-        throw new Error(`Instance "${inst.id}": ability ${g.ability} is bound to action "${g.inputId}", whose TriggerBehavior ${trigger} is not implemented`);
-      }
-    }
-  }
   const controlledInst = instances.find((i) => i.controlled);
   const activeSetsOf = (inst: Instance | undefined) =>
     inst ? router.activeSets((t) => inst.gc.allTagCount(t) > 0) : [];
@@ -414,7 +406,10 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
   collectCues();
 
   function build(): Snapshot {
-    const move = input.move(keys);
+    // The mover reads the Move action (Axis2D): its binding's value after modifiers, from the raw
+    // input as set, in the controlled instance's active sets. A game with no Move binding: WASD.
+    const value = router.vectorValue('Move', activeSetsOf(controlledInst), (i) => input.get(i));
+    const move: [number, number] = value?.length === 2 ? [value[0], value[1]] : input.move(keys);
     const list: InstanceSnapshot[] = instances.map((inst) => {
       const pose = anchors.get(inst.id);
       const gc = inst.gc;
