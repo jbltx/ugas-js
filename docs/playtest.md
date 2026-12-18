@@ -30,7 +30,7 @@ Script format, shared by both hosts:
 ] }
 ```
 
-A snapshot has `tick`, `time`, `scene`, `instances[]`, `regions[]`, `spawnPoints[]`, `actions` and `actionSets` (the controlled instance's active action sets, in declaration order). Each instance has:
+A snapshot has `tick`, `time`, `scene`, `instances[]`, `regions[]`, `spawnPoints[]`, `actions`, `actionSets` (the controlled instance's active action sets, in declaration order) and `refusedBindings` (bindings the runtime left out, each `{ set, action, input?, code, reason }`; `code` is `not-implemented` or `data-refused`; empty with none). Each instance has:
 
 - `id`, `controller`, `team` (string or null), `position`, `rotation`, `controlled`, `intent.velocity`;
 - `attributes`: Current Values;

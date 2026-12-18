@@ -210,24 +210,64 @@ export function createWorld(game: Game, sceneName?: string): World {
   /** Raw input changes since the last advance, in call order; processed at the next instant. */
   let pending: [string, number][] = [];
 
+  /** Input buffer (§11.7): triggers that activated nothing, with the set they came through. */
+  let buffered: { action: string; set: string; at: number }[] = [];
+
+  /** Attempts, in grant order and with no target, every grant whose InputID is the action's Name. */
+  function fire(inst: Instance, action: string): { bound: boolean; activated: boolean } {
+    let bound = false, activated = false;
+    for (const g of inst.gc.grantedAbilities()) {
+      if (g.inputId !== action) continue;
+      bound = true;
+      if (inst.gc.tryActivateAbility(g.handle).activated) activated = true;
+    }
+    return { bound, activated };
+  }
+
+  /**
+   * Drains the input buffer at the current instant (§11.7), before this update's input calls:
+   * expired entries are dropped, then entries are tried in order, skipping (and dropping) those whose
+   * set is no longer active; the first that activates something clears the buffer. Entries that fail
+   * stay for the next update until they expire.
+   */
+  function drainBuffer(inst: Instance): void {
+    if (!buffered.length) return;
+    const active = activeSetsOf(inst);
+    buffered = buffered.filter((e) => {
+      const set = active.find((s) => s.name === e.set);
+      return set?.buffer !== undefined && time - e.at < set.buffer.window;
+    });
+    for (const e of buffered) {
+      if (fire(inst, e.action).activated) {
+        buffered = [];
+        return;
+      }
+    }
+  }
+
   /**
    * Routes the recorded input at the current instant, as outside calls (§11.9): each trigger
-   * attempts, in grant order and with no target, every grant of the controlled instance whose
-   * InputID is the action's Name; held changes go to setInputHeld (WaitInputRelease).
+   * attempts the controlled instance's grants for the action (`fire`); held changes go to
+   * setInputHeld (WaitInputRelease). A trigger from an input call that activates none of its grants
+   * is buffered when the set it came through has `InputBuffer` enabled; past `MaxBufferSize`, the
+   * oldest entry is dropped.
    */
   function processInput(): void {
     const changes = pending;
     pending = [];
     const inst = controlledInst;
     if (!inst) return;
+    drainBuffer(inst);
     router.process(changes, () => activeSetsOf(inst), (edge) => {
       if (edge.kind === 'held') {
         inst.gc.setInputHeld(edge.action, edge.held);
         return;
       }
-      for (const g of inst.gc.grantedAbilities()) {
-        if (g.inputId === edge.action) inst.gc.tryActivateAbility(g.handle);
-      }
+      const r = fire(inst, edge.action);
+      const config = edge.byInput && edge.set !== undefined ? router.sets.find((s) => s.name === edge.set)?.buffer : undefined;
+      if (!config || !r.bound || r.activated) return;
+      buffered.push({ action: edge.action, set: edge.set!, at: time });
+      if (buffered.length > config.max) buffered.shift();
     });
   }
   const listeners = new Set<() => void>();
@@ -331,6 +371,7 @@ export function createWorld(game: Game, sceneName?: string): World {
       spawnPoints,
       actions: { Move: move },
       actionSets: activeSetsOf(controlledInst).map((s) => s.name),
+      refusedBindings: router.refusedBindings().map((r) => ({ ...r })),
     });
   }
 

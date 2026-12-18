@@ -1,3 +1,4 @@
+import type { RefusedBinding } from './input.ts';
 export type Vec3 = readonly [number, number, number];
 export type Quat = readonly [number, number, number, number];
 
@@ -76,6 +77,8 @@ export interface Snapshot {
   readonly actions: Readonly<Record<string, number | readonly number[]>>;
   /** Names of the controlled instance's active Action Sets (§11.3), in declaration order; empty with none controlled. */
   readonly actionSets: readonly string[];
+  /** Bindings the runtime left out at world creation, each `{ set, action, input?, code, reason }`; empty with none. */
+  readonly refusedBindings: readonly RefusedBinding[];
 }
 
 /** Deep-freezes plain data and returns it. */
