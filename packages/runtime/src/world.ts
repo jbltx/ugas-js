@@ -1,7 +1,7 @@
 import type { Entity, Game } from './game.ts';
 import { AnchorStore } from './anchors.ts';
 import { SceneRefusedError } from './errors.ts';
-import { InputRouter, moveKeys, RawInput, type MoveKeys } from './input.ts';
+import { InputRouter, moveKeys, RawInput, type ActionEdge, type MoveKeys } from './input.ts';
 import type { ViewerPort } from './port.ts';
 import { containsPoint, type RegionShape } from './region-geometry.ts';
 import {
@@ -295,8 +295,8 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
    * Routes the recorded input at the current instant, as outside calls (§11.9): each trigger
    * attempts the controlled instance's grants for the action (`fire`); held changes go to
    * setInputHeld (WaitInputRelease). A trigger from an input call that activates none of its grants
-   * is buffered when the set it came through has `InputBuffer` enabled; past `MaxBufferSize`, the
-   * oldest entry is dropped.
+   * is buffered when the set it came through has `InputBuffer` enabled; past that set's
+   * `MaxBufferSize`, the oldest entry of that set is dropped (one buffer, every set's entries).
    */
   function processInput(): void {
     const changes = pending;
@@ -304,7 +304,12 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
     const inst = controlledInst;
     if (!inst) return;
     drainBuffer(inst);
-    router.process(changes, () => activeSetsOf(inst), (edge) => {
+    router.process(changes, () => activeSetsOf(inst), routeEdge(inst), time);
+  }
+
+  /** Handles one edge of the router for `inst`: held changes, triggers and buffering (§11.7). */
+  function routeEdge(inst: Instance) {
+    return (edge: ActionEdge) => {
       if (edge.kind === 'held') {
         inst.gc.setInputHeld(edge.action, edge.held);
         return;
@@ -313,8 +318,28 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
       const config = edge.byInput && edge.set !== undefined ? router.sets.find((s) => s.name === edge.set)?.buffer : undefined;
       if (!config || !r.bound || r.activated) return;
       buffered.push({ action: edge.action, set: edge.set!, at: time });
-      if (buffered.length > config.max) buffered.shift();
-    });
+      if (buffered.filter((e) => e.set === edge.set).length > config.max) {
+        buffered.splice(buffered.findIndex((e) => e.set === edge.set), 1);
+      }
+    };
+  }
+
+  /**
+   * Hold thresholds (§11.10): a hold that completes at `d` is processed at exactly `d`, like a wait
+   * due then. Holds due strictly before `until` split the controllers' advance at their instant;
+   * with `until` itself (`atUpdate`), the holds due at the update, after its input calls.
+   */
+  function processHolds(until: number, atUpdate: boolean): void {
+    const inst = controlledInst;
+    if (!inst) return;
+    for (let d = router.nextHoldDue(); d !== undefined && (atUpdate ? d <= until : d < until); d = router.nextHoldDue()) {
+      if (!atUpdate) {
+        time = d;
+        group.advanceUntil(d);
+      }
+      router.processHolds(d, () => activeSetsOf(inst), routeEdge(inst));
+      if (!atUpdate) group.flush();
+    }
   }
   const listeners = new Set<() => void>();
   let tick = 0;
@@ -464,12 +489,15 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
     advance(dt) {
       if (!(dt >= 0)) throw new Error(`advance: dt must be a non-negative number, got ${dt}`);
       tick += 1;
-      time += dt;
+      const target = time + dt;
+      processHolds(target, false);
+      time = target;
       // The host rule at one instant: every controller up to t, then region applications and
       // removals at t, then the events due at t. Input recorded since the last tick is routed at
       // t, after the controllers reach t and before the regions.
       group.advanceUntil(time);
       processInput();
+      processHolds(time, true);
       evaluateRegions();
       group.flush();
       collectCues();
