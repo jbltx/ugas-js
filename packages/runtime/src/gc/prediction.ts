@@ -22,7 +22,8 @@
 // rollback, an incorporated Base and a discard drop it. A cancelled node keeps its stream.
 //
 // Cues (§13.8.5): the first prediction and the first cancellation emit cues; a replay, an installed
-// checkpoint and a re-applied cancellation emit none.
+// checkpoint and a re-applied cancellation emit none of their own. After each, the looping cues
+// follow the net result: `Add` for a count that went 0 → 1 or more, `Remove` for 1 or more → 0.
 //
 // The group clock: the predicted controller's group must have `monotonicClock: 'host'`, and the
 // client moves only the controller's own clock (`gc.advance`, `gc.advanceUntil`), never the
@@ -275,6 +276,32 @@ export class PredictionClient {
     }
   }
 
+  /**
+   * Runs `run` quietly (an install, a replay, a re-applied cancellation: no cue of its own), then
+   * reconciles the looping cues (§13.8.5, §12.4): for each group member and cue tag, `Add` when the
+   * count went from 0 to at least 1, `Remove` when it went from at least 1 to 0, nothing otherwise.
+   * An `Add` carries the context of the first-activated instance carrying the tag after; a `Remove`
+   * the one before. `at` is the member's time once reconciled. Order: members in group order, then
+   * tags in ordinal string order. Every member is compared, though only the predicted controller is
+   * rolled back: an application on another one while predicting is an overlay, so the others stay
+   * unchanged and send nothing.
+   */
+  private quietly(run: () => void): void {
+    const members = this.gc.group.controllers;
+    const before = new Map(members.map((m) => [m, m.loopingCues()]));
+    this.speculate(run, true);
+    for (const m of this.gc.group.controllers) {
+      const was = before.get(m) ?? new Map();
+      const now = m.loopingCues();
+      for (const tag of [...new Set([...was.keys(), ...now.keys()])].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) {
+        const old = was.get(tag);
+        const cur = now.get(tag);
+        if (old && !cur) m.reconcileCue(tag, 'Remove', old, m.time);
+        else if (!old && cur) m.reconcileCue(tag, 'Add', cur, m.time);
+      }
+    }
+  }
+
   /** Activates the request's nodes (only `allowed` ones on a replay); a child needs its parent applied. */
   private apply(req: ActivationRequest, allowed: number[] | undefined, replay: boolean): number[] {
     const applied: number[] = [];
@@ -327,10 +354,10 @@ export class PredictionClient {
   }
 
   private discard(reason: 'expired' | 'resync' | 'reconnect'): void {
-    this.speculate(() => {
+    this.quietly(() => {
       this.gc.restoreState(this.baseline, { at: this.gc.time });
       this.endCancelled();
-    }, true);
+    });
     this.overlayLabels.clear();
     this.streams.clear();
     this.journal = [];
@@ -409,7 +436,8 @@ export class PredictionClient {
    * installed and the journal replayed on top of it: a step if its frame is after the checkpoint
    * frame, a request unless its Base has an outcome or is in `includedBases`; each node runs every §8.3
    * check again through a real activation (its own pending attempt is no conflict), and a dropped
-   * one stays dropped. Cancelled attempts are ended again, and nothing installed or replayed emits a cue.
+   * one stays dropped. Cancelled attempts are ended again, and nothing installed or replayed emits a cue of its own;
+   * the looping cues are then reconciled (see `quietly`).
    */
   receive(u: PredictionUpdate): UpdateResult {
     if (u.epoch !== this.epoch || u.owner !== this.owner || u.revision <= this.revision) return { status: 'ignored' };
@@ -465,7 +493,7 @@ export class PredictionClient {
     const kept: JournalRecord[] = [];
     // The checkpoint is installed and the journal replayed without cues (§13.8.5); a cancelled
     // attempt the checkpoint holds active is ended again first.
-    this.speculate(() => {
+    this.quietly(() => {
       this.gc.restoreState(u.state, { at: first?.kind === 'step' ? first.simStart : this.gc.time });
       this.endCancelled();
       for (const rec of this.journal) {
@@ -484,7 +512,7 @@ export class PredictionClient {
         }
         if (actions.length) kept.push({ frame: rec.frame, actions });
       }
-    }, true);
+    });
     this.journal = kept;
     this.events.push({ type: 'update', revision: u.revision });
     return { status: 'applied' };
