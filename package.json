@@ -14,9 +14,12 @@
     "dev": "pnpm --filter @ugas/viewer dev",
     "play": "node packages/runtime/src/node/cli.ts play",
     "validate": "node packages/runtime/src/node/cli.ts validate",
-    "conformance": "node packages/runtime/conformance/run.ts"
+    "conformance": "node packages/runtime/conformance/run.ts",
+    "changeset": "changeset",
+    "version": "changeset version"
   },
   "devDependencies": {
+    "@changesets/cli": "catalog:",
     "@types/node": "catalog:",
     "typescript": "catalog:"
   }

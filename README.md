@@ -284,6 +284,12 @@ All pins live in the `catalog:` of `pnpm-workspace.yaml`, with an override forci
 
 `minimumReleaseAgeExclude` in `pnpm-workspace.yaml` exempts the exact version of `@ugas/spec` 1.0.0-draft.17 from pnpm's release-age guard, because it was published recently. Remove the entry once it ages. No other package is exempt: pin versions old enough to pass the guard.
 
+## Changes
+
+The repo uses [Changesets](https://changesets.dev). Every change that affects a package adds a file under `.changeset/`: run `pnpm changeset`, or write it by hand. It names the packages with a bump each and says what changed, starting with `[Added]`, `[Changed]` or `[Fixed]`.
+
+`pnpm run version` turns the pending changesets into version bumps and changelog entries. `pnpm changeset status` lists what is pending. Both packages are private, so nothing is published.
+
 ## Known limits
 
 - Scene `Extends` is ignored.
