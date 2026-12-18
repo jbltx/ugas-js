@@ -17,6 +17,9 @@
 //   effect of that name in a `state` grants (i numbers the names as first met).
 // - A node's attempt carries its attempt ID `b:s`, also in the checkpoints built from a `state`, so
 //   the client recognises an attempt that an update still holds active.
+// - `seed`: the request's seed. `draws`: part of the node's ability (its name), and the number of
+//   raw words the host draws from the node's stream in the client's `onApply`, each time the node
+//   is applied. `rolls` holds those words for every node whose stream the client still holds.
 // - `predictable: false`: a request with no seed. `local_failure`: the last node also applies an
 //   effect the runtime refuses (`data-refused`); `late_nonpredictable`: one it does not implement
 //   (an `Executions` field, `not-implemented`); the client unwinds the request on either.
@@ -82,7 +85,7 @@ export function runPredictionFixture(f: BehaviorFixture): BehaviorObservation[] 
     const label = `${base}:${node.sub}`;
     const cost = node.cost as number;
     const blockedBy = (node.blocked_by as string[] | undefined) ?? [];
-    const name = `${label}@${cost}${node.target ? `>${node.target}` : ''}${node.authority_only ? '!' : ''}${flags.local ? '+local' : ''}${flags.late ? '+late' : ''}${blockedBy.length ? `#${JSON.stringify(blockedBy)}` : ''}`;
+    const name = `${label}@${cost}${node.target ? `>${node.target}` : ''}${node.authority_only ? '!' : ''}${flags.local ? '+local' : ''}${flags.late ? '+late' : ''}${blockedBy.length ? `#${JSON.stringify(blockedBy)}` : ''}${node.draws ? `*${node.draws as number}` : ''}`;
     if (!abilities.has(name)) {
       effects.set(`Cost@${cost}`, { Name: `Cost@${cost}`, DurationPolicy: 'Instant', Modifiers: [{ Attribute: 'Mana', Operation: 'Add', Magnitude: -cost }] });
       effects.set(cooldownTag(label), { Name: cooldownTag(label), DurationPolicy: 'Infinite', GrantedTags: [cooldownTag(label)] });
@@ -102,7 +105,7 @@ export function runPredictionFixture(f: BehaviorFixture): BehaviorObservation[] 
     const nodes = a.nodes as Obj[];
     return {
       base: a.base as number,
-      ...((a.predictable ?? true) && { seed: String(a.base) }),
+      ...((a.predictable ?? true) && { seed: (a.seed as string | undefined) ?? '42' }),
       nodes: nodes.map((n, i) => ({
         sub: n.sub as number, parent: n.parent as number | null,
         ability: abilityOf(a.base as number, n, i === nodes.length - 1 ? { local: !!a.local_failure, late: !!a.late_nonpredictable } : {}),
@@ -126,7 +129,13 @@ export function runPredictionFixture(f: BehaviorFixture): BehaviorObservation[] 
   if (period) gc.applyEffect('Regen');
   const pristine = gc.captureState();
   const limit = (k: string) => (init[k] === undefined ? {} : { [k.replace(/_(\w)/g, (_, c: string) => c.toUpperCase())]: init[k] as number });
+  const draws = new Map<string, number>(); // label -> raw words its node draws when applied
+  const rolls = new Map<string, number[]>();
   const client = new PredictionClient(gc, {
+    onApply: (n) => {
+      const count = draws.get(n.attemptId) ?? 0;
+      if (count) rolls.set(n.attemptId, Array.from({ length: count }, () => n.rng.next()));
+    },
     epoch: (init.epoch as number | undefined) ?? 1, owner: (init.owner as string | undefined) ?? 'player', resolveTarget: () => enemy,
     ...limit('max_millis'), ...limit('max_frames'), ...limit('max_actions'), ...limit('max_requests'),
   });
@@ -186,8 +195,18 @@ export function runPredictionFixture(f: BehaviorFixture): BehaviorObservation[] 
   const ops: Record<string, (a: Obj) => void> = {
     submit: (a) => {
       const req = requestOf(a);
+      // Known before the client applies a node; restored if the request is refused.
+      const kept = new Map(draws);
+      if (!client.pending().includes(req.base))
+        for (const n of a.nodes as Obj[]) draws.set(`${req.base}:${n.sub}`, (n.draws as number | undefined) ?? 0);
       const before = client.pending();
-      client.submit(req);
+      try {
+        client.submit(req);
+      } catch (e) {
+        draws.clear();
+        for (const [k, v] of kept) draws.set(k, v);
+        throw e;
+      }
       if (!before.includes(req.base) && client.pending().includes(req.base)) for (const n of req.nodes) submitted.set(`${req.base}:${n.sub}`, n.ability);
     },
     advance: (a) => {
@@ -236,7 +255,8 @@ export function runPredictionFixture(f: BehaviorFixture): BehaviorObservation[] 
       'sub' in e ? `${e.type}:${e.base}:${e.sub}` : 'base' in e ? `${e.type}:${e.base}` : 'frame' in e ? `${e.type}:${e.frame}` : 'revision' in e ? `${e.type}:${e.revision}` : e.type);
     return {
       error, state: stateOf(), overlays: client.overlays(), pending: client.pending(), journal: client.journalBases(),
-      history_frames: client.historyFrames, ready: client.ready, revision: client.revision, watermark: client.watermark, epoch: client.epoch, trace,
+      history_frames: client.historyFrames,
+      rolls: Object.fromEntries([...rolls].filter(([l]) => { const [b, s] = l.split(':').map(Number); return client.stream(b!, s!) !== undefined; })), ready: client.ready, revision: client.revision, watermark: client.watermark, epoch: client.epoch, trace,
     } as BehaviorObservation;
   });
 }

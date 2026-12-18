@@ -29,10 +29,11 @@ function equal(actual: Json | undefined, expected: Json, path: string): boolean 
 }
 
 describe('prediction fixtures of spec main', () => {
-  test('N9 and the fixtures of jbltx/ugas#202 are among them', () => {
+  test('N9 and the fixtures of jbltx/ugas#202 and #205 are among them', () => {
     expect(fixtures.map((f) => f.id).sort()).toEqual([
       'N1-blocked-at-prediction', 'N2-replay-rechecks-blocking-state', 'N3-numeric-representation',
       'N5-reconnect-clears-identities', 'N6-cancel-ends-local-activation', 'N6-cancel-wins', 'N9-watermark-allocation-boundary',
+      'R4-authority-fallback', 'R4-late-nonpredictable', 'R4-replay-restores-stream', 'R4-streams-per-seed-and-sub',
     ]);
   });
 
