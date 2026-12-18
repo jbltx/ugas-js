@@ -49,7 +49,8 @@ The viewer and runtime apply these without any authoring.
   - A set that becomes active while a bound input is held keeps the action off until the next press. A set that stops being active turns its actions off without `OnReleased`, unless another active set still provides them.
   - Two active sets of equal `Priority` with one action: the set whose `Name` comes first in ordinal order wins.
   - A `Digital` or `Axis1D` binding's `Modifiers` process each input value; the input is on when the result is nonzero.
-  - A binding with `HoldThreshold` turns on once its input has stayed on that long, at that exact instant whatever the tick size.
+  - A binding with `HoldThreshold` turns on once its input has stayed on that long, at that exact instant whatever the tick size. At that instant it is ordered like a wait that began at the press.
+  - A set that becomes active while a hold binding's input is held starts no hold. The next press does.
   - An on binding of a `ConsumeInput` action hides its inputs from other actions' bindings of lower `Priority`: give a chord such as Shift+1 a higher `Priority` than a plain 1. A hidden binding is off without `OnReleased` and stays off until its key is released.
   - A set with `InputBuffer.Enabled` keeps a press that activated nothing for `BufferWindow` seconds and retries it at each tick (§11.7). One buffer holds every set's entries; a set's `MaxBufferSize` drops that set's oldest.
 - **Key names** (`packages/viewer/src/keys.ts`, from `KeyboardEvent.code`). Both name key positions on a US QWERTY layout:
