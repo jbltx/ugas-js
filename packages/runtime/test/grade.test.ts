@@ -257,5 +257,7 @@ describe('inline and multi-controller scenarios', () => {
 
 test('runtimeInfo names the runtime and the spec it runs with', () => {
   const spec = JSON.parse(readFileSync(fileUrl('package.json'), 'utf8')) as { version: string };
-  expect(runtimeInfo()).toEqual({ name: '@ugas/runtime', version: '0.0.0', spec: spec.version });
+  // The package version moves at every release, so it is read, not written here.
+  const own = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string };
+  expect(runtimeInfo()).toEqual({ name: '@ugas/runtime', version: own.version, spec: spec.version });
 });
