@@ -1,4 +1,5 @@
 // A Gameplay Controller created from a `gameplay_controller` configuration (§4.3, §4.6, §6.2).
+import { rethrown, UgasError } from '../errors.ts';
 import type { Entity, Game } from '../game.ts';
 import type { AttributeDefinition } from './attributes.ts';
 import { GameplayController, type ControllerOptions } from './controller.ts';
@@ -45,8 +46,8 @@ const isObj = (v: unknown): v is Entity => typeof v === 'object' && v !== null &
  */
 export function controllerFromConfig(game: Game, controllerName: string, options: ControllerFromConfigOptions = {}): GameplayController {
   const where = `controller ${JSON.stringify(controllerName)}`;
-  const fail = (why: string): never => {
-    throw new Error(`${where}: ${why}`);
+  const fail = (why: string, cause?: unknown): never => {
+    throw cause === undefined ? new UgasError('data-refused', `${where}: ${why}`) : rethrown(`${where}: ${why}`, cause);
   };
   const config = game.byType.gameplay_controller?.[controllerName];
   if (!config) return fail('no gameplay_controller configuration with this Name');
@@ -132,7 +133,7 @@ export function controllerFromConfig(game: Game, controllerName: string, options
       try {
         gc.grantAbility(entry.AbilityClass, { level: level as number, ...(entry.InputID !== undefined && { inputId: entry.InputID as string }) });
       } catch (e) {
-        fail(`GrantedAbilities[${i}] (${entry.AbilityClass}): ${e instanceof Error ? e.message : String(e)}`);
+        fail(`GrantedAbilities[${i}] (${entry.AbilityClass}): ${e instanceof Error ? e.message : String(e)}`, e);
       }
     });
   }
@@ -145,7 +146,7 @@ export function controllerFromConfig(game: Game, controllerName: string, options
       try {
         gc.applyEffect(entry.EffectClass);
       } catch (e) {
-        fail(`ActiveEffects[${i}] (${entry.EffectClass}): ${e instanceof Error ? e.message : String(e)}`);
+        fail(`ActiveEffects[${i}] (${entry.EffectClass}): ${e instanceof Error ? e.message : String(e)}`, e);
       }
     });
   }

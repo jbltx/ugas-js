@@ -1,4 +1,5 @@
 // The Gameplay Controller (§4): one owner of attributes, tags and active effects, and its clock.
+import { UgasError } from '../errors.ts';
 import { Attributes, type AttributeDefinition, type BoundModifier, type ResolvedModifier } from './attributes.ts';
 import { evaluateAttributeBased, normalizeEffect, type AttributeBasedMagnitude, type EffectDefinition, type EffectModifier } from './effects.ts';
 import { TagContainer } from './tags.ts';
@@ -159,6 +160,18 @@ export class ControllerGroup {
   /** @internal The group's one ordering sequence. */
   nextOrder(): number {
     return this.sequence++;
+  }
+
+  private readonly log: { controller: GameplayController; event: EffectEvent }[] = [];
+
+  /** Every member's effect events, in the one order they were processed in across the group. */
+  get events(): readonly { controller: GameplayController; event: EffectEvent }[] {
+    return this.log;
+  }
+
+  /** @internal Called by a member for each event it logs. */
+  record(controller: GameplayController, event: EffectEvent): void {
+    this.log.push({ controller, event });
   }
 }
 
@@ -527,7 +540,7 @@ export class GameplayController {
    */
   canAfford(cost: string | EffectDefinition): boolean {
     const def = this.definition(cost);
-    if (def.durationPolicy !== 'Instant') throw new Error(`cost effect ${JSON.stringify(def.name)} is not Instant (§8.3)`);
+    if (def.durationPolicy !== 'Instant') throw new UgasError('data-refused', `cost effect ${JSON.stringify(def.name)} is not Instant (§8.3)`);
     const scratch = new Map<string, number>();
     for (const m of def.modifiers) {
       if (!this.attributes.has(m.attribute)) return false;
@@ -635,7 +648,9 @@ export class GameplayController {
   }
 
   private emit(event: EffectEventKind, effect: string, at: number, handle: EffectHandle | null): void {
-    this.log.push({ event, effect, at, handle });
+    const e: EffectEvent = { event, effect, at, handle };
+    this.log.push(e);
+    this.group.record(this, e);
   }
 
   /** A modifier with its magnitude evaluated now, on the controller it reads (§9.4.2). */
@@ -648,7 +663,7 @@ export class GameplayController {
 
   private register(raw: unknown): EffectDefinition {
     const def = isNormalized(raw) ? raw : normalizeEffect(raw);
-    if (this.registry.has(def.name)) throw new Error(`effect ${JSON.stringify(def.name)} is registered twice`);
+    if (this.registry.has(def.name)) throw new UgasError('data-refused', `effect ${JSON.stringify(def.name)} is registered twice`);
     this.registry.set(def.name, def);
     return def;
   }
@@ -687,7 +702,7 @@ export class GameplayController {
 
   private registerAbility(raw: unknown): AbilityDefinition {
     const def = isObjectWith(raw, 'abilityTags') ? raw as AbilityDefinition : normalizeAbility(raw);
-    if (this.abilityRegistry.has(def.name)) throw new Error(`ability ${JSON.stringify(def.name)} is registered twice`);
+    if (this.abilityRegistry.has(def.name)) throw new UgasError('data-refused', `ability ${JSON.stringify(def.name)} is registered twice`);
     this.abilityRegistry.set(def.name, def);
     return def;
   }

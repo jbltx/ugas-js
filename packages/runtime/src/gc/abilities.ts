@@ -1,4 +1,5 @@
 // Gameplay Abilities (§8) and their data-authored task sequences (§10.7, §10.8).
+import { rethrown, UgasError, type RuntimeErrorCode } from '../errors.ts';
 import type { EffectHandle, GameplayController } from './controller.ts';
 import type { EffectDefinition } from './effects.ts';
 import { tagAndParents } from './tags.ts';
@@ -67,11 +68,11 @@ const TASK_FIELDS = new Set(['Type', 'Params', 'TickInterval', 'Priority']);
  * naming the ability and the field. Effects are referred to by name and resolved when used.
  */
 export function normalizeAbility(raw: unknown): AbilityDefinition {
-  if (!isObj(raw)) throw new Error(`ability must be an object, got ${JSON.stringify(raw)}`);
+  if (!isObj(raw)) throw new UgasError('data-refused', `ability must be an object, got ${JSON.stringify(raw)}`);
   const name = raw.Name;
-  if (typeof name !== 'string' || !name) throw new Error(`ability has no Name: ${JSON.stringify(raw)}`);
-  const fail = (field: string, why: string): never => {
-    throw new Error(`ability ${JSON.stringify(name)}: ${field}: ${why}`);
+  if (typeof name !== 'string' || !name) throw new UgasError('data-refused', `ability has no Name: ${JSON.stringify(raw)}`);
+  const fail = (field: string, why: string, code: RuntimeErrorCode = 'data-refused'): never => {
+    throw new UgasError(code, `ability ${JSON.stringify(name)}: ${field}: ${why}`);
   };
   for (const key of Object.keys(raw)) if (!KNOWN.has(key) && !IGNORED.has(key)) fail(key, 'unknown field');
 
@@ -108,7 +109,7 @@ export function normalizeAbility(raw: unknown): AbilityDefinition {
   if (raw.AsyncValidation !== undefined) {
     const a = raw.AsyncValidation;
     if (!isObj(a)) return fail('AsyncValidation', 'must be an object');
-    if (a.Required === true) fail('AsyncValidation.Required', 'asynchronous validation (§8.8) is not supported by this runtime');
+    if (a.Required === true) fail('AsyncValidation.Required', 'asynchronous validation (§8.8) is not supported by this runtime', 'not-implemented');
   }
   const tasks = raw.Tasks ?? [];
   if (!Array.isArray(tasks)) return fail('Tasks', 'must be a list');
@@ -116,7 +117,7 @@ export function normalizeAbility(raw: unknown): AbilityDefinition {
   return def;
 }
 
-function normalizeTask(t: unknown, field: string, fail: (field: string, why: string) => never): TaskDefinition {
+function normalizeTask(t: unknown, field: string, fail: (field: string, why: string, code?: RuntimeErrorCode) => never): TaskDefinition {
   if (!isObj(t)) return fail(field, 'must be an object');
   for (const k of Object.keys(t)) if (!TASK_FIELDS.has(k)) fail(`${field}.${k}`, 'unknown field');
   const type = t.Type;
@@ -181,7 +182,7 @@ function normalizeTask(t: unknown, field: string, fail: (field: string, why: str
       return { type, tasks };
     }
     default:
-      return fail(`${field}.Type`, `extension task type ${JSON.stringify(type)} is not implemented by this runtime; the ability cannot be granted (§10.7)`);
+      return fail(`${field}.Type`, `extension task type ${JSON.stringify(type)} is not implemented by this runtime; the ability cannot be granted (§10.7)`, 'not-implemented');
   }
 }
 
@@ -268,13 +269,13 @@ export class AbilitySystem {
    */
   grant(def: AbilityDefinition, options: GrantOptions = {}): AbilityHandle {
     const refuse = (why: string): never => {
-      throw new Error(`ability ${JSON.stringify(def.name)} cannot be granted: ${why} (§8.3)`);
+      throw new UgasError('data-refused', `ability ${JSON.stringify(def.name)} cannot be granted: ${why} (§8.3)`);
     };
     const shape = (role: string, name: string) => {
       try {
         return this.owner.effectShape(name);
       } catch (e) {
-        return refuse(`${role} ${JSON.stringify(name)}: ${(e as Error).message}`);
+        throw rethrown(`ability ${JSON.stringify(def.name)} cannot be granted: ${role} ${JSON.stringify(name)}: ${(e as Error).message} (§8.3)`, e);
       }
     };
     if (def.cooldown !== undefined) {
@@ -557,7 +558,7 @@ export class AbilitySystem {
   private cooldownDefinition(def: AbilityDefinition): EffectDefinition {
     const cd = this.owner.effectDefinition(def.cooldown!);
     if (cd.durationPolicy === 'Instant' || !cd.grantedTags.some(isCooldownTag))
-      throw new Error(`ability ${JSON.stringify(def.name)}: Cooldown ${JSON.stringify(cd.name)} must be durational and grant a Cooldown.* tag (§8.3)`);
+      throw new UgasError('data-refused', `ability ${JSON.stringify(def.name)}: Cooldown ${JSON.stringify(cd.name)} must be durational and grant a Cooldown.* tag (§8.3)`);
     return cd;
   }
 }

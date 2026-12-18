@@ -41,3 +41,9 @@ export {
   InputRouter,
   type ActionDefinition, type ActionEdge, type ActionSetDefinition, type TriggerBehavior,
 } from './input.ts';
+export {
+  gradeScenario, gradeWith, runtimeInfo,
+  type GradeCheck, type GradeError, type GradeErrorCode, type GradeOptions, type GradeResult, type GradeSource, type RuntimeInfo,
+} from './grade.ts';
+export { errorCode, UgasError, type RuntimeErrorCode } from './errors.ts';
+export type { ControllerState } from './scenario/driver.ts';

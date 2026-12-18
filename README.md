@@ -192,7 +192,7 @@ pnpm -s conformance
 It runs the four corpora shipped in `@ugas/spec` and prints a scoreboard per series:
 
 - schema (`conformance`): the loader's validator must accept every `valid/` file and reject every `invalid/` file. This one is gating.
-- core (`core-conformance`): run through the adapter in `packages/runtime/conformance/adapter.ts`. All 91 scenarios pass, including the 16 that build their controller from a genre pack (`conformance/pack.ts`). A test also runs the corpus at four update step sizes and expects the same results (`conformance/step-size.test.ts`).
+- core (`core-conformance`): run through the scenario driver in `packages/runtime/src/scenario/`, the same code as the grading API below. All 91 scenarios pass, including the 16 that build their controller from a genre pack (loaded by `conformance/pack.ts`). A test also runs the corpus at four update step sizes and expects the same results (`conformance/step-size.test.ts`).
 - engine (`engine-conformance`, series E: several controllers, source and target, ability activation): all 7 scenarios pass.
 - behaviour (`behavioral-conformance`): async validation, prediction and RNG are not implemented. All 90 scenarios are `unsupported`.
 
@@ -200,9 +200,46 @@ All supported scenarios run at four update step sizes.
 
 `baseline.json` lists the core, engine and behaviour scenarios expected to pass. The run fails on a regression or on a pass that is not listed, so the list only grows. The last line reads `baseline: ok`.
 
-The pack adapter refuses a scenario, rather than guessing, when an effect in the pack uses a field outside the core shape (an engine seam or a multi-controller feature), or when an `AttributeBased` magnitude is not constant for the whole scenario. The runtime itself drops nothing; these refusals live only in `conformance/pack.ts`.
+The pack adapter refuses a scenario, rather than guessing, when an effect in the pack uses a field outside the core shape (an engine seam or a multi-controller feature), or when an `AttributeBased` magnitude is not constant for the whole scenario. The runtime itself drops nothing; these refusals live only in the scenario driver (`src/scenario/pack.ts`).
 
 What the harness does not do: it does not run the official Python runners. It writes `conformance/out/observed-{core,behavior,engine}.json` for supported scenarios only, while the official runners' `--results` need every scenario.
+
+## Grading API
+
+New, and may change while the package is at version 0.0.0.
+
+It grades UGAS data against one scenario in the spec's core conformance format (`conformance/core/README.md` in `@ugas/spec`). It is meant for tools that grade data written by someone else, such as an agent benchmark. It uses the same driver and comparison as `pnpm conformance`.
+
+```ts
+import { gradeScenario, runtimeInfo } from '@ugas/runtime';
+import { gradeScenarioDir } from '@ugas/runtime/node';
+
+const result = gradeScenarioDir('games/duel', scenario, { step: 1 / 60, trace: true });
+```
+
+- `gradeScenarioDir(dataDir, scenario, options?)` reads `<dataDir>/entities/**` and records each file's sha256.
+- `gradeScenario(game, scenario, options?)` takes a game already loaded with `loadGame`. It runs anywhere.
+- `runtimeInfo()` gives the runtime version and the `@ugas/spec` version it runs with.
+- Options: `step` (the update step, default one jump per instant), `relTol` and `absTol` (default and minimum 1e-9), `trace`.
+
+A `pack` scenario is built from the given data, not from the spec's genre packs. `pack.name` is not used. An inline `world` scenario ignores the data.
+
+The result:
+
+- `status`: `graded`, `unsupported` or `error`. `pass` is true only when graded and every check passes.
+- `error`: `stage`, `code` and `message`, with `issues` for data and schema problems. Codes: `data-invalid`, `data-refused`, `not-implemented` (always `unsupported`), `scenario-invalid`, `scenario-missing`, `runtime-error`.
+- `observations`: the spec's `--results` shape, one per `expect` entry.
+- `checks`: one per `expect` entry, with `expected`, `observed` and `diffs` (paths such as `current.Health` or `sequence[2].at`).
+- `states`: every controller's state at each instant the scenario visits. With `trace`, also at every instant an event happens.
+- `events`: every controller's effect events, in processing order.
+- `replay`: the scenario, the file hashes and the options, enough to run it again.
+- `runtime`: what `runtimeInfo()` returns.
+
+Grading never throws for bad data or a bad scenario. Only an invalid option throws.
+
+It is deterministic. The same files, scenario and options give a byte-identical `JSON.stringify(result)`. The result has no timestamps and no absolute paths. `checks` and `observations` do not depend on `step` or `trace`, and the trace frames do not depend on `step`.
+
+The package ships TypeScript source and is not published. A consumer links this checkout (for example `pnpm add link:../ugas-js/packages/runtime`) and runs Node 24 or newer.
 
 ## What the runtime refuses
 

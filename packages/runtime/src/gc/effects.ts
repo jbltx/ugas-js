@@ -1,4 +1,5 @@
 // Gameplay Effect definitions (§9), normalised from the entity-schema field names.
+import { UgasError, type RuntimeErrorCode } from '../errors.ts';
 import type { Operation } from './attributes.ts';
 
 export type DurationPolicy = 'Instant' | 'HasDuration' | 'Infinite';
@@ -77,23 +78,23 @@ const isObj = (v: unknown): v is Raw => typeof v === 'object' && v !== null && !
  * the effect and the field.
  */
 export function normalizeEffect(raw: unknown): EffectDefinition {
-  if (!isObj(raw)) throw new Error(`effect must be an object, got ${JSON.stringify(raw)}`);
+  if (!isObj(raw)) throw new UgasError('data-refused', `effect must be an object, got ${JSON.stringify(raw)}`);
   const name = raw.Name;
-  if (typeof name !== 'string' || !name) throw new Error(`effect has no Name: ${JSON.stringify(raw)}`);
-  const fail = (field: string, why: string): never => {
-    throw new Error(`effect ${JSON.stringify(name)}: ${field}: ${why}`);
+  if (typeof name !== 'string' || !name) throw new UgasError('data-refused', `effect has no Name: ${JSON.stringify(raw)}`);
+  const fail = (field: string, why: string, code: RuntimeErrorCode = 'data-refused'): never => {
+    throw new UgasError(code, `effect ${JSON.stringify(name)}: ${field}: ${why}`);
   };
   for (const key of Object.keys(raw)) {
-    if (UNSUPPORTED.has(key)) fail(key, 'not supported by this runtime');
+    if (UNSUPPORTED.has(key)) fail(key, 'not supported by this runtime', 'not-implemented');
     if (!IGNORED.has(key) && !KNOWN.has(key)) fail(key, 'unknown field');
   }
 
   const scalar = (v: unknown, field: string): number => {
     if (typeof v === 'number') return Number.isFinite(v) ? v : fail(field, 'must be finite');
     if (!isObj(v)) return fail(field, `expected a number or a magnitude definition, got ${JSON.stringify(v)}`);
-    if (v.Type !== 'ScalableFloat') return fail(field, `magnitude type ${JSON.stringify(v.Type)} is not supported here`);
-    if ('Curve' in v) return fail(field, 'a curve is not supported');
-    for (const k of Object.keys(v)) if (k !== 'Type' && k !== 'Value') fail(`${field}.${k}`, 'not supported on a static ScalableFloat');
+    if (v.Type !== 'ScalableFloat') return fail(field, `magnitude type ${JSON.stringify(v.Type)} is not supported here`, 'not-implemented');
+    if ('Curve' in v) return fail(field, 'a curve is not supported', 'not-implemented');
+    for (const k of Object.keys(v)) if (k !== 'Type' && k !== 'Value') fail(`${field}.${k}`, 'not supported on a static ScalableFloat', 'not-implemented');
     if (typeof v.Value !== 'number' || !Number.isFinite(v.Value)) return fail(field, 'ScalableFloat needs a finite Value');
     return v.Value;
   };

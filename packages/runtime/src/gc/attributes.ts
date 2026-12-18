@@ -1,5 +1,6 @@
 // Attributes (§5): Base and Current Values, the modifier pipeline (§5.3), clamping (§5.4)
 // and the three-step Base Value write (§5.2).
+import { UgasError } from '../errors.ts';
 import { evaluateAttributeBased, type EffectModifier } from './effects.ts';
 
 /** A bound is a number or the Name of another attribute (§5.4). */
@@ -81,15 +82,15 @@ export class Attributes {
 
   constructor(definitions: readonly AttributeDefinition[]) {
     for (const d of definitions) {
-      if (this.state.has(d.Name)) throw new Error(`attribute ${JSON.stringify(d.Name)} is declared twice`);
-      if (!Number.isFinite(d.BaseValue)) throw new Error(`attribute ${JSON.stringify(d.Name)}: BaseValue must be a finite number`);
+      if (this.state.has(d.Name)) throw new UgasError('data-refused', `attribute ${JSON.stringify(d.Name)} is declared twice`);
+      if (!Number.isFinite(d.BaseValue)) throw new UgasError('data-refused', `attribute ${JSON.stringify(d.Name)}: BaseValue must be a finite number`);
       this.state.set(d.Name, { base: d.BaseValue, min: d.Clamping?.Min, max: d.Clamping?.Max, modifiers: [] });
     }
     this.names = [...this.state.keys()];
     for (const [name, s] of this.state)
       for (const ref of [s.min, s.max])
         if (typeof ref === 'string' && !this.state.has(ref))
-          throw new Error(`attribute ${JSON.stringify(name)}: bound references unknown attribute ${JSON.stringify(ref)}`);
+          throw new UgasError('data-refused', `attribute ${JSON.stringify(name)}: bound references unknown attribute ${JSON.stringify(ref)}`);
     for (const name of this.names) this.dependencies(name); // rejects cycles (§5.4 rule 3)
   }
 
@@ -179,7 +180,7 @@ export class Attributes {
   /** Throws when the attributes `name` reads, on any controller, lead back to an attribute already on the path. */
   private checkCycle(name: string, path: [Attributes, string][] = []): void {
     if (path.some(([a, n]) => a === this && n === name))
-      throw new Error(`circular attribute dependency (bounds or live AttributeBased magnitudes) ${[...path.map(([, n]) => n), name].join(' -> ')}`);
+      throw new UgasError('data-refused', `circular attribute dependency (bounds or live AttributeBased magnitudes) ${[...path.map(([, n]) => n), name].join(' -> ')}`);
     const s = this.get(name);
     const next = path.concat([[this, name]]);
     for (const b of [s.min, s.max]) if (typeof b === 'string') this.checkCycle(b, next);
@@ -193,7 +194,7 @@ export class Attributes {
    */
   private dependencies(name: string, path: string[] = []): Set<string> {
     if (path.includes(name))
-      throw new Error(`circular attribute dependency (bounds or live AttributeBased magnitudes) ${[...path, name].join(' -> ')}`);
+      throw new UgasError('data-refused', `circular attribute dependency (bounds or live AttributeBased magnitudes) ${[...path, name].join(' -> ')}`);
     const out = new Set<string>();
     const s = this.get(name);
     const live = s.modifiers.flatMap((m) => (typeof m.magnitude === 'number' || m.from ? [] : [m.magnitude.backingAttribute]));
