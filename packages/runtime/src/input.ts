@@ -71,19 +71,21 @@ export type ActionEdge =
   | { kind: 'trigger'; action: string; set?: string; byInput?: boolean }
   | { kind: 'held'; action: string; held: boolean };
 
-/** A scalar step of a Digital binding's modifier pipeline (§11.6). */
+/** A scalar step of a one-component binding's modifier pipeline (§11.6). */
 type Step = (v: number) => number;
 
 /**
  * One binding of an Action (§11.5). A chord is on when all its inputs are, any other binding when one
- * is. `steps`: the modifier pipeline each input value of a Digital binding goes through (§11.6).
+ * is. `steps`: the modifier pipeline each input value of a Digital or Axis1D binding goes through
+ * (§11.6). `hold`: its `HoldThreshold` in seconds.
  */
-interface Binding { inputs: string[]; chord: boolean; priority: number; order: number; steps: Step[] }
+interface Binding { inputs: string[]; chord: boolean; priority: number; order: number; steps: Step[]; hold?: number }
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
 /**
- * A modifier as a scalar step (§11.6), for the one-component value of a Digital binding. Undefined
+ * A modifier as a scalar step (§11.6 "One-Component Values"), for the value of a Digital or Axis1D
+ * binding, with the §11.6 parameter defaults. Undefined
  * for a modifier this runtime does not implement there: `Custom`, and a `ResponseCurve` of type `SCurve`.
  */
 export function modifierStep(m: { Name: string; Type: string; Params?: Record<string, any> }): Step | undefined {
@@ -116,7 +118,7 @@ export function modifierStep(m: { Name: string; Type: string; Params?: Record<st
     case 'AxisScale': return (v) => v * (p.ScaleX ?? 1);
     // The value is (v, 0, 0): X takes the component named first.
     case 'AxisSwizzle': return (v) => (String(p.SwizzleOrder ?? 'X')[0] === 'X' ? v : 0);
-    case 'RadialScaling': return (v) => clamp(v / (p.MaxRadius ?? 1), -1, 1);
+    case 'RadialScaling': { const r = p.MaxRadius ?? 1; return (v) => clamp(v, -r, r); }
     case 'Normalize': return (v) => Math.sign(v);
     case 'TriggerThreshold': return (v) => (Math.abs(v) > (p.PressThreshold ?? 0.5) ? 1 : 0);
     case 'Clamp': return (v) => clamp(v, p.Min ?? -Infinity, p.Max ?? Infinity);
@@ -140,18 +142,20 @@ export interface RefusedBinding {
  * §11.10: input changes are processed in call order, every edge triggers, several bindings of an
  * Action are alternatives and several `Inputs` of one Digital binding are a chord.
  *
- * A Digital binding's `Modifiers` process each input value; the input counts as on when the result
- * is nonzero (§11.6). An on binding of a `ConsumeInput` action hides its inputs from the bindings of
- * other actions with a lower binding `Priority` (§11.2, §11.5): an action so hidden is off, and stays
- * off until its own inputs are released. Buffering (§11.7) is done by the world, from the set named
- * on each trigger.
+ * A Digital or Axis1D binding's `Modifiers` process each input value; the input counts as on when
+ * the result is nonzero (§11.6, §11.10 rule 2). An on binding of a `ConsumeInput` action hides its
+ * inputs from the bindings of other actions with a lower binding `Priority` (§11.2, §11.5). A binding
+ * so hidden is off and stays off until its own value returns to zero; an action turned off by hiding
+ * emits no `OnReleased` (§11.10 "A hidden Action"). A binding with `HoldThreshold` turns on at its
+ * press time plus the threshold, if it stayed on and not hidden until then (§11.10 "Hold
+ * thresholds"): the world calls `processHolds` at that exact instant (`nextHoldDue`). Buffering
+ * (§11.7) is done by the world, from the set named on each trigger.
  *
- * A binding the router cannot honour (`HoldThreshold`, an unimplemented or unknown modifier) is left
- * out and listed by `refusedBindings()`; the world is still created.
+ * A binding the router cannot honour (an unimplemented or unknown modifier) is left out and listed
+ * by `refusedBindings()`; the world is still created.
  *
- * Not implemented: modifiers on axis actions, `HoldThreshold`, rebinding
- * (§11.8), more than one local player (§11.9), `OnTap`/`OnDoubleTap` (never triggered;
- * `createWorld` rejects grants bound to them).
+ * Not implemented: modifiers on Axis2D/Axis3D actions, rebinding (§11.8), more than one local
+ * player (§11.9), `OnTap`/`OnDoubleTap` (never triggered; `createWorld` rejects grants bound to them).
  */
 export class InputRouter {
   readonly actions = new Map<string, ActionDefinition>();
@@ -167,6 +171,14 @@ export class InputRouter {
    * until their bindings are all off, then the next press turns them on.
    */
   private readonly latched = new Set<string>();
+  /** Bindings that have been hidden (§11.10 "A hidden Action"): off until their value is zero. */
+  private readonly hiddenLatch = new Set<Binding>();
+  /** Hold bindings whose value is on and not hidden -> the instant their hold completes. */
+  private readonly holdDue = new Map<Binding, number>();
+  /** Bindings on after the last evaluation. */
+  private onBindings = new Set<Binding>();
+  /** The tick time of the last evaluation. */
+  private now = 0;
   /** Names of the active sets as last seen, to tell a set change from an input change. */
   private lastSets: string | undefined;
   private readonly refused: RefusedBinding[] = [];
@@ -203,19 +215,16 @@ export class InputRouter {
         const refuse = (code: RefusedBinding['code'], reason: string) => {
           this.refused.push({ set: entity.ActionSet, action: b.Action, ...(first && { input: first.Input }), code, reason });
         };
-        if (b.HoldThreshold !== undefined) {
-          refuse('not-implemented', 'HoldThreshold is not implemented');
-          perSet.set(b.Action, list);
-          continue;
-        }
+        const valueType = this.actions.get(b.Action)?.valueType;
+        const oneComponent = digital || valueType === 'Axis1D';
         const steps: Step[] = [];
         let refusedHere = false;
-        for (const n of digital ? (b.Modifiers ?? []) as string[] : []) {
+        for (const n of oneComponent ? (b.Modifiers ?? []) as string[] : []) {
           const m = modifiers[n] as any;
           if (!m) { refuse('data-refused', `unknown modifier "${n}"`); refusedHere = true; break; }
           const step = modifierStep(m);
           if (!step) {
-            refuse('not-implemented', `modifier "${n}": ${m.Type}${m.Type === 'ResponseCurve' ? ` ${m.Params?.CurveType}` : ''} is not implemented on a Digital binding`);
+            refuse('not-implemented', `modifier "${n}": ${m.Type}${m.Type === 'ResponseCurve' ? ` ${m.Params?.CurveType}` : ''} is not implemented on a ${valueType} binding`);
             refusedHere = true;
             break;
           }
@@ -223,10 +232,11 @@ export class InputRouter {
         }
         if (refusedHere) { perSet.set(b.Action, list); continue; }
         const priority = b.Priority ?? 0;
+        const hold = typeof b.HoldThreshold === 'number' ? { hold: b.HoldThreshold as number } : {};
         const inputs = (b.Inputs ?? []).map((i: { Input: string }) => i.Input);
-        if (inputs.length) list.push({ inputs, chord: digital, priority, order: order++, steps });
+        if (inputs.length) list.push({ inputs, chord: digital, priority, order: order++, steps, ...hold });
         const composite = (Object.values(b.CompositeInputs ?? {}) as { Input: string }[]).map((c) => c.Input);
-        if (composite.length) list.push({ inputs: composite, chord: false, priority, order: order++, steps });
+        if (composite.length) list.push({ inputs: composite, chord: false, priority, order: order++, steps, ...hold });
         perSet.set(b.Action, list);
       }
     }
@@ -258,35 +268,58 @@ export class InputRouter {
   }
 
   /**
-   * Each action's state (§11.10 rule 2): `raw`, whether a binding of its winning set is on, and `on`,
-   * the same after `ConsumeInput` (§11.2): bindings are taken by `Priority`, highest first; an on
-   * binding of a consuming action hides its inputs from the strictly lower bindings of other actions.
-   * Equal priorities hide nothing. Ignores a latch.
+   * Each action's state at `this.now` (§11.10 rule 2): `raw`, whether the value of a binding of its
+   * winning set is nonzero after modifiers; `on`, whether one of those bindings is on; `hiddenOff`,
+   * whether a binding that was on became hidden. Bindings are taken by `Priority`, highest first; an
+   * on binding of a consuming action hides its inputs from the strictly lower bindings of other
+   * actions (§11.2). Equal priorities hide nothing; a binding that is not on hides nothing. Updates
+   * the per-binding hidden latches and hold timers. Ignores the rule 5 latch.
    */
-  private states(active: ActionSetDefinition[]): Map<string, { raw: boolean; on: boolean }> {
+  private states(active: ActionSetDefinition[]): Map<string, { raw: boolean; on: boolean; hiddenOff: boolean }> {
     const isOn = (i: string, b: Binding) => {
       const v = this.raw.get(i) ?? 0;
       return v !== 0 && b.steps.reduce((x, f) => f(x), v) !== 0;
     };
-    const all: { action: string; b: Binding; on: boolean }[] = [];
-    const out = new Map<string, { raw: boolean; on: boolean }>();
+    const all: { action: string; b: Binding; value: boolean }[] = [];
+    const out = new Map<string, { raw: boolean; on: boolean; hiddenOff: boolean }>();
     for (const a of this.actions.values()) {
       const set = this.winningSet(a.name, active);
       let raw = false;
       for (const b of (set && this.bindings.get(set.name)?.get(a.name)) || []) {
-        const on = b.chord ? b.inputs.every((i) => isOn(i, b)) : b.inputs.some((i) => isOn(i, b));
-        raw ||= on;
-        all.push({ action: a.name, b, on });
+        const value = b.chord ? b.inputs.every((i) => isOn(i, b)) : b.inputs.some((i) => isOn(i, b));
+        raw ||= value;
+        all.push({ action: a.name, b, value });
       }
-      out.set(a.name, { raw, on: false });
+      out.set(a.name, { raw, on: false, hiddenOff: false });
     }
     all.sort((x, y) => y.b.priority - x.b.priority || x.b.order - y.b.order);
     /** Input -> the priority and action of the bindings that consumed it. */
     const consumed = new Map<string, { priority: number; action: string }[]>();
-    for (const { action, b, on } of all) {
-      const hidden = b.inputs.some((i) => consumed.get(i)?.some((c) => c.priority > b.priority && c.action !== action));
-      if (!on || hidden) continue;
-      out.get(action)!.on = true;
+    const seen = new Set<Binding>();
+    const on = new Set<Binding>();
+    for (const { action, b, value } of all) {
+      seen.add(b);
+      const state = out.get(action)!;
+      if (!value) {
+        this.hiddenLatch.delete(b);
+        this.holdDue.delete(b);
+        continue;
+      }
+      if (b.inputs.some((i) => consumed.get(i)?.some((c) => c.priority > b.priority && c.action !== action))) {
+        // Hidden: off until its value returns to zero; a hold is interrupted.
+        this.hiddenLatch.add(b);
+        this.holdDue.delete(b);
+        if (this.onBindings.has(b)) state.hiddenOff = true;
+        continue;
+      }
+      if (this.hiddenLatch.has(b)) continue;
+      if (b.hold !== undefined) {
+        let due = this.holdDue.get(b);
+        if (due === undefined) this.holdDue.set(b, (due = this.now + b.hold));
+        if (this.now < due) continue;
+      }
+      on.add(b);
+      state.on = true;
       if (this.actions.get(action)!.consume === false) continue;
       for (const i of b.inputs) {
         const list = consumed.get(i) ?? [];
@@ -294,7 +327,31 @@ export class InputRouter {
         consumed.set(i, list);
       }
     }
+    // A binding outside the winning sets is not evaluated: it starts afresh when it is again.
+    for (const b of this.hiddenLatch) if (!seen.has(b)) this.hiddenLatch.delete(b);
+    for (const b of this.holdDue.keys()) if (!seen.has(b)) this.holdDue.delete(b);
+    this.onBindings = on;
+    for (const st of out.values()) if (st.on) st.hiddenOff = false;
     return out;
+  }
+
+  /** The earliest instant at which a hold not yet completed completes, if any (§11.10). */
+  nextHoldDue(): number | undefined {
+    let next: number | undefined;
+    for (const [b, due] of this.holdDue) if (!this.onBindings.has(b) && (next === undefined || due < next)) next = due;
+    return next;
+  }
+
+  /**
+   * Re-evaluates every action at `now`, a hold instant between updates or at one (§11.10 "Hold
+   * thresholds"): a hold that completes turns its action on, with its edges, as an input call would.
+   */
+  processHolds(now: number, activeSets: () => ActionSetDefinition[], emit: (edge: ActionEdge) => void): void {
+    this.now = now;
+    const active = activeSets();
+    const turnedOn = new Set<string>();
+    this.settleSets(active, emit, turnedOn);
+    this.evaluate(active, true, emit, turnedOn);
   }
 
   /** The actions this router knows of whose trigger it never fires. */
@@ -309,10 +366,8 @@ export class InputRouter {
   private evaluate(active: ActionSetDefinition[], byInput: boolean, emit: (edge: ActionEdge) => void, turnedOn: Set<string>): void {
     const states = this.states(active);
     for (const a of this.actions.values()) {
-      const { raw, on: bound } = states.get(a.name)!;
+      const { raw, on: bound, hiddenOff } = states.get(a.name)!;
       if (!raw) this.latched.delete(a.name);
-      // Hidden by a consuming binding (§11.2): off until its inputs are released, like rule 5.
-      else if (!bound) this.latched.add(a.name);
       const was = this.held.has(a.name);
       if (bound && !was && (!byInput || this.latched.has(a.name))) {
         this.latched.add(a.name);
@@ -323,8 +378,8 @@ export class InputRouter {
       else this.held.delete(a.name);
       emit({ kind: 'held', action: a.name, held: bound });
       if (bound) turnedOn.add(a.name);
-      // A consumed action turns off without a release, as in rule 6.
-      if (!byInput || (!bound && raw)) continue;
+      // An action turned off by hiding emits no OnReleased (§11.10 "A hidden Action").
+      if (!byInput || (!bound && hiddenOff)) continue;
       const set = this.winningSet(a.name, active)?.name;
       const trigger: ActionEdge = { kind: 'trigger', action: a.name, ...(set !== undefined && { set }), byInput: true };
       if (bound && (a.trigger === 'OnPressed' || a.trigger === 'WhileHeld')) emit(trigger);
@@ -351,7 +406,9 @@ export class InputRouter {
     changes: readonly (readonly [string, number])[],
     activeSets: () => ActionSetDefinition[],
     emit: (edge: ActionEdge) => void,
+    now = this.now,
   ): void {
+    this.now = now;
     const turnedOn = new Set<string>();
     this.settleSets(activeSets(), emit, turnedOn);
     for (const [input, value] of changes) {

@@ -496,24 +496,63 @@ describe('modifiers on Digital bindings (§11.6)', () => {
     expect(refusedOf(w)).toEqual([{ set: 'Main', action: 'Act', input: 'Key.Space', code: 'data-refused', reason: 'unknown modifier "Nope"' }]);
   });
 
-  test('HoldThreshold is left out and listed as not-implemented', () => {
-    const w = world({
-      actions: action('Act', 'OnPressed'), sets: set('Main', ['Act']),
-      mappings: rawMapping('Main', [['Act', 'Key.Space', '    HoldThreshold: 0.5\n']]),
-    });
-    expect(refusedOf(w)).toEqual([{ set: 'Main', action: 'Act', input: 'Key.Space', code: 'not-implemented', reason: 'HoldThreshold is not implemented' }]);
-  });
-
   test('a game with one refused binding creates its world and its other bindings work', () => {
     const w = world({
       actions: action('Act', 'OnPressed'), sets: set('Main', ['Act']),
-      mappings: rawMapping('Main', [['Act', 'Key.Space', '    HoldThreshold: 0.5\n'], ['Act', 'Key.E']]),
+      mappings: rawMapping('Main', [['Act', 'Key.Space', '    Modifiers: [Nope]\n'], ['Act', 'Key.E']]), ignoreIssues: true,
     });
     expect(refusedOf(w).map((r) => r.input)).toEqual(['Key.Space']);
     w.setRawInput('Key.Space', 1);
     w.advance(0.1);
     expect(hits(w)).toBe(0);
     w.setRawInput('Key.E', 1);
+    w.advance(0.1);
+    expect(hits(w)).toBe(1);
+  });
+
+  test('§11.6 one-component values: RadialScaling clamps to ±MaxRadius, it does not divide', () => {
+    // 0.2 clamped to ±0.5 stays 0.2, below the 0.3 dead zone; divided by 0.5 it would be 0.4.
+    const w = withModifiers(mod('R', 'RadialScaling', '{ MaxRadius: 0.5 }') + '\n' + mod('Dead', 'DeadZone', '{ InnerThreshold: 0.3 }'), ['R', 'Dead']);
+    w.setRawInput('Key.Space', 0.2);
+    w.advance(0.1);
+    expect(hits(w)).toBe(0);
+    w.setRawInput('Key.Space', 0.9); // 0.5
+    w.advance(0.1);
+    expect(hits(w)).toBe(1);
+  });
+
+  test('§11.6 defaults: PressThreshold 0.5, MaxRadius 1, the other parameters change nothing', () => {
+    const run = (mods: string, names: string[], v: number) => {
+      const w = withModifiers(mods, names);
+      w.setRawInput('Key.Space', v);
+      w.advance(0.1);
+      return hits(w);
+    };
+    expect(run(mod('T', 'TriggerThreshold', '{}'), ['T'], 0.5)).toBe(0);
+    expect(run(mod('T', 'TriggerThreshold', '{}'), ['T'], 0.51)).toBe(1);
+    // RadialScaling (MaxRadius 1) then a dead zone at 1: 3 is clamped to 1, which is not below it.
+    expect(run(mod('R', 'RadialScaling', '{}') + '\n' + mod('D', 'DeadZone', '{ InnerThreshold: 1 }'), ['R', 'D'], 3)).toBe(1);
+    expect(run(mod('R', 'RadialScaling', '{}') + '\n' + mod('D', 'DeadZone', '{ InnerThreshold: 1 }'), ['R', 'D'], 0.9)).toBe(0);
+    for (const type of ['DeadZone', 'Sensitivity', 'ResponseCurve', 'AxisInvert', 'AxisScale', 'AxisSwizzle', 'Clamp']) {
+      // Identity, then a dead zone at 0.4: 0.5 passes only if the modifier kept it.
+      expect(run(mod('M', type, '{}') + '\n' + mod('D', 'DeadZone', '{ InnerThreshold: 0.4 }'), ['M', 'D'], 0.5), type).toBe(1);
+      expect(run(mod('M', type, '{}') + '\n' + mod('D', 'DeadZone', '{ InnerThreshold: 0.6 }'), ['M', 'D'], 0.5), type).toBe(0);
+    }
+    expect(run(mod('M', 'ResponseCurve', '{ CurveType: Custom }') + '\n' + mod('D', 'DeadZone', '{ InnerThreshold: 0.6 }'), ['M', 'D'], 0.5)).toBe(0);
+    expect(run(mod('S', 'AxisSwizzle', '{ SwizzleOrder: YXZ }'), ['S'], 1)).toBe(0);
+    expect(run(mod('Norm', 'Normalize', '{}') + '\n' + mod('D', 'DeadZone', '{ InnerThreshold: 0.9 }'), ['Norm', 'D'], 0.1)).toBe(1);
+  });
+
+  test('modifiers apply to an Axis1D binding too; it is on when the result is nonzero', () => {
+    const w = world({
+      actions: doc('input_action', 'Name: Act\nValueType: Axis1D\nTriggerBehavior: OnPressed\n') + '\n' + mod('Dead', 'DeadZone', '{ InnerThreshold: 0.3 }'),
+      sets: set('Main', ['Act']),
+      mappings: rawMapping('Main', [['Act', 'Key.Space', '    Modifiers: [Dead]\n']]),
+    });
+    w.setRawInput('Key.Space', 0.2);
+    w.advance(0.1);
+    expect(hits(w)).toBe(0);
+    w.setRawInput('Key.Space', 0.5);
     w.advance(0.1);
     expect(hits(w)).toBe(1);
   });
@@ -620,5 +659,166 @@ describe('input buffering (§11.7)', () => {
     };
     expect(run([0.2])).toBe(1);
     expect(run([0.1, 0.1])).toBe(1);
+  });
+});
+
+describe('hidden actions (§11.10 "A hidden Action")', () => {
+  const waitRelease = '  - Type: WaitInputRelease\n    Params: { InputID: Act }\n  - Type: ApplyEffectToOwner\n    Params: { EffectClass: Tick }\n';
+  const shift1 = (extra: Partial<Parameters<typeof world>[0]> = {}, actBinds: [string, string, string?][] = [['Act', 'Key.1']]) => world({
+    actions: action('Act', 'OnPressed') + '\n' + doc('input_action', 'Name: Alt\nValueType: Digital\n'),
+    sets: set('Main', ['Act', 'Alt']),
+    mappings: rawMapping('Main', [...actBinds, ['Alt', 'Key.LeftShift+Key.1', '    Priority: 1\n']]),
+    ...extra,
+  });
+
+  test('an action turned off by hiding completes a WaitInputRelease', () => {
+    const w = shift1({ tasks: waitRelease });
+    w.setRawInput('Key.1', 1);
+    w.advance(0.1); // Act on: the ability waits for its release
+    expect(hits(w)).toBe(0);
+    w.setRawInput('Key.LeftShift', 1); // Shift+1 hides plain 1
+    w.advance(0.1);
+    expect(hits(w)).toBe(1);
+  });
+
+  test('a hidden binding stays off until its own value is zero; another binding of the action still works', () => {
+    const w = shift1({}, [['Act', 'Key.1'], ['Act', 'Key.E']]);
+    w.setRawInput('Key.LeftShift', 1);
+    w.setRawInput('Key.1', 1);
+    w.advance(0.1); // plain 1 hidden
+    w.setRawInput('Key.LeftShift', 0); // 1 still held: stays off
+    w.advance(0.1);
+    expect(hits(w)).toBe(0);
+    w.setRawInput('Key.E', 1); // the other binding is not latched
+    w.advance(0.1);
+    expect(hits(w)).toBe(1);
+  });
+
+  test('releasing the binding that was on fires OnReleased even while another binding is hidden', () => {
+    const w = world({
+      actions: action('Act', 'OnReleased') + '\n' + doc('input_action', 'Name: Alt\nValueType: Digital\n'),
+      sets: set('Main', ['Act', 'Alt']),
+      mappings: rawMapping('Main', [['Act', 'Key.1'], ['Act', 'Key.E'], ['Alt', 'Key.LeftShift+Key.1', '    Priority: 1\n']]),
+    });
+    w.setRawInput('Key.E', 1);
+    w.advance(0.1);
+    w.setRawInput('Key.LeftShift', 1);
+    w.setRawInput('Key.1', 1); // plain 1 hidden; E keeps Act on
+    w.advance(0.1);
+    w.setRawInput('Key.E', 0); // a real release
+    w.advance(0.1);
+    expect(hits(w)).toBe(1);
+  });
+});
+
+describe('hold thresholds (§11.5, §11.10 "Hold thresholds")', () => {
+  /** `Act` on Key.Space with HoldThreshold 0.3; Count waits 0.25 s then ticks, so the tick time shows the hold instant. */
+  const held = (extra: Partial<Parameters<typeof world>[0]> = {}) => world({
+    actions: action('Act', 'OnPressed'), sets: set('Main', ['Act']),
+    mappings: rawMapping('Main', [['Act', 'Key.Space', '    HoldThreshold: 0.3\n']]),
+    tasks: '  - Type: WaitDelay\n    Params: { Duration: 0.25 }\n  - Type: ApplyEffectToOwner\n    Params: { EffectClass: Tick }\n',
+    ...extra,
+  });
+
+  test('no binding is refused for HoldThreshold', () => {
+    expect(held().getSnapshot().refusedBindings).toEqual([]);
+  });
+
+  test('the hold turns on at exactly press time plus threshold, with one advance or many small ones', () => {
+    // Pressed at t=0.1: on at 0.4, so the tick lands at 0.65.
+    const big = held();
+    big.setRawInput('Key.Space', 1);
+    big.advance(0.1);
+    big.advance(0.5); // t=0.6
+    expect(hits(big)).toBe(0);
+    big.advance(0.1); // t=0.7
+    expect(hits(big)).toBe(1);
+
+    const small = held();
+    small.setRawInput('Key.Space', 1);
+    small.advance(0.1);
+    for (let i = 0; i < 25; i++) small.advance(0.02); // t=0.6
+    expect(hits(small)).toBe(0);
+    small.advance(0.1);
+    expect(hits(small)).toBe(1);
+
+    // One advance past the hold and the wait: the same single tick.
+    const one = held();
+    one.setRawInput('Key.Space', 1);
+    one.advance(0.1);
+    one.advance(2);
+    expect(hits(one)).toBe(1);
+  });
+
+  test('a hold that ends at an update turns on at that update', () => {
+    const w = held({ tasks: '  - Type: ApplyEffectToOwner\n    Params: { EffectClass: Tick }\n' });
+    w.setRawInput('Key.Space', 1);
+    w.advance(0.25);
+    w.advance(0.25); // due at 0.55
+    expect(hits(w)).toBe(0);
+    w.advance(0.05);
+    expect(hits(w)).toBe(1);
+  });
+
+  test('a hold interrupted before the threshold never turns on for that press', () => {
+    const w = held();
+    w.setRawInput('Key.Space', 1);
+    w.advance(0.1);
+    w.advance(0.2); // t=0.3, due 0.4
+    w.setRawInput('Key.Space', 0);
+    w.advance(0.05);
+    w.setRawInput('Key.Space', 1); // a new hold from 0.4, due 0.7
+    w.advance(0.2); // t=0.55
+    w.advance(1);
+    expect(hits(w)).toBe(1);
+  });
+
+  test('a hold counts only while not hidden: hiding interrupts it and the input must return to zero', () => {
+    const w = world({
+      actions: action('Act', 'OnPressed') + '\n' + doc('input_action', 'Name: Alt\nValueType: Digital\n'),
+      sets: set('Main', ['Act', 'Alt']),
+      mappings: rawMapping('Main', [['Act', 'Key.1', '    HoldThreshold: 0.3\n'], ['Alt', 'Key.LeftShift+Key.1', '    Priority: 1\n']]),
+    });
+    w.setRawInput('Key.1', 1);
+    w.advance(0.1);
+    w.setRawInput('Key.LeftShift', 1); // hidden at 0.2, before the hold ends
+    w.advance(0.1);
+    w.setRawInput('Key.LeftShift', 0); // no longer hidden, 1 still held
+    w.advance(0.1);
+    w.advance(1);
+    expect(hits(w)).toBe(0);
+    w.setRawInput('Key.1', 0);
+    w.setRawInput('Key.1', 1);
+    w.advance(0.1);
+    w.advance(0.5);
+    expect(hits(w)).toBe(1);
+  });
+});
+
+describe('per-set buffering (§11.7)', () => {
+  test("a set's MaxBufferSize drops the oldest entry of that set only", () => {
+    // Set A (max 1) and B (max 2) share one buffer. both grants fail while Busy.
+    const w = world({
+      actions: action('Act', 'OnPressed') + '\n' + action('B1', 'OnPressed'),
+      sets: set('A', ['Act'], 'InputBuffer: { Enabled: true, BufferWindow: 0.15, MaxBufferSize: 1 }\n') + '\n'
+        + set('B', ['B1'], 'InputBuffer: { Enabled: true, BufferWindow: 1, MaxBufferSize: 2 }\n'),
+      mappings: mapping('A', { Act: ['Key.Space'] }) + '\n' + mapping('B', { B1: ['Key.E'] }),
+      grants: '  - AbilityClass: Count\n    InputID: Act\n  - AbilityClass: Count\n    InputID: B1\n',
+      tasks: '  - Type: ApplyEffectToOwner\n    Params: { EffectClass: Tick }\nTags:\n  ActivationBlockedTags: [State.Busy]\n',
+    });
+    const h = w.controller('p').applyEffect('Busy').handle!;
+    const tap = (k: string) => { w.setRawInput(k, 1); w.setRawInput(k, 0); };
+    tap('Key.E'); // B entry at 0.1
+    w.advance(0.1);
+    tap('Key.Space'); // A entry
+    w.advance(0.1);
+    tap('Key.Space'); // second A entry: drops the first A entry, not the B entry
+    w.advance(0.1);
+    w.advance(0.2); // t=0.5: A@0.3 has expired (window 0.15), B@0.1 has not (window 1)
+    expect(hits(w)).toBe(0);
+    // Dropping the oldest entry of the whole buffer would have lost B.
+    w.controller('p').removeEffect(h);
+    w.advance(0.1);
+    expect(hits(w)).toBe(1);
   });
 });
