@@ -34,3 +34,4 @@ canvas { display: block; }
 .replay .changed { color: #ffd75e; }
 .replay .prev { color: #6f7f7f; font-size: 0.9em; }
 .replay .checks code { white-space: pre-wrap; word-break: break-all; }
+.hud .cues { margin-top: 8px; }

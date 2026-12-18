@@ -65,6 +65,24 @@ export interface SpawnPointSnapshot {
   readonly tags: readonly string[];
 }
 
+/**
+ * A Gameplay Cue notification (§12.4), plain data for a host to present. Never read by gameplay.
+ * `Execute` is a burst cue; `Add`/`Remove` start and stop the looping cue `(instance, tag)`.
+ */
+export interface CueSnapshot {
+  /** The cue tag, `GameplayCue.*`. */
+  readonly tag: string;
+  readonly type: 'Execute' | 'Add' | 'Remove';
+  /** The instance the cue is on (the effect's target). */
+  readonly instance: string;
+  /** The instance that applied the effect, when known; null otherwise. */
+  readonly source: string | null;
+  /** The effect that triggered it. */
+  readonly effect: string;
+  /** Gameplay time, in seconds since load. */
+  readonly at: number;
+}
+
 export interface Snapshot {
   readonly tick: number;
   /** Seconds advanced since load. */
@@ -79,6 +97,11 @@ export interface Snapshot {
   readonly actionSets: readonly string[];
   /** Bindings the runtime left out at world creation, each `{ set, action, input?, code, reason }`; empty with none. */
   readonly refusedBindings: readonly RefusedBinding[];
+  /**
+   * The cues triggered by the last tick (at tick 0: by the load), in processing order (§12). In a
+   * playtest observation: every cue since the previous observation, or since the script started.
+   */
+  readonly cues: readonly CueSnapshot[];
 }
 
 /** Deep-freezes plain data and returns it. */

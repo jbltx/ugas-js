@@ -1,4 +1,4 @@
-import type { Snapshot } from './snapshot.ts';
+import type { CueSnapshot, Snapshot } from './snapshot.ts';
 
 export type PlaytestStep = { set: Record<string, number> } | { advance: number } | { observe: string };
 export interface PlaytestScript {
@@ -8,6 +8,8 @@ export interface PlaytestHost {
   set(input: string, value: number): void;
   advance(seconds: number): void | Promise<void>;
   snapshot(): Snapshot;
+  /** The cues since the last call, if the host has them (§12); an observation then lists the cues since the previous one. */
+  drainCues?(): CueSnapshot[];
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -48,6 +50,7 @@ export function parseScript(json: unknown): PlaytestScript {
 /** Runs the steps in order and returns label -> snapshot. */
 export async function runScript(script: PlaytestScript, host: PlaytestHost): Promise<Record<string, Snapshot>> {
   const out: Record<string, Snapshot> = {};
+  host.drainCues?.();
   for (const step of script.steps) {
     if ('set' in step) {
       for (const [k, v] of Object.entries(step.set)) host.set(k, v);
@@ -55,7 +58,8 @@ export async function runScript(script: PlaytestScript, host: PlaytestHost): Pro
       await host.advance(step.advance);
     } else {
       if (step.observe in out) throw new Error(`Duplicate observe label "${step.observe}"`);
-      out[step.observe] = host.snapshot();
+      const snap = host.snapshot();
+      out[step.observe] = host.drainCues ? { ...snap, cues: host.drainCues() } : snap;
     }
   }
   return out;

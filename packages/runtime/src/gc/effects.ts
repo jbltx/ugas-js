@@ -67,6 +67,8 @@ export interface EffectDefinition {
   priority: number;
   /** `EffectTags` lists `Gameplay.Effect.AuthoritativeOnly`: never applied speculatively (§13.7, §13.8.4). */
   authoritativeOnly?: boolean;
+  /** `GameplayCues` (§12.2): cue tags, presentation only; absent when the effect lists none. */
+  cues?: readonly string[];
 }
 
 /** The `EffectTags` entry marking an effect only the server applies (§13.7). */
@@ -74,10 +76,10 @@ export const AUTHORITATIVE_ONLY_TAG = 'Gameplay.Effect.AuthoritativeOnly';
 
 type Raw = Record<string, unknown>;
 
-const IGNORED = new Set(['$schema', 'EffectTags', 'GameplayCues', 'Metadata']);
+const IGNORED = new Set(['$schema', 'EffectTags', 'Metadata']);
 const UNSUPPORTED = new Set(['Executions', 'Area', 'GrantedAbilities']);
 const KNOWN = new Set(['Name', 'DurationPolicy', 'Duration', 'Period', 'Modifiers', 'GrantedTags',
-  'ApplicationRequiredTags', 'ApplicationBlockedTags', 'ExecutionPolicy', 'MaxInstances', 'Priority']);
+  'ApplicationRequiredTags', 'ApplicationBlockedTags', 'ExecutionPolicy', 'MaxInstances', 'Priority', 'GameplayCues']);
 const OPERATIONS = new Set<Operation>(['Add', 'Multiply', 'AddPost', 'Override']);
 const DURATION_POLICIES = new Set<DurationPolicy>(['Instant', 'HasDuration', 'Infinite']);
 const EXECUTION_POLICIES = new Set<ExecutionPolicy>(['RunInParallel', 'RunInSequence', 'RunInMerge']);
@@ -162,6 +164,8 @@ export function normalizeEffect(raw: unknown): EffectDefinition {
     blockedTags: tags('ApplicationBlockedTags'),
     priority: 0,
   };
+  const cues = tags('GameplayCues');
+  if (cues.length) def.cues = [...new Set(cues)];
   if (Array.isArray(raw.EffectTags) && raw.EffectTags.includes(AUTHORITATIVE_ONLY_TAG)) def.authoritativeOnly = true;
   if (raw.Priority !== undefined) {
     if (typeof raw.Priority !== 'number' || !Number.isFinite(raw.Priority)) fail('Priority', 'must be a number');

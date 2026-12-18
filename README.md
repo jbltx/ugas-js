@@ -131,7 +131,7 @@ The formats are in the [UGAS spec](https://ugas.jbltx.com). What the engine adds
 | Engine | 7 of 7 pass |
 | Behaviour | 90 of 90 pass: the random generator, asynchronous activation and the owning client's prediction |
 
-Prediction covers the owning client of one controller; the authority side, the wire format, cues and persistence are not implemented. See [docs/conformance.md](docs/conformance.md).
+Prediction covers the owning client of one controller; the authority side, the wire format and persistence are not implemented. See [docs/conformance.md](docs/conformance.md).
 
 ## Repository layout
 
