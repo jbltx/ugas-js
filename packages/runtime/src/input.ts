@@ -398,7 +398,7 @@ export class InputRouter {
    */
   private evaluate(active: ActionSetDefinition[], byInput: boolean, emit: (edge: ActionEdge) => void, turnedOn: Set<string>): void {
     const states = this.states(active, byInput);
-    for (const a of this.actions.values()) {
+    for (const a of this.callOrder(active)) {
       const { raw, on: bound, hiddenOff } = states.get(a.name)!;
       if (!raw) this.latched.delete(a.name);
       const was = this.held.has(a.name);
@@ -418,6 +418,27 @@ export class InputRouter {
       if (bound && (a.trigger === 'OnPressed' || a.trigger === 'WhileHeld')) emit(trigger);
       if (!bound && a.trigger === 'OnReleased') emit(trigger);
     }
+  }
+
+  /**
+   * The actions in the order their edges trigger within one call (§11.10 "One call, several
+   * Actions"): by winning set, descending `Priority` then `Name`, then by the declaration order of
+   * the action's first binding in that set. Actions with no winning set or no binding come last, in
+   * declaration order.
+   */
+  private callOrder(active: ActionSetDefinition[]): ActionDefinition[] {
+    const keyed = [...this.actions.values()].map((a, i) => {
+      const set = this.winningSet(a.name, active);
+      const first = set && this.bindings.get(set.name)?.get(a.name)?.[0];
+      return { a, i, set: first ? set : undefined, order: first ? first.order : 0 };
+    });
+    keyed.sort((x, y) => {
+      if (!x.set || !y.set) return (x.set ? 0 : 1) - (y.set ? 0 : 1) || x.i - y.i;
+      return y.set.priority - x.set.priority
+        || (x.set.name < y.set.name ? -1 : x.set.name > y.set.name ? 1 : 0)
+        || x.order - y.order || x.i - y.i;
+    });
+    return keyed.map((k) => k.a);
   }
 
   /** Applies a change of the active sets, if any, since the router last looked. */
