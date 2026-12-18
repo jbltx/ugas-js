@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 import type { ViewerPort } from '@ugas/runtime';
 
 const f = (n: number) => n.toFixed(2);
+const v = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2));
 
 export function Hud({ port, game }: { port: ViewerPort; game: string }) {
   const s = useSyncExternalStore((l) => port.subscribe(l), () => port.getSnapshot());
@@ -13,10 +14,22 @@ export function Hud({ port, game }: { port: ViewerPort; game: string }) {
         <div key={i.id} className={i.controlled ? 'inst controlled' : 'inst'}>
           <div>{i.controlled ? '▶ ' : ''}{i.id} <span className="muted">({i.controller})</span></div>
           <div className="muted">pos {i.position ? i.position.map(f).join(', ') : '-'}</div>
-          {i.tags.length > 0 && <div className="muted">tags {i.tags.join(' ')}</div>}
           {Object.keys(i.attributes).length > 0 && (
-            <div className="muted">{Object.entries(i.attributes).map(([k, v]) => `${k}=${v}`).join(' ')}</div>
+            <div>
+              {Object.entries(i.attributes).map(([k, cur]) => {
+                const base = i.base[k];
+                return (
+                  <span key={k} className="attr">
+                    {k} {v(cur)}
+                    {base !== undefined && base !== cur && <span className="base"> (base {v(base)})</span>}
+                  </span>
+                );
+              })}
+            </div>
           )}
+          {i.tags.length > 0 && <div className="muted">tags {i.tags.join(' ')}</div>}
+          {i.effects.length > 0 && <div className="muted">effects {i.effects.join(', ')}</div>}
+          {i.regions.length > 0 && <div className="muted">in {i.regions.join(', ')}</div>}
         </div>
       ))}
     </div>

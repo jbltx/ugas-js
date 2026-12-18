@@ -8,3 +8,5 @@ canvas { display: block; }
 .issues { padding: 16px; }
 .issues li { margin-bottom: 4px; }
 .hint { position: fixed; bottom: 8px; left: 8px; color: #9aa; }
+.hud .base { color: #6f7f7f; font-size: 0.9em; }
+.hud .attr { margin-right: 8px; }

@@ -14,6 +14,7 @@ AttributeSets:
     Attributes:
       - Name: AttackPower
         BaseValue: 15.0
+  - Name: VitalsSet
 GrantedAbilities:
   - AbilityClass: FireballAbility
     Level: 1
@@ -32,6 +33,7 @@ AttributeSets:
     Attributes:
       - Name: Armor
         BaseValue: 5.0
+  - Name: VitalsSet
 OwnedTags:
   - State.Alive
 ReplicationMode: Minimal

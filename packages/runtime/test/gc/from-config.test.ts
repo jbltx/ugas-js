@@ -1,0 +1,78 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { fileUrl } from '@ugas/spec';
+import { describe, expect, test } from 'vitest';
+import { controllerFromConfig, loadGame, type Game } from '../../src/index.ts';
+import { arenaFiles } from '../helpers.ts';
+
+function load(files: { path: string; text: string }[]): Game {
+  const { game, issues } = loadGame(files);
+  expect(issues).toEqual([]);
+  return game;
+}
+
+function pack(name: string): Game {
+  const dir = fileURLToPath(fileUrl(`genres/${name}/entities`));
+  return load(readdirSync(dir).filter((f) => f.endsWith('.yaml')).sort().map((f) => ({ path: f, text: readFileSync(`${dir}/${f}`, 'utf8') })));
+}
+
+describe('controllerFromConfig: arena', () => {
+  const game = load(arenaFiles());
+
+  test('attributes of the registered sets, configuration Base Values over DefaultBaseValue, owned tags', () => {
+    const gc = controllerFromConfig(game, 'PlayerCharacter');
+    expect(gc.attributeNames).toEqual(['AttackPower', 'Armor', 'MaxHealth', 'Health']);
+    expect([gc.baseValue('AttackPower'), gc.baseValue('Armor')]).toEqual([15, 0]);
+    expect(gc.tagCount('State.Alive')).toBe(1);
+    const goblin = controllerFromConfig(game, 'Goblin', { baseValues: { Armor: -3 } });
+    expect([goblin.baseValue('AttackPower'), goblin.currentValue('Armor')]).toEqual([10, 0]); // Clamping Min 0
+  });
+
+  test("the game's effects are resolved on first use; a modifier on a missing attribute is skipped", () => {
+    const gc = controllerFromConfig(game, 'PlayerCharacter');
+    expect(gc.applyEffect('FireballCooldown_5s').outcome).toBe('applied');
+    expect(gc.tagCount('Cooldown.Ability.Fireball')).toBe(1);
+    expect(gc.applyEffect('ManaCostEffect_25')).toEqual({ outcome: 'applied', handle: null });
+    expect(() => gc.applyEffect('Nope')).toThrow(/unknown effect "Nope"/);
+  });
+
+  test('refuses an unknown configuration and unknown names', () => {
+    expect(() => controllerFromConfig(game, 'Nobody')).toThrow(/controller "Nobody": no gameplay_controller/);
+    expect(() => controllerFromConfig(game, 'Goblin', { baseValues: { Mana: 1 } })).toThrow(/baseValues names unknown attribute "Mana"/);
+    expect(() => controllerFromConfig(game, 'Goblin', { attributes: ['Mana'] })).toThrow(/attributes names unknown attribute "Mana"/);
+  });
+});
+
+describe('controllerFromConfig: genre packs', () => {
+  test('rpg: startup effects at t = 0 in declared order, a live AttributeBased magnitude', () => {
+    const gc = controllerFromConfig(pack('rpg'), 'GC_PlayerCharacter');
+    expect(gc.time).toBe(0);
+    expect(gc.events.map((e) => e.effect)).toEqual(['<OwnedTags>', 'GE_MainStat_Strength', 'GE_Weapon_FireSword']);
+    expect(gc.baseValue('WeaponDamage')).toBe(10);
+    expect(gc.currentValue('WeaponDamage')).toBeCloseTo(18, 12); // 10 × (1 + 50 × 0.01) × (1 + 0.2)
+    expect(gc.tagCount('Class.Barbarian')).toBe(1);
+    const bare = controllerFromConfig(pack('rpg'), 'GC_PlayerCharacter', { startupEffects: false, baseValues: { Strength: 100 } });
+    expect(bare.currentValue('WeaponDamage')).toBe(10);
+    bare.applyEffect('GE_MainStat_Strength');
+    expect(bare.currentValue('WeaponDamage')).toBe(20);
+  });
+
+  test('restriction: attributes kept in set order; a restriction that drops a bound throws', () => {
+    const game = pack('strategy');
+    const gc = controllerFromConfig(game, 'GC_PlayerUnit', { attributes: ['MaxEnergy', 'Energy'], startupEffects: false });
+    expect(gc.attributeNames).toEqual(['Energy', 'MaxEnergy']);
+    expect(() => controllerFromConfig(game, 'GC_PlayerUnit', { attributes: ['Energy'], startupEffects: false }))
+      .toThrow(/"Energy" is bounded by "MaxEnergy", which the restriction drops/);
+  });
+
+  test('effects replace the game\'s own; a startup effect that fails names the entry', () => {
+    const game = pack('strategy');
+    expect(() => controllerFromConfig(game, 'GC_Commander', { effects: [] }))
+      .toThrow(/ActiveEffects\[0\] \(GE_MineralIncome\): unknown effect/);
+    const income = { Name: 'GE_MineralIncome', DurationPolicy: 'Infinite', Period: { Period: 1 },
+      Modifiers: [{ Attribute: 'Minerals', Operation: 'Add', Magnitude: 1 }] };
+    const gc = controllerFromConfig(game, 'GC_Commander', { effects: [income] });
+    gc.advance(3);
+    expect(gc.baseValue('Minerals')).toBe(56);
+  });
+});

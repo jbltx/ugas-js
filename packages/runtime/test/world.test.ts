@@ -25,13 +25,16 @@ test('regions, placements in declaration order, spawn points', () => {
   expect(s.spawnPoints).toEqual([{ name: 'PlayerRespawn', position: [0, 0, -8], rotation: [0, 0, 0, 1], tags: ['Spawn.Player'] }]);
 });
 
-test('placeholder attributes and tags', () => {
+test('attributes are current values, base values, sorted explicit tags, effects and regions', () => {
   const [player, goblin1, goblin2] = createWorld(arena()).getSnapshot().instances;
   expect(player).toMatchObject({ controller: 'PlayerCharacter', controlled: true, position: [0, 0, 0] });
-  expect(player!.tags).toEqual(['State.Alive', 'Faction.Player']);
-  expect(player!.attributes).toEqual({ AttackPower: 15 });
-  expect(goblin1!.attributes).toEqual({ Armor: 5, Health: 60 });
-  expect(goblin2!.attributes).toEqual({ Armor: 5 });
+  expect(player!.tags).toEqual(['Faction.Player', 'State.Alive']);
+  expect(player!.attributes).toEqual({ AttackPower: 15, Armor: 0, MaxHealth: 100, Health: 100 });
+  expect(player!.base).toEqual(player!.attributes);
+  expect(player!.effects).toEqual(['<OwnedTags>', '<StartupTags>']);
+  expect(player!.regions).toEqual([]);
+  expect(goblin1!.attributes).toEqual({ AttackPower: 10, Armor: 5, MaxHealth: 100, Health: 60 });
+  expect(goblin2!.attributes.Health).toBe(100);
   expect(goblin1!.controlled).toBe(false);
   expect(goblin1!.intent).toBeNull();
 });
@@ -42,7 +45,8 @@ test('generated ids and Enabled: false skipped', () => {
   );
   const s = createWorld(g).getSnapshot();
   expect(s.instances.map((i) => i.id)).toEqual(['Goblin#0', 'Goblin#2']);
-  expect(s.instances[1]!.attributes).toEqual({ Armor: 9 });
+  expect(s.instances[1]!.attributes.Armor).toBe(9);
+  expect(s.instances[0]!.attributes.Armor).toBe(5);
   expect(s.instances.some((i) => i.controlled)).toBe(false);
 });
 

@@ -1,0 +1,180 @@
+// Gameplay Effect definitions (§9), normalised from the entity-schema field names.
+import type { Operation } from './attributes.ts';
+
+export type DurationPolicy = 'Instant' | 'HasDuration' | 'Infinite';
+export type ExecutionPolicy = 'RunInParallel' | 'RunInSequence' | 'RunInMerge';
+
+/**
+ * An `AttributeBased` magnitude (§9.4.2): `(AttributeValue + preMultiplyAdditive) × coefficient +
+ * postMultiplyAdditive`, where `AttributeValue` is the backing attribute's clamped Current Value.
+ */
+export interface AttributeBasedMagnitude {
+  type: 'AttributeBased';
+  backingAttribute: string;
+  /** Which GC the backing attribute is read from. This runtime applies effects to their own controller only, so both read it. */
+  source: 'Source' | 'Target';
+  coefficient: number;
+  preMultiplyAdditive: number;
+  postMultiplyAdditive: number;
+  /** True: evaluated once when the instance starts. False (default): live on a durational modifier. */
+  snapshot: boolean;
+}
+
+/** A static number, or an `AttributeBased` magnitude evaluated by the controller. */
+export type Magnitude = number | AttributeBasedMagnitude;
+
+export interface EffectModifier {
+  attribute: string;
+  operation: Operation;
+  magnitude: Magnitude;
+  channel?: string;
+}
+
+/** §9.4.2's formula, given the backing attribute's value. */
+export function evaluateAttributeBased(m: AttributeBasedMagnitude, attributeValue: number): number {
+  return (attributeValue + m.preMultiplyAdditive) * m.coefficient + m.postMultiplyAdditive;
+}
+
+/** An effect with every default filled in; magnitudes are numbers or `AttributeBased`. */
+export interface EffectDefinition {
+  name: string;
+  durationPolicy: DurationPolicy;
+  /**
+   * Only for HasDuration. A static number, or an `AttributeBased` magnitude evaluated once, when
+   * the effect is applied (§9.4.2); its `Snapshot` flag has no effect there.
+   */
+  duration?: Magnitude;
+  /** Only for a periodic durational effect. */
+  period?: { period: number; executeOnApplication: boolean };
+  modifiers: EffectModifier[];
+  grantedTags: string[];
+  requiredTags: string[];
+  blockedTags: string[];
+  executionPolicy: ExecutionPolicy;
+  maxInstances?: number;
+  priority: number;
+}
+
+type Raw = Record<string, unknown>;
+
+const IGNORED = new Set(['$schema', 'EffectTags', 'GameplayCues', 'Metadata']);
+const UNSUPPORTED = new Set(['Executions', 'Area', 'GrantedAbilities']);
+const KNOWN = new Set(['Name', 'DurationPolicy', 'Duration', 'Period', 'Modifiers', 'GrantedTags',
+  'ApplicationRequiredTags', 'ApplicationBlockedTags', 'ExecutionPolicy', 'MaxInstances', 'Priority']);
+const OPERATIONS = new Set<Operation>(['Add', 'Multiply', 'AddPost', 'Override']);
+const DURATION_POLICIES = new Set<DurationPolicy>(['Instant', 'HasDuration', 'Infinite']);
+const EXECUTION_POLICIES = new Set<ExecutionPolicy>(['RunInParallel', 'RunInSequence', 'RunInMerge']);
+
+const AB_FIELDS = new Set(['Type', 'BackingAttribute', 'Source', 'Coefficient', 'PreMultiplyAdditive', 'PostMultiplyAdditive', 'Snapshot']);
+
+const isObj = (v: unknown): v is Raw => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/**
+ * Converts an effect in entity-schema form (or the conformance corpus's simplified form) to an
+ * `EffectDefinition`. A `Duration` or `Period` is a number or a `ScalableFloat` with a static
+ * `Value`; a `Duration` or a modifier `Magnitude` may also be `AttributeBased` (§9.4.2). Anything this runtime
+ * cannot express (curves, `SetByCaller`, `CustomCalculation`, `Executions`, ...) throws, naming
+ * the effect and the field.
+ */
+export function normalizeEffect(raw: unknown): EffectDefinition {
+  if (!isObj(raw)) throw new Error(`effect must be an object, got ${JSON.stringify(raw)}`);
+  const name = raw.Name;
+  if (typeof name !== 'string' || !name) throw new Error(`effect has no Name: ${JSON.stringify(raw)}`);
+  const fail = (field: string, why: string): never => {
+    throw new Error(`effect ${JSON.stringify(name)}: ${field}: ${why}`);
+  };
+  for (const key of Object.keys(raw)) {
+    if (UNSUPPORTED.has(key)) fail(key, 'not supported by this runtime');
+    if (!IGNORED.has(key) && !KNOWN.has(key)) fail(key, 'unknown field');
+  }
+
+  const scalar = (v: unknown, field: string): number => {
+    if (typeof v === 'number') return Number.isFinite(v) ? v : fail(field, 'must be finite');
+    if (!isObj(v)) return fail(field, `expected a number or a magnitude definition, got ${JSON.stringify(v)}`);
+    if (v.Type !== 'ScalableFloat') return fail(field, `magnitude type ${JSON.stringify(v.Type)} is not supported here`);
+    if ('Curve' in v) return fail(field, 'a curve is not supported');
+    for (const k of Object.keys(v)) if (k !== 'Type' && k !== 'Value') fail(`${field}.${k}`, 'not supported on a static ScalableFloat');
+    if (typeof v.Value !== 'number' || !Number.isFinite(v.Value)) return fail(field, 'ScalableFloat needs a finite Value');
+    return v.Value;
+  };
+  const magnitude = (v: unknown, field: string): Magnitude => {
+    if (!isObj(v) || v.Type !== 'AttributeBased') return scalar(v, field);
+    for (const k of Object.keys(v))
+      if (!AB_FIELDS.has(k)) fail(`${field}.${k}`, 'not a field of an AttributeBased magnitude');
+    if (typeof v.BackingAttribute !== 'string' || !v.BackingAttribute) return fail(`${field}.BackingAttribute`, 'must be an attribute name');
+    const num = (k: string, dflt: number): number => {
+      const x = v[k] ?? dflt;
+      return typeof x === 'number' && Number.isFinite(x) ? x : fail(`${field}.${k}`, 'must be a finite number');
+    };
+    const source = v.Source ?? 'Source';
+    if (source !== 'Source' && source !== 'Target') fail(`${field}.Source`, `unknown value ${JSON.stringify(v.Source)}`);
+    const snapshot = v.Snapshot ?? false;
+    if (typeof snapshot !== 'boolean') fail(`${field}.Snapshot`, 'must be a boolean');
+    return {
+      type: 'AttributeBased', backingAttribute: v.BackingAttribute, source: source as 'Source' | 'Target',
+      coefficient: num('Coefficient', 1), preMultiplyAdditive: num('PreMultiplyAdditive', 0),
+      postMultiplyAdditive: num('PostMultiplyAdditive', 0), snapshot: snapshot as boolean,
+    };
+  };
+  const tags = (field: string): string[] => {
+    const v = raw[field] ?? [];
+    if (!Array.isArray(v) || !v.every((t) => typeof t === 'string')) return fail(field, 'must be a list of tags');
+    return v as string[];
+  };
+
+  const durationPolicy = raw.DurationPolicy as DurationPolicy;
+  if (!DURATION_POLICIES.has(durationPolicy)) fail('DurationPolicy', `unknown value ${JSON.stringify(raw.DurationPolicy)}`);
+  const executionPolicy = (raw.ExecutionPolicy ?? 'RunInParallel') as ExecutionPolicy;
+  if (!EXECUTION_POLICIES.has(executionPolicy)) fail('ExecutionPolicy', `unknown value ${JSON.stringify(raw.ExecutionPolicy)}`);
+
+  const def: EffectDefinition = {
+    name, durationPolicy, executionPolicy, modifiers: [],
+    grantedTags: tags('GrantedTags'),
+    requiredTags: tags('ApplicationRequiredTags'),
+    blockedTags: tags('ApplicationBlockedTags'),
+    priority: 0,
+  };
+  if (raw.Priority !== undefined) {
+    if (typeof raw.Priority !== 'number' || !Number.isFinite(raw.Priority)) fail('Priority', 'must be a number');
+    def.priority = raw.Priority as number;
+  }
+
+  if (durationPolicy === 'HasDuration') {
+    if (raw.Duration === undefined) fail('Duration', 'required for HasDuration');
+    const duration = magnitude(raw.Duration, 'Duration');
+    if (typeof duration === 'number' && duration <= 0) fail('Duration', 'must be positive');
+    def.duration = duration;
+  }
+  if (raw.Period !== undefined && durationPolicy !== 'Instant') {
+    const p = raw.Period;
+    if (!isObj(p)) return fail('Period', 'must be an object');
+    const period = scalar(p.Period, 'Period.Period');
+    if (period <= 0) fail('Period.Period', 'must be positive');
+    const eoa = p.ExecuteOnApplication ?? false;
+    if (typeof eoa !== 'boolean') fail('Period.ExecuteOnApplication', 'must be a boolean');
+    def.period = { period, executeOnApplication: eoa as boolean };
+  }
+  if (raw.MaxInstances !== undefined) {
+    const n = raw.MaxInstances;
+    if (typeof n !== 'number' || !Number.isInteger(n) || n < 1) fail('MaxInstances', 'must be a positive integer');
+    def.maxInstances = n as number;
+  }
+
+  const mods = raw.Modifiers ?? [];
+  if (!Array.isArray(mods)) return fail('Modifiers', 'must be a list');
+  mods.forEach((m: unknown, i) => {
+    const field = `Modifiers[${i}]`;
+    if (!isObj(m)) return fail(field, 'must be an object');
+    if (typeof m.Attribute !== 'string') fail(`${field}.Attribute`, 'must be a string');
+    if (!OPERATIONS.has(m.Operation as Operation)) fail(`${field}.Operation`, `unknown operation ${JSON.stringify(m.Operation)}`);
+    if (m.Channel !== undefined && typeof m.Channel !== 'string') fail(`${field}.Channel`, 'must be a string');
+    const mod: EffectModifier = {
+      attribute: m.Attribute as string,
+      operation: m.Operation as Operation,
+      magnitude: magnitude(m.Magnitude, `${field}.Magnitude`),
+    };
+    if (m.Channel !== undefined) mod.channel = m.Channel as string;
+    def.modifiers.push(mod);
+  });
+  return def;
+}

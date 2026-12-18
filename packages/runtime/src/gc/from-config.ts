@@ -1,0 +1,113 @@
+// A Gameplay Controller created from a `gameplay_controller` configuration (§4.3, §4.6, §6.2).
+import type { Entity, Game } from '../game.ts';
+import type { AttributeDefinition } from './attributes.ts';
+import { GameplayController } from './controller.ts';
+
+export interface ControllerFromConfigOptions {
+  /** Base Values applied after the configuration's own. */
+  baseValues?: Readonly<Record<string, number>>;
+  /** Default true: apply the configuration's `ActiveEffects` at t = 0, in declared order (only `EffectClass` is read). */
+  startupEffects?: boolean;
+  /**
+   * Effect definitions to register instead of the game's own (raw entities or normalised).
+   * Without it, the game's `gameplay_effect` entities are looked up by `Name` when first applied.
+   */
+  effects?: readonly unknown[];
+  /** Restrict the controller to these attributes. A bound on a dropped attribute throws. */
+  attributes?: readonly string[];
+}
+
+const isObj = (v: unknown): v is Entity => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/**
+ * Builds a controller from the configuration named `controllerName` (§4.3):
+ * 1. its attributes are those of the attribute sets it registers, in set then declaration order, at
+ *    the set's `DefaultBaseValue` unless the configuration gives a `BaseValue`, with the set's
+ *    `Clamping`;
+ * 2. its `OwnedTags` are one grant of a generated Infinite effect (§9.7);
+ * 3. its `ActiveEffects` are applied at t = 0, in declared order (§4.6: only `EffectClass`; a
+ *    `Level` changes nothing since curves are not supported; snapshot fields are ignored).
+ * Throws on anything it cannot resolve, naming the configuration.
+ */
+export function controllerFromConfig(game: Game, controllerName: string, options: ControllerFromConfigOptions = {}): GameplayController {
+  const where = `controller ${JSON.stringify(controllerName)}`;
+  const fail = (why: string): never => {
+    throw new Error(`${where}: ${why}`);
+  };
+  const config = game.byType.gameplay_controller?.[controllerName];
+  if (!config) return fail('no gameplay_controller configuration with this Name');
+  const sets = game.byType.attribute_set ?? {};
+
+  const attributes = new Map<string, AttributeDefinition>();
+  const registrations: unknown = config.AttributeSets ?? [];
+  if (!Array.isArray(registrations)) return fail('AttributeSets must be a list');
+  registrations.forEach((reg: unknown, i) => {
+    if (!isObj(reg) || typeof reg.Name !== 'string') return fail(`AttributeSets[${i}] names no set`);
+    const set = sets[reg.Name];
+    if (!set) return fail(`AttributeSets[${i}]: no attribute_set named ${JSON.stringify(reg.Name)}`);
+    for (const dep of (set.Dependencies ?? []) as string[])
+      if (!sets[dep]) fail(`attribute set ${JSON.stringify(reg.Name)} depends on unknown set ${JSON.stringify(dep)} (§6.4)`);
+    const own = new Set<string>();
+    for (const a of set.Attributes as Entity[]) {
+      if (attributes.has(a.Name)) fail(`attribute ${JSON.stringify(a.Name)} is declared by two registered sets`);
+      const def: AttributeDefinition = { Name: a.Name, BaseValue: a.DefaultBaseValue };
+      if (a.Clamping) def.Clamping = { ...a.Clamping };
+      attributes.set(a.Name, def);
+      own.add(a.Name);
+    }
+    const overrides: unknown = reg.Attributes ?? [];
+    if (!Array.isArray(overrides)) return fail(`AttributeSets[${i}].Attributes must be a list`);
+    for (const o of overrides) {
+      if (!isObj(o) || typeof o.Name !== 'string') return fail(`AttributeSets[${i}].Attributes: an entry names no attribute`);
+      if (!own.has(o.Name)) fail(`AttributeSets[${i}] sets ${JSON.stringify(o.Name)}, which set ${JSON.stringify(reg.Name)} does not declare`);
+      // `CurrentValue` is snapshot state (§4.6), ignored here.
+      if (o.BaseValue !== undefined) {
+        if (typeof o.BaseValue !== 'number' || !Number.isFinite(o.BaseValue)) fail(`${o.Name}: BaseValue must be a finite number`);
+        attributes.get(o.Name)!.BaseValue = o.BaseValue;
+      }
+    }
+  });
+
+  for (const [name, value] of Object.entries(options.baseValues ?? {})) {
+    const def = attributes.get(name);
+    if (!def) fail(`baseValues names unknown attribute ${JSON.stringify(name)}`);
+    def!.BaseValue = value;
+  }
+
+  let list = [...attributes.values()];
+  if (options.attributes) {
+    const keep = new Set(options.attributes);
+    for (const n of keep) if (!attributes.has(n)) fail(`attributes names unknown attribute ${JSON.stringify(n)}`);
+    list = list.filter((a) => keep.has(a.Name));
+    for (const a of list)
+      for (const b of [a.Clamping?.Min, a.Clamping?.Max])
+        if (typeof b === 'string' && !keep.has(b))
+          fail(`attribute ${JSON.stringify(a.Name)} is bounded by ${JSON.stringify(b)}, which the restriction drops`);
+  }
+
+  const ownedTags: unknown = config.OwnedTags ?? [];
+  if (!Array.isArray(ownedTags) || !ownedTags.every((t) => typeof t === 'string')) return fail('OwnedTags must be a list of tags');
+
+  const effects = game.byType.gameplay_effect ?? {};
+  const gc = new GameplayController({
+    attributes: list,
+    ownedTags,
+    ...(options.effects
+      ? { effects: options.effects }
+      : { resolveEffect: (name: string) => (Object.hasOwn(effects, name) ? effects[name] : undefined) }),
+  });
+
+  if (options.startupEffects ?? true) {
+    const startup: unknown = config.ActiveEffects ?? [];
+    if (!Array.isArray(startup)) return fail('ActiveEffects must be a list');
+    startup.forEach((entry: unknown, i) => {
+      if (!isObj(entry) || typeof entry.EffectClass !== 'string') return fail(`ActiveEffects[${i}] names no EffectClass`);
+      try {
+        gc.applyEffect(entry.EffectClass);
+      } catch (e) {
+        fail(`ActiveEffects[${i}] (${entry.EffectClass}): ${e instanceof Error ? e.message : String(e)}`);
+      }
+    });
+  }
+  return gc;
+}

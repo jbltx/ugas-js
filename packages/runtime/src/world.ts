@@ -2,6 +2,7 @@ import type { Entity, Game } from './game.ts';
 import { AnchorStore } from './anchors.ts';
 import { moveKeys, RawInput, type MoveKeys } from './input.ts';
 import type { ViewerPort } from './port.ts';
+import { containsPoint, type RegionShape } from './region-geometry.ts';
 import {
   freeze,
   type InstanceSnapshot,
@@ -11,38 +12,64 @@ import {
   type SpawnPointSnapshot,
   type Vec3,
 } from './snapshot.ts';
+import { GameplayController, type EffectHandle } from './gc/controller.ts';
+import type { EffectDefinition } from './gc/effects.ts';
+import { controllerFromConfig } from './gc/from-config.ts';
 
 export const DEFAULT_MOVE_SPEED = 5;
 const IDENTITY: Quat = [0, 0, 0, 1];
 
+/** Name of the generated effect holding a placement's `StartupTags` (§18.2 rule 4); not a legal entity name. */
+export const STARTUP_TAGS_EFFECT = '<StartupTags>';
+/** Name of the generated effect holding a region's `GrantedTags` (§17.4); not a legal entity name. */
+export const regionTagsEffect = (region: string) => `<Region ${region} GrantedTags>`;
+
 interface Instance {
   id: string;
   controller: string;
+  gc: GameplayController;
   position: Vec3 | null;
   rotation: Quat;
-  tags: string[];
-  attributes: Record<string, number>;
   controlled: boolean;
+}
+
+interface Region {
+  name: string;
+  shape: RegionShape;
+  requireTags: string[];
+  excludeTags: string[];
+  effects: string[];
+  tagsEffect: EffectDefinition | null;
+  /** Instance id -> the effect instances this region applied to it on its current entry. */
+  members: Map<string, EffectHandle[]>;
 }
 
 export interface World extends ViewerPort {
   readonly game: Game;
   readonly sceneName: string;
+  /** The Gameplay Controller of a placed instance, by instance id. Throws on an unknown id. */
+  controller(id: string): GameplayController;
 }
 
-function isPlayerTag(tag: string): boolean {
-  return tag === 'Faction.Player' || tag.startsWith('Faction.Player.');
+function tagsEffect(name: string, tags: readonly string[]): EffectDefinition {
+  return {
+    name, durationPolicy: 'Infinite', modifiers: [], grantedTags: [...tags],
+    requiredTags: [], blockedTags: [], executionPolicy: 'RunInParallel', priority: 0,
+  };
 }
 
-/** Base values from the controller config's AttributeSets, then the placement's AttributeOverrides. */
-function baseValues(controller: Entity, overrides: Record<string, number> | undefined): Record<string, number> {
-  const out: Record<string, number> = {};
-  for (const set of controller.AttributeSets ?? []) {
-    for (const attr of set.Attributes ?? []) {
-      if (typeof attr.BaseValue === 'number') out[attr.Name] = attr.BaseValue;
-    }
+function regionShape(r: Entity, where: string): RegionShape {
+  const origin = r.Origin as Vec3;
+  switch (r.Shape) {
+    case 'Sphere':
+      return { shape: 'Sphere', origin, radius: r.Radius };
+    case 'Box':
+      return { shape: 'Box', origin, halfExtents: r.HalfExtents, ...(r.Orientation && { orientation: r.Orientation }) };
+    case 'Capsule':
+      return { shape: 'Capsule', origin, p0: r.P0, p1: r.P1, radius: r.Radius };
+    default:
+      throw new Error(`${where}: unknown Shape ${JSON.stringify(r.Shape)}`);
   }
-  return { ...out, ...overrides };
 }
 
 /** Load a scene (§18.3: regions, then placements in declaration order, then spawn points). */
@@ -53,47 +80,77 @@ export function createWorld(game: Game, sceneName?: string): World {
   if (!scene || name === undefined) {
     throw new Error(sceneName ? `Unknown scene "${sceneName}"` : 'The game has no scene');
   }
-  const controllers = game.byType.gameplay_controller ?? {};
+  const configs = game.byType.gameplay_controller ?? {};
 
   // 1. Regions.
-  const regions: RegionSnapshot[] = (scene.Regions ?? []).map((r: Entity) => ({
-    name: r.Name,
-    shape: r.Shape,
-    origin: r.Origin,
-    ...(r.Radius !== undefined && { radius: r.Radius }),
-    ...(r.HalfExtents && { halfExtents: r.HalfExtents }),
-    ...(r.Orientation && { orientation: r.Orientation }),
-    ...(r.P0 && { p0: r.P0 }),
-    ...(r.P1 && { p1: r.P1 }),
-    effects: r.AppliedEffects ?? [],
-    tags: r.GrantedTags ?? [],
-  }));
+  const regionList: Region[] = [];
+  const regionSnapshots: RegionSnapshot[] = (scene.Regions ?? []).map((r: Entity) => {
+    regionList.push({
+      name: r.Name,
+      shape: regionShape(r, `Scene "${name}" region "${r.Name}"`),
+      requireTags: r.Filter?.RequireTags ?? [],
+      excludeTags: r.Filter?.ExcludeTags ?? [],
+      effects: r.AppliedEffects ?? [],
+      tagsEffect: r.GrantedTags?.length ? tagsEffect(regionTagsEffect(r.Name), r.GrantedTags) : null,
+      members: new Map(),
+    });
+    return {
+      name: r.Name,
+      shape: r.Shape,
+      origin: r.Origin,
+      ...(r.Radius !== undefined && { radius: r.Radius }),
+      ...(r.HalfExtents && { halfExtents: r.HalfExtents }),
+      ...(r.Orientation && { orientation: r.Orientation }),
+      ...(r.P0 && { p0: r.P0 }),
+      ...(r.P1 && { p1: r.P1 }),
+      effects: r.AppliedEffects ?? [],
+      tags: r.GrantedTags ?? [],
+    };
+  });
 
-  // 2. Placements, in declaration order.
+  // 2. Placements, in declaration order, each with its controller and startup state (§18.2).
   const instances: Instance[] = [];
-  const ids = new Set<string>();
+  const byId = new Map<string, Instance>();
   let hasControlled = false;
   (scene.Placements ?? []).forEach((p: Entity, index: number) => {
-    const controller = controllers[p.Controller];
-    if (!controller) {
-      throw new Error(`Scene "${name}" placement ${index}: unknown controller "${p.Controller}"`);
-    }
+    const where = `Scene "${name}" placement ${index}`;
+    if (!configs[p.Controller]) throw new Error(`${where}: unknown controller "${p.Controller}"`);
     if (p.Enabled === false) return;
     const id: string = p.InstanceId ?? `${p.Controller}#${index}`;
-    if (ids.has(id)) throw new Error(`Scene "${name}" placement ${index}: duplicate InstanceId "${id}"`);
-    ids.add(id);
-    const tags = [...new Set<string>([...(controller.OwnedTags ?? []), ...(p.StartupTags ?? [])])];
-    const controlled = !hasControlled && tags.some(isPlayerTag);
+    if (byId.has(id)) throw new Error(`${where}: duplicate InstanceId "${id}"`);
+
+    // Base initialisation, then AttributeOverrides as Base Values.
+    const overrides: Record<string, number> = p.AttributeOverrides ?? {};
+    const known = new Set(controllerFromConfig(game, p.Controller, { startupEffects: false }).attributeNames);
+    for (const attr of Object.keys(overrides)) {
+      if (!known.has(attr)) {
+        throw new Error(`${where} ("${id}"): AttributeOverrides names attribute "${attr}", which controller "${p.Controller}" does not register`);
+      }
+    }
+    const gc = controllerFromConfig(game, p.Controller, { baseValues: overrides });
+    // StartupTags: one generated Infinite effect, separate from the OwnedTags one.
+    if (p.StartupTags?.length) gc.applyEffect(tagsEffect(STARTUP_TAGS_EFFECT, p.StartupTags));
+    // StartupEffects, in listed order.
+    (p.StartupEffects ?? []).forEach((effect: string, i: number) => {
+      try {
+        gc.applyEffect(effect);
+      } catch (e) {
+        throw new Error(`${where} ("${id}") StartupEffects[${i}] (${effect}): ${e instanceof Error ? e.message : String(e)}`);
+      }
+    });
+
+    const controlled = !hasControlled && gc.allTagCount('Faction.Player') > 0;
     hasControlled ||= controlled;
-    instances.push({
+    const inst: Instance = {
       id,
       controller: p.Controller,
+      gc,
       position: p.Position ?? null,
       rotation: p.Rotation ?? IDENTITY,
-      tags,
-      attributes: baseValues(controller, p.AttributeOverrides),
       controlled,
-    });
+    };
+    instances.push(inst);
+    byId.set(id, inst);
   });
 
   // 3. Spawn points.
@@ -104,7 +161,7 @@ export function createWorld(game: Game, sceneName?: string): World {
     tags: s.Tags ?? [],
   }));
 
-  freeze(regions);
+  freeze(regionSnapshots);
   freeze(spawnPoints);
 
   const keys: MoveKeys = moveKeys(game);
@@ -115,13 +172,72 @@ export function createWorld(game: Game, sceneName?: string): World {
   let time = 0;
   let snapshot: Snapshot | null = null;
 
+  const anchor = (inst: Instance): Vec3 | null => anchors.get(inst.id)?.position ?? inst.position;
+
+  function inside(region: Region, inst: Instance): boolean {
+    const p = anchor(inst);
+    if (!p || !containsPoint(region.shape, p)) return false;
+    return region.requireTags.every((t) => inst.gc.allTagCount(t) > 0) &&
+      !region.excludeTags.some((t) => inst.gc.allTagCount(t) > 0);
+  }
+
+  /**
+   * Region membership at the current instant (§17.4): every entry's applications first, then
+   * every exit's removals. Regions in scene order, instances in placement order.
+   */
+  function evaluateRegions(): void {
+    const exits: [Region, Instance][] = [];
+    for (const region of regionList) {
+      for (const inst of instances) {
+        const isIn = inside(region, inst);
+        const wasIn = region.members.has(inst.id);
+        if (isIn && !wasIn) {
+          const handles: EffectHandle[] = [];
+          region.members.set(inst.id, handles);
+          const apply = (effect: string | EffectDefinition) => {
+            let result;
+            try {
+              result = inst.gc.applyEffect(effect);
+            } catch (e) {
+              const n = typeof effect === 'string' ? effect : effect.name;
+              throw new Error(`Region "${region.name}" applying ${n} to "${inst.id}": ${e instanceof Error ? e.message : String(e)}`);
+            }
+            // A rejected application is not retried until the next entry; an Instant one leaves no handle.
+            if (result.handle !== null) handles.push(result.handle);
+          };
+          for (const effect of region.effects) apply(effect);
+          if (region.tagsEffect) apply(region.tagsEffect);
+        } else if (!isIn && wasIn) {
+          exits.push([region, inst]);
+        }
+      }
+    }
+    for (const [region, inst] of exits) {
+      // Exactly the instances this region applied; one that already expired is simply gone.
+      for (const h of region.members.get(inst.id)!) inst.gc.removeEffect(h);
+      region.members.delete(inst.id);
+    }
+  }
+
+  // Load at t = 0: regions exist before placements, so instances spawned inside get their effects
+  // on the first evaluation, before the first snapshot.
+  evaluateRegions();
+  for (const inst of instances) inst.gc.flush();
+
   function build(): Snapshot {
     const move = input.move(keys);
     const list: InstanceSnapshot[] = instances.map((inst) => {
       const pose = anchors.get(inst.id);
+      const gc = inst.gc;
+      const attributes: Record<string, number> = {};
+      const base: Record<string, number> = {};
+      for (const a of gc.attributeNames) {
+        attributes[a] = gc.currentValue(a);
+        base[a] = gc.baseValue(a);
+      }
       let intent: InstanceSnapshot['intent'] = null;
       if (inst.controlled) {
-        const speed = inst.attributes.MoveSpeed ?? DEFAULT_MOVE_SPEED;
+        const speed = 'MoveSpeed' in attributes ? attributes.MoveSpeed! : DEFAULT_MOVE_SPEED;
         intent = { velocity: [move[0] * speed, 0, -move[1] * speed] };
       }
       return {
@@ -129,8 +245,11 @@ export function createWorld(game: Game, sceneName?: string): World {
         controller: inst.controller,
         position: pose?.position ?? inst.position,
         rotation: pose?.rotation ?? inst.rotation,
-        tags: inst.tags,
-        attributes: inst.attributes,
+        tags: [...gc.explicitTags().keys()].sort(),
+        attributes,
+        base,
+        effects: gc.activeEffects().map((e) => e.effect),
+        regions: regionList.filter((r) => r.members.has(inst.id)).map((r) => r.name),
         controlled: inst.controlled,
         intent,
       };
@@ -140,17 +259,20 @@ export function createWorld(game: Game, sceneName?: string): World {
       time,
       scene: name!,
       instances: list,
-      regions,
+      regions: regionSnapshots,
       spawnPoints,
       actions: { Move: move },
     });
   }
 
-  const known = (id: string) => instances.some((i) => i.id === id);
-
   return {
     game,
     sceneName: name,
+    controller(id) {
+      const inst = byId.get(id);
+      if (!inst) throw new Error(`controller: unknown instance "${id}"`);
+      return inst.gc;
+    },
     getSnapshot() {
       return (snapshot ??= build());
     },
@@ -162,11 +284,16 @@ export function createWorld(game: Game, sceneName?: string): World {
       if (!(dt >= 0)) throw new Error(`advance: dt must be a non-negative number, got ${dt}`);
       tick += 1;
       time += dt;
+      // The host rule at one instant: every controller up to t, then region applications and
+      // removals at t, then the events due at t.
+      for (const inst of instances) inst.gc.advanceUntil(time);
+      evaluateRegions();
+      for (const inst of instances) inst.gc.flush();
       snapshot = null;
       for (const l of [...listeners]) l();
     },
     setAnchorPose(id, position, rotation) {
-      if (!known(id)) throw new Error(`setAnchorPose: unknown instance "${id}"`);
+      if (!byId.has(id)) throw new Error(`setAnchorPose: unknown instance "${id}"`);
       anchors.set(id, position, rotation);
       snapshot = null;
     },

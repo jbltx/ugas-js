@@ -31,10 +31,13 @@ test('released gives zero', () => {
   expect(v.map(Math.abs)).toEqual([0, 0, 0]);
 });
 
-test('MoveSpeed base value is used when present', () => {
+test('MoveSpeed current value is used when present', () => {
   const files = arenaFiles().map((f) =>
-    f.path === 'arena_scene.yaml' ? { ...f, text: f.text.replace('      - Faction.Player', '      - Faction.Player\n    AttributeOverrides:\n      MoveSpeed: 8') } : f,
+    f.path === 'arena_scene.yaml' ? { ...f, text: f.text.replace('      - Faction.Player', '      - Faction.Player\n    AttributeOverrides:\n      MoveSpeed: 8') }
+      : f.path === 'arena_controllers.yaml' ? { ...f, text: f.text.replace('  - Name: VitalsSet', '  - Name: VitalsSet\n  - Name: MovementSet') }
+      : f,
   );
+  files.push({ path: 'movement.yaml', text: '$schema: https://ugas.jbltx.com/v1.0.0-draft.16/schemas/attribute_set.json\nName: MovementSet\nAttributes:\n  - Name: MoveSpeed\n    DefaultBaseValue: 5\n' });
   const w = createWorld(loadGame(files).game);
   w.setRawInput('Key.A', 1);
   expect(player(w).intent!.velocity[0]).toBe(-8);

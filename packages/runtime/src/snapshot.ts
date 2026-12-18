@@ -7,8 +7,16 @@ export interface InstanceSnapshot {
   /** Last pose the host reported through setAnchorPose, else the placement Position; null if neither. */
   readonly position: Vec3 | null;
   readonly rotation: Quat;
+  /** Explicit tags currently held (§7.2), sorted, each once. */
   readonly tags: readonly string[];
+  /** Clamped Current Values (§5.3), in registration order. */
   readonly attributes: Readonly<Record<string, number>>;
+  /** Base Values (§5.2). */
+  readonly base: Readonly<Record<string, number>>;
+  /** Names of the active effect instances, in the order they became active (generated ones in <angle brackets>). */
+  readonly effects: readonly string[];
+  /** Names of the regions the instance is inside (§17.4), in scene order. */
+  readonly regions: readonly string[];
   readonly controlled: boolean;
   /** Movement the runtime asks the host to apply (built-in mover). Null for uncontrolled instances. */
   readonly intent: { readonly velocity: Vec3 } | null;

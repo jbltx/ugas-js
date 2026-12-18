@@ -1,9 +1,26 @@
 export { loadGame, type Entity, type Game, type Issue, type SourceFile } from './game.ts';
 export { validateEntity } from './validate.ts';
-export { createWorld, DEFAULT_MOVE_SPEED, type World } from './world.ts';
+export { createWorld, DEFAULT_MOVE_SPEED, regionTagsEffect, STARTUP_TAGS_EFFECT, type World } from './world.ts';
+export { containsPoint, rotateInverse, type RegionShape } from './region-geometry.ts';
 export type { ViewerPort } from './port.ts';
 export type { InstanceSnapshot, Quat, RegionSnapshot, Snapshot, SpawnPointSnapshot, Vec3 } from './snapshot.ts';
 export { AnchorStore, type AnchorPose } from './anchors.ts';
 export { moveKeys, RawInput, type MoveKeys } from './input.ts';
 export { parseScript, runScript, type PlaytestHost, type PlaytestScript, type PlaytestStep } from './playtest.ts';
 export { createHeadlessHost } from './headless-host.ts';
+export {
+  applyBounds, Attributes, pipeline,
+  type AttributeDefinition, type Bound, type Operation, type ResolvedModifier,
+} from './gc/attributes.ts';
+export { TagContainer, tagAndParents } from './gc/tags.ts';
+export { normalizeEffect, type DurationPolicy, type EffectDefinition, type ExecutionPolicy } from './gc/effects.ts';
+export {
+  GameplayController, OWNED_TAGS_EFFECT, sameInstant, TIME_RESOLUTION,
+  type ApplyResult, type ControllerOptions, type EffectEvent, type EffectEventKind, type EffectHandle, type Outcome,
+} from './gc/controller.ts';
+export {
+  evaluateAttributeBased,
+  type AttributeBasedMagnitude, type EffectModifier, type Magnitude,
+} from './gc/effects.ts';
+export type { PipelineModifier } from './gc/attributes.ts';
+export { controllerFromConfig, type ControllerFromConfigOptions } from './gc/from-config.ts';

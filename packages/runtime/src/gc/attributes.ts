@@ -1,0 +1,193 @@
+// Attributes (§5): Base and Current Values, the modifier pipeline (§5.3), clamping (§5.4)
+// and the three-step Base Value write (§5.2).
+import { evaluateAttributeBased, type EffectModifier } from './effects.ts';
+
+/** A bound is a number or the Name of another attribute (§5.4). */
+export type Bound = number | string;
+
+export interface AttributeDefinition {
+  Name: string;
+  BaseValue: number;
+  Clamping?: { Min?: Bound; Max?: Bound };
+}
+
+export type Operation = 'Add' | 'Multiply' | 'AddPost' | 'Override';
+
+/** A modifier with its magnitude already resolved to a number. */
+export interface ResolvedModifier {
+  attribute: string;
+  operation: Operation;
+  magnitude: number;
+  channel?: string;
+}
+
+/** A modifier as the pipeline reads it: resolved, with its effect's Priority. */
+export interface PipelineModifier extends ResolvedModifier {
+  priority: number;
+}
+
+/** A Current-Value modifier of an active instance; an `AttributeBased` magnitude here is live (§9.4.2). */
+interface ActiveModifier extends EffectModifier {
+  owner: number;
+  priority: number;
+}
+
+interface AttributeState {
+  base: number;
+  min?: Bound;
+  max?: Bound;
+  /** Current-Value modifiers of active effects, in the order they were added. */
+  modifiers: ActiveModifier[];
+}
+
+/** §5.3's clamp: max(min, min(max, x)), so Min wins when it exceeds Max. */
+export function applyBounds(value: number, min: number | undefined, max: number | undefined): number {
+  if (max !== undefined) value = Math.min(value, max);
+  if (min !== undefined) value = Math.max(value, min);
+  return value;
+}
+
+/** Steps 1-6 of the §5.3 pipeline, without the clamp. */
+export function pipeline(base: number, modifiers: readonly PipelineModifier[]): number {
+  let value = base;
+  for (const m of modifiers) if (m.operation === 'Add') value += m.magnitude;
+  // A Multiply with no Channel is its own singleton channel.
+  const channels = new Map<string | PipelineModifier, number>();
+  for (const m of modifiers) {
+    if (m.operation !== 'Multiply') continue;
+    const key = m.channel ?? m;
+    channels.set(key, (channels.get(key) ?? 0) + m.magnitude);
+  }
+  for (const sum of channels.values()) value *= 1 + sum;
+  for (const m of modifiers) if (m.operation === 'AddPost') value += m.magnitude;
+  // Override: highest Priority wins, the last applied wins a tie.
+  let winner: PipelineModifier | undefined;
+  for (const m of modifiers) if (m.operation === 'Override' && (!winner || m.priority >= winner.priority)) winner = m;
+  return winner ? winner.magnitude : value;
+}
+
+/** The attributes of one controller. */
+export class Attributes {
+  readonly names: readonly string[];
+  private readonly state = new Map<string, AttributeState>();
+
+  constructor(definitions: readonly AttributeDefinition[]) {
+    for (const d of definitions) {
+      if (this.state.has(d.Name)) throw new Error(`attribute ${JSON.stringify(d.Name)} is declared twice`);
+      if (!Number.isFinite(d.BaseValue)) throw new Error(`attribute ${JSON.stringify(d.Name)}: BaseValue must be a finite number`);
+      this.state.set(d.Name, { base: d.BaseValue, min: d.Clamping?.Min, max: d.Clamping?.Max, modifiers: [] });
+    }
+    this.names = [...this.state.keys()];
+    for (const [name, s] of this.state)
+      for (const ref of [s.min, s.max])
+        if (typeof ref === 'string' && !this.state.has(ref))
+          throw new Error(`attribute ${JSON.stringify(name)}: bound references unknown attribute ${JSON.stringify(ref)}`);
+    for (const name of this.names) this.dependencies(name); // rejects cycles (§5.4 rule 3)
+  }
+
+  has(name: string): boolean {
+    return this.state.has(name);
+  }
+
+  base(name: string): number {
+    return this.get(name).base;
+  }
+
+  /**
+   * The clamped Current Value (§5.3); an attribute-referenced bound is the referenced clamped
+   * Current Value (§5.4). A live `AttributeBased` modifier reads its backing attribute's Current
+   * Value now, so the value follows the backing attribute (§9.4.2).
+   */
+  current(name: string): number {
+    const s = this.get(name);
+    const resolved = s.modifiers.map((m): PipelineModifier => typeof m.magnitude === 'number'
+      ? (m as PipelineModifier)
+      : { ...m, magnitude: evaluateAttributeBased(m.magnitude, this.current(m.magnitude.backingAttribute)) });
+    return applyBounds(pipeline(s.base, resolved), this.bound(s.min), this.bound(s.max));
+  }
+
+  /** Resolved `Min`, or undefined when the attribute has none. */
+  min(name: string): number | undefined {
+    return this.bound(this.get(name).min);
+  }
+
+  /**
+   * Adds the Current-Value modifiers of one effect instance. An `AttributeBased` magnitude stays
+   * live. Throws, adding nothing, when a live magnitude would close a dependency cycle with other
+   * live magnitudes or attribute-referenced bounds (§9.4.2), or names an unknown attribute.
+   */
+  addModifiers(owner: number, modifiers: readonly EffectModifier[], priority: number): void {
+    for (const m of modifiers) {
+      this.get(m.attribute);
+      if (typeof m.magnitude !== 'number') this.get(m.magnitude.backingAttribute);
+    }
+    for (const m of modifiers) this.get(m.attribute).modifiers.push({ ...m, owner, priority });
+    if (!modifiers.some((m) => typeof m.magnitude !== 'number')) return;
+    try {
+      for (const m of modifiers) this.dependencies(m.attribute);
+    } catch (e) {
+      this.removeModifiers(owner);
+      throw e;
+    }
+  }
+
+  /** Removes every Current-Value modifier of one effect instance. */
+  removeModifiers(owner: number): void {
+    for (const s of this.state.values()) s.modifiers = s.modifiers.filter((m) => m.owner !== owner);
+  }
+
+  /**
+   * One Base Value write (§5.2): re-clamp each target, operate in authored order, clamp.
+   * An Instant `Multiply` scales by (1 + m) with no channel grouping; `Override` sets.
+   */
+  write(modifiers: readonly ResolvedModifier[]): void {
+    const targets = [...new Set(modifiers.map((m) => m.attribute))];
+    this.clampBases(targets);
+    for (const m of modifiers) {
+      const s = this.get(m.attribute);
+      switch (m.operation) {
+        case 'Add': case 'AddPost': s.base += m.magnitude; break;
+        case 'Multiply': s.base *= 1 + m.magnitude; break;
+        case 'Override': s.base = m.magnitude; break;
+      }
+    }
+    this.clampBases(targets);
+  }
+
+  /** Clamps stored Base Values, a referenced attribute before the ones bounded by it. */
+  private clampBases(names: readonly string[]): void {
+    const pending = [...names];
+    while (pending.length) {
+      // The first (authored-order) attribute that depends on no other pending one.
+      const i = pending.findIndex((n) => !pending.some((o) => o !== n && this.dependencies(n).has(o)));
+      const [name] = pending.splice(i, 1) as [string];
+      const s = this.get(name);
+      s.base = applyBounds(s.base, this.bound(s.min), this.bound(s.max));
+    }
+  }
+
+  /** Every attribute `name`'s bounds and live magnitudes reach, transitively. Throws on a cycle. */
+  private dependencies(name: string, path: string[] = []): Set<string> {
+    if (path.includes(name))
+      throw new Error(`circular attribute dependency (bounds or live AttributeBased magnitudes) ${[...path, name].join(' -> ')}`);
+    const out = new Set<string>();
+    const s = this.get(name);
+    const live = s.modifiers.flatMap((m) => (typeof m.magnitude === 'number' ? [] : [m.magnitude.backingAttribute]));
+    for (const ref of [s.min, s.max, ...live]) {
+      if (typeof ref !== 'string') continue;
+      out.add(ref);
+      for (const r of this.dependencies(ref, [...path, name])) out.add(r);
+    }
+    return out;
+  }
+
+  private bound(b: Bound | undefined): number | undefined {
+    return typeof b === 'string' ? this.current(b) : b;
+  }
+
+  private get(name: string): AttributeState {
+    const s = this.state.get(name);
+    if (!s) throw new Error(`unknown attribute ${JSON.stringify(name)}`);
+    return s;
+  }
+}
