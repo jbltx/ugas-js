@@ -43,7 +43,7 @@ export type { SpatialFilter } from './gc/spatial.ts';
 export type { AbilitySnapshot, RefusedAbilitySnapshot } from './snapshot.ts';
 export {
   InputRouter,
-  type ActionDefinition, type ActionEdge, type ActionSetDefinition, type TriggerBehavior,
+  type ActionDefinition, type ActionEdge, type ActionSetDefinition, type RefusedBinding, type TriggerBehavior,
 } from './input.ts';
 export {
   gradeScenario, gradeWith, runtimeInfo,

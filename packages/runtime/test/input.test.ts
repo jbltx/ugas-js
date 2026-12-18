@@ -18,6 +18,8 @@ function world(opts: {
   extraTags?: string[];
   /** Replaces the two placements' extra fields (YAML lines, indented 4): `p` first, then `q`. */
   placements?: [string, string];
+  /** Create the world even when the load reports issues (a game loaded past them). */
+  ignoreIssues?: boolean;
 }): World {
   const [pExtra, qExtra] = opts.placements ?? ['    PlayerIndex: 0\n', ''];
   const files = [
@@ -31,7 +33,7 @@ function world(opts: {
     opts.actions, opts.sets, opts.mappings,
   ];
   const { game, issues } = loadGame([{ path: 'game.yaml', text: files.join('\n') }]);
-  if (issues.length) throw new Error(JSON.stringify(issues));
+  if (issues.length && !opts.ignoreIssues) throw new Error(JSON.stringify(issues));
   return createWorld(game);
 }
 const action = (name: string, trigger: string) => doc('input_action', `Name: ${name}\nValueType: Digital\nTriggerBehavior: ${trigger}\n`);
@@ -371,5 +373,252 @@ describe('routing (§11.9)', () => {
   test('two placements with one PlayerIndex are refused when the scene is loaded (§18.2 rule 7)', () => {
     expect(() => basic('WhileHeld', { placements: ['    PlayerIndex: 0\n', '    PlayerIndex: 0\n'] }))
       .toThrow(/placement 1 \("q"\): PlayerIndex 0 is already given to "p"/);
+  });
+});
+
+/** A mapping in YAML binding lines: each entry `[action, inputs ('A+B' a chord), extra binding lines]`. */
+const rawMapping = (setName: string, binds: [string, string, string?][]) =>
+  doc('input_mapping', `ActionSet: ${setName}\nPlatform: PC\nBindings:\n${binds.map(([a, ins, extra]) =>
+    `  - Action: ${a}\n    Inputs:\n${ins.split('+').map((i) => `      - { Device: Keyboard, Input: ${i} }\n`).join('')}${extra ?? ''}`).join('')}`);
+
+describe('ConsumeInput and binding Priority (§11.2, §11.5)', () => {
+  /** `Act` on Key.1 (Priority 0) counts; `Alt` on the chord Shift+1 with the Priority given. */
+  const chord = (altPriority: number, altConsume = true) => world({
+    actions: action('Act', 'OnPressed') + '\n' + doc('input_action', `Name: Alt\nValueType: Digital\nConsumeInput: ${altConsume}\n`),
+    sets: set('Main', ['Act', 'Alt']),
+    mappings: rawMapping('Main', [['Act', 'Key.1'], ['Alt', 'Key.LeftShift+Key.1', `    Priority: ${altPriority}\n`]]),
+  });
+
+  test('a higher-priority chord consumes its input: the simple binding does not fire, until its key is pressed again', () => {
+    const w = chord(1);
+    w.setRawInput('Key.LeftShift', 1);
+    w.setRawInput('Key.1', 1);
+    w.advance(0.1);
+    expect(hits(w)).toBe(0);
+    w.setRawInput('Key.LeftShift', 0); // 1 still held: stays off, no press
+    w.advance(0.1);
+    expect(hits(w)).toBe(0);
+    w.setRawInput('Key.1', 0);
+    w.setRawInput('Key.1', 1);
+    w.advance(0.1);
+    expect(hits(w)).toBe(1);
+  });
+
+  test('a chord that turns on over an action already on turns it off without OnReleased', () => {
+    const w = world({
+      actions: action('Act', 'OnReleased') + '\n' + doc('input_action', 'Name: Alt\nValueType: Digital\n'),
+      sets: set('Main', ['Act', 'Alt']),
+      mappings: rawMapping('Main', [['Act', 'Key.1'], ['Alt', 'Key.LeftShift+Key.1', '    Priority: 1\n']]),
+    });
+    w.setRawInput('Key.1', 1);
+    w.advance(0.1);
+    w.setRawInput('Key.LeftShift', 1);
+    w.advance(0.1);
+    w.setRawInput('Key.1', 0);
+    w.setRawInput('Key.LeftShift', 0);
+    w.advance(0.1);
+    expect(hits(w)).toBe(0);
+  });
+
+  test('ConsumeInput: false lets the event through', () => {
+    const w = chord(1, false);
+    w.setRawInput('Key.LeftShift', 1);
+    w.setRawInput('Key.1', 1);
+    w.advance(0.1);
+    expect(hits(w)).toBe(1);
+  });
+
+  test('equal priorities consume nothing', () => {
+    const w = chord(0);
+    w.setRawInput('Key.LeftShift', 1);
+    w.setRawInput('Key.1', 1);
+    w.advance(0.1);
+    expect(hits(w)).toBe(1);
+  });
+
+  test('a lower-priority chord does not hide a higher simple binding', () => {
+    const w = chord(-1);
+    w.setRawInput('Key.LeftShift', 1);
+    w.setRawInput('Key.1', 1);
+    w.advance(0.1);
+    expect(hits(w)).toBe(1);
+  });
+});
+
+describe('modifiers on Digital bindings (§11.6)', () => {
+  const withModifiers = (mods: string, names: string[]) => world({
+    actions: action('Act', 'OnPressed') + '\n' + mods,
+    sets: set('Main', ['Act']),
+    mappings: rawMapping('Main', [['Act', 'Key.Space', `    Modifiers: [${names.join(', ')}]\n`]]),
+  });
+  const mod = (name: string, type: string, params: string) => doc('input_modifier', `Name: ${name}\nType: ${type}\nParams: ${params}\n`);
+
+  test('the input is on when the pipeline output is nonzero: TriggerThreshold', () => {
+    const w = withModifiers(mod('Press', 'TriggerThreshold', '{ PressThreshold: 0.5 }'), ['Press']);
+    w.setRawInput('Key.Space', 0.3);
+    w.advance(0.1);
+    expect(hits(w)).toBe(0);
+    w.setRawInput('Key.Space', 0.8);
+    w.advance(0.1);
+    expect(hits(w)).toBe(1);
+  });
+
+  test('modifiers run in order: Sensitivity then DeadZone', () => {
+    const w = withModifiers(mod('Half', 'Sensitivity', '{ Multiplier: 0.5 }') + '\n' + mod('Dead', 'DeadZone', '{ InnerThreshold: 0.3 }'), ['Half', 'Dead']);
+    w.setRawInput('Key.Space', 0.5); // 0.25 < 0.3
+    w.advance(0.1);
+    expect(hits(w)).toBe(0);
+    w.setRawInput('Key.Space', 1); // 0.5
+    w.advance(0.1);
+    expect(hits(w)).toBe(1);
+  });
+
+  const refusedOf = (w: World) => w.getSnapshot().refusedBindings;
+
+  test('a Custom modifier on a Digital binding is left out and listed as not-implemented', () => {
+    const w = withModifiers(doc('input_modifier', 'Name: Mine\nType: Custom\nParams: { CalculatorClass: X }\n'), ['Mine']);
+    expect(refusedOf(w)).toEqual([{ set: 'Main', action: 'Act', input: 'Key.Space', code: 'not-implemented', reason: 'modifier "Mine": Custom is not implemented on a Digital binding' }]);
+    w.setRawInput('Key.Space', 1);
+    w.advance(0.1);
+    expect(hits(w)).toBe(0);
+  });
+
+  test('a ResponseCurve SCurve modifier on a Digital binding is left out and listed as not-implemented', () => {
+    const w = withModifiers(mod('S', 'ResponseCurve', '{ CurveType: SCurve }'), ['S']);
+    expect(refusedOf(w)).toEqual([{ set: 'Main', action: 'Act', input: 'Key.Space', code: 'not-implemented', reason: 'modifier "S": ResponseCurve SCurve is not implemented on a Digital binding' }]);
+  });
+
+  test('an unknown modifier, in a game loaded past its issues, is left out and listed as data-refused', () => {
+    const w = world({
+      actions: action('Act', 'OnPressed'), sets: set('Main', ['Act']),
+      mappings: rawMapping('Main', [['Act', 'Key.Space', '    Modifiers: [Nope]\n']]), ignoreIssues: true,
+    });
+    expect(refusedOf(w)).toEqual([{ set: 'Main', action: 'Act', input: 'Key.Space', code: 'data-refused', reason: 'unknown modifier "Nope"' }]);
+  });
+
+  test('HoldThreshold is left out and listed as not-implemented', () => {
+    const w = world({
+      actions: action('Act', 'OnPressed'), sets: set('Main', ['Act']),
+      mappings: rawMapping('Main', [['Act', 'Key.Space', '    HoldThreshold: 0.5\n']]),
+    });
+    expect(refusedOf(w)).toEqual([{ set: 'Main', action: 'Act', input: 'Key.Space', code: 'not-implemented', reason: 'HoldThreshold is not implemented' }]);
+  });
+
+  test('a game with one refused binding creates its world and its other bindings work', () => {
+    const w = world({
+      actions: action('Act', 'OnPressed'), sets: set('Main', ['Act']),
+      mappings: rawMapping('Main', [['Act', 'Key.Space', '    HoldThreshold: 0.5\n'], ['Act', 'Key.E']]),
+    });
+    expect(refusedOf(w).map((r) => r.input)).toEqual(['Key.Space']);
+    w.setRawInput('Key.Space', 1);
+    w.advance(0.1);
+    expect(hits(w)).toBe(0);
+    w.setRawInput('Key.E', 1);
+    w.advance(0.1);
+    expect(hits(w)).toBe(1);
+  });
+
+  test('the snapshot lists no refused bindings when there are none', () => {
+    expect(basic('OnPressed').getSnapshot().refusedBindings).toEqual([]);
+  });
+});
+
+describe('input buffering (§11.7)', () => {
+  /** `Count` fails while the owner has State.Busy; set `Main` buffers with the config given. */
+  const buffered = (config: string, trigger = 'OnPressed') => world({
+    actions: action('Act', trigger),
+    sets: set('Main', ['Act'], `ActivationTags: { RequiredTags: [State.Alive] }\nInputBuffer: ${config}\n`),
+    mappings: mapping('Main', { Act: ['Key.Space'] }),
+    tasks: '  - Type: ApplyEffectToOwner\n    Params: { EffectClass: Tick }\nTags:\n  ActivationBlockedTags: [State.Busy]\n',
+  });
+  const press = (w: World) => { w.setRawInput('Key.Space', 1); w.setRawInput('Key.Space', 0); };
+
+  test('a press during a block activates at the first update after the block ends, within the window', () => {
+    const w = buffered('{ Enabled: true, BufferWindow: 0.3, MaxBufferSize: 2 }');
+    const h = w.controller('p').applyEffect('Busy').handle!;
+    press(w);
+    w.advance(0.1); // t=0.1, blocked: buffered
+    expect(hits(w)).toBe(0);
+    w.controller('p').removeEffect(h);
+    w.advance(0.1); // t=0.2: drained
+    expect(hits(w)).toBe(1);
+    w.advance(0.1);
+    expect(hits(w)).toBe(1);
+  });
+
+  test('an entry older than the window is dropped', () => {
+    const w = buffered('{ Enabled: true, BufferWindow: 0.15, MaxBufferSize: 2 }');
+    const h = w.controller('p').applyEffect('Busy').handle!;
+    press(w);
+    w.advance(0.1);
+    w.advance(0.1);
+    w.controller('p').removeEffect(h);
+    w.advance(0.1); // 0.3 - 0.1 >= 0.15
+    expect(hits(w)).toBe(0);
+  });
+
+  test('no buffer when disabled, and none when the set is no longer active at the drain', () => {
+    const off = buffered('{ Enabled: false }');
+    const h1 = off.controller('p').applyEffect('Busy').handle!;
+    press(off);
+    off.advance(0.1);
+    off.controller('p').removeEffect(h1);
+    off.advance(0.1);
+    expect(hits(off)).toBe(0);
+
+    // Main is active only while Busy: the press is buffered through it, then Busy ends, so does Main.
+    const w = world({
+      actions: action('Act', 'OnPressed'),
+      sets: set('Main', ['Act'], 'ActivationTags: { RequiredTags: [State.Busy] }\nInputBuffer: { Enabled: true, BufferWindow: 1, MaxBufferSize: 2 }\n'),
+      mappings: mapping('Main', { Act: ['Key.Space'] }),
+      tasks: '  - Type: ApplyEffectToOwner\n    Params: { EffectClass: Tick }\nTags:\n  ActivationBlockedTags: [State.Busy]\n',
+    });
+    const h2 = w.controller('p').applyEffect('Busy').handle!;
+    press(w);
+    w.advance(0.1);
+    w.controller('p').removeEffect(h2);
+    w.advance(0.1);
+    expect(hits(w)).toBe(0);
+  });
+
+  test('a buffered entry is tried at each update until it succeeds; one success clears the buffer', () => {
+    const w = buffered('{ Enabled: true, BufferWindow: 1, MaxBufferSize: 3 }');
+    const h = w.controller('p').applyEffect('Busy').handle!;
+    press(w);
+    w.advance(0.1);
+    press(w);
+    w.advance(0.1);
+    w.advance(0.1);
+    expect(hits(w)).toBe(0);
+    w.controller('p').removeEffect(h);
+    w.advance(0.1);
+    w.advance(0.1);
+    expect(hits(w)).toBe(1);
+  });
+
+  test('past MaxBufferSize the oldest entry is dropped, not the new one', () => {
+    const w = buffered('{ Enabled: true, BufferWindow: 0.15, MaxBufferSize: 1 }');
+    const h = w.controller('p').applyEffect('Busy').handle!;
+    press(w);
+    w.advance(0.1); // entry at 0.1
+    press(w);
+    w.advance(0.1); // entry at 0.2 pushes out the one at 0.1
+    w.controller('p').removeEffect(h);
+    w.advance(0.1); // t=0.3: the 0.1 entry would have expired, the 0.2 one has not
+    expect(hits(w)).toBe(1);
+  });
+
+  test('a script gives the same result whether its advances are split or not, once the window is longer than an update', () => {
+    const run = (steps: number[]) => {
+      const w = buffered('{ Enabled: true, BufferWindow: 0.5, MaxBufferSize: 2 }');
+      const h = w.controller('p').applyEffect('Busy').handle!;
+      press(w);
+      w.advance(0.1);
+      w.controller('p').removeEffect(h);
+      for (const dt of steps) w.advance(dt);
+      return hits(w);
+    };
+    expect(run([0.2])).toBe(1);
+    expect(run([0.1, 0.1])).toBe(1);
   });
 });
