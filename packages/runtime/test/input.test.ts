@@ -141,15 +141,13 @@ describe('triggers (§11.2)', () => {
     expect(hits(w)).toBe(1);
   });
 
-  test('OnTap and OnDoubleTap bound to a grant load; OnDoubleTap bindings are refused as not-implemented', () => {
+  test('OnTap and OnDoubleTap bound to a grant load with no refused binding', () => {
     expect(basic('OnTap').getSnapshot().refusedBindings).toEqual([]);
     const w = basic('OnDoubleTap');
-    expect(w.getSnapshot().refusedBindings.map((r) => [r.action, r.input, r.code])).toEqual([
-      ['Act', 'Key.Space', 'not-implemented'], ['Act', 'Key.E', 'not-implemented'],
-    ]);
+    expect(w.getSnapshot().refusedBindings).toEqual([]);
     for (let i = 0; i < 2; i++) { w.setRawInput('Key.Space', 1); w.setRawInput('Key.Space', 0); }
     w.advance(0.1);
-    expect(hits(w)).toBe(0);
+    expect(hits(w)).toBe(1);
   });
 
   test('OnTap with no grant bound to it loads and activates nothing', () => {
@@ -499,9 +497,39 @@ describe('modifiers on Digital bindings (§11.6)', () => {
     expect(hits(w)).toBe(0);
   });
 
-  test('a ResponseCurve SCurve modifier on a Digital binding is left out and listed as not-implemented', () => {
-    const w = withModifiers(mod('S', 'ResponseCurve', '{ CurveType: SCurve }'), ['S']);
-    expect(refusedOf(w)).toEqual([{ set: 'Main', action: 'Act', input: 'Key.Space', code: 'not-implemented', reason: 'modifier "S": ResponseCurve SCurve is not implemented on a Digital binding' }]);
+  test('a ResponseCurve SCurve on one component is sign(c) × u²(3 - 2u), u = min(|c|, 1) (§11.6 "Vector Values")', () => {
+    const run = (v: number, inner: number) => {
+      const w = withModifiers(mod('S', 'ResponseCurve', '{ CurveType: SCurve }') + '\n' + mod('D', 'DeadZone', `{ InnerThreshold: ${inner} }`), ['S', 'D']);
+      expect(refusedOf(w)).toEqual([]);
+      w.setRawInput('Key.Space', v);
+      w.advance(0.1);
+      return hits(w);
+    };
+    // f(0.25) = 0.0625 × 2.5 = 0.15625; f(0.5) = 0.5; f(2) = f(1) = 1.
+    expect(run(0.25, 0.15)).toBe(1);
+    expect(run(0.25, 0.16)).toBe(0);
+    expect(run(-0.25, 0.15)).toBe(1);
+    expect(run(2, 0.99)).toBe(1);
+  });
+
+  test('a DeadZone on one component rescales: 0 at or below I, sign at or above O, (a - I) / (O - I) between', async () => {
+    const { modifierStep } = await import('../src/input.ts');
+    const dz = modifierStep({ Name: 'D', Type: 'DeadZone', Params: { InnerThreshold: 0.2, OuterThreshold: 0.6 } })!;
+    expect([dz(0.2), dz(-0.2), dz(0.6), dz(-0.6), dz(0.9), dz(0)]).toEqual([0, 0, 1, -1, 1, 0]);
+    expect(dz(0.4)).toBeCloseTo(0.5, 12);
+    expect(dz(-0.3)).toBeCloseTo(-0.25, 12);
+    // Radial is the same as Axial on one component; I >= O has no middle band.
+    expect(modifierStep({ Name: 'D', Type: 'DeadZone', Params: { InnerThreshold: 0.2, OuterThreshold: 0.6, DeadZoneShape: 'Radial' } })!(0.4)).toBeCloseTo(0.5, 12);
+    const step = modifierStep({ Name: 'D', Type: 'DeadZone', Params: { InnerThreshold: 0.5, OuterThreshold: 0.5 } })!;
+    expect([step(0.5), step(0.51), step(-0.51)]).toEqual([0, 1, -1]);
+  });
+
+  test('TriggerThreshold on one component gives sign(c) strictly above PressThreshold; Normalize gives sign(c)', async () => {
+    const { modifierStep } = await import('../src/input.ts');
+    const t = modifierStep({ Name: 'T', Type: 'TriggerThreshold', Params: { PressThreshold: 0.5 } })!;
+    expect([t(0.5), t(0.51), t(-0.51), t(-0.5), t(0)]).toEqual([0, 1, -1, 0, 0]);
+    const n = modifierStep({ Name: 'N', Type: 'Normalize' })!;
+    expect([n(-0.2), n(0), n(3)]).toEqual([-1, 0, 1]);
   });
 
   test('an unknown modifier, in a game loaded past its issues, is left out and listed as data-refused', () => {
@@ -546,9 +574,9 @@ describe('modifiers on Digital bindings (§11.6)', () => {
     };
     expect(run(mod('T', 'TriggerThreshold', '{}'), ['T'], 0.5)).toBe(0);
     expect(run(mod('T', 'TriggerThreshold', '{}'), ['T'], 0.51)).toBe(1);
-    // RadialScaling (MaxRadius 1) then a dead zone at 1: 3 is clamped to 1, which is not below it.
-    expect(run(mod('R', 'RadialScaling', '{}') + '\n' + mod('D', 'DeadZone', '{ InnerThreshold: 1 }'), ['R', 'D'], 3)).toBe(1);
-    expect(run(mod('R', 'RadialScaling', '{}') + '\n' + mod('D', 'DeadZone', '{ InnerThreshold: 1 }'), ['R', 'D'], 0.9)).toBe(0);
+    // RadialScaling (MaxRadius 1) then a dead zone at 0.99: 3 is clamped to 1, which is above it.
+    expect(run(mod('R', 'RadialScaling', '{}') + '\n' + mod('D', 'DeadZone', '{ InnerThreshold: 0.99 }'), ['R', 'D'], 3)).toBe(1);
+    expect(run(mod('R', 'RadialScaling', '{}') + '\n' + mod('D', 'DeadZone', '{ InnerThreshold: 0.99 }'), ['R', 'D'], 0.9)).toBe(0);
     for (const type of ['DeadZone', 'Sensitivity', 'ResponseCurve', 'AxisInvert', 'AxisScale', 'AxisSwizzle', 'Clamp']) {
       // Identity, then a dead zone at 0.4: 0.5 passes only if the modifier kept it.
       expect(run(mod('M', type, '{}') + '\n' + mod('D', 'DeadZone', '{ InnerThreshold: 0.4 }'), ['M', 'D'], 0.5), type).toBe(1);
@@ -1264,16 +1292,61 @@ describe('Axis2D and Axis3D bindings (§11.5, §11.6)', () => {
     close(move(axes(pair(['S']), [modifier('S', 'Sensitivity', 'Multiplier: 2, MultiplierY: 3')]), 0.25, 0.25), [0.5, 0.75]);
   });
 
-  test('an Axial DeadZone acts per component', () => {
-    close(move(axes(pair(['D']), [modifier('D', 'DeadZone', 'InnerThreshold: 0.2, OuterThreshold: 0.9')]), 0.1, 0.5), [0, 0.5]);
+  test('an Axial DeadZone rescales each component: 0 at or below I, sign at or above O, (a - I) / (O - I) between', () => {
+    const w = axes(pair(['D']), [modifier('D', 'DeadZone', 'InnerThreshold: 0.2, OuterThreshold: 0.6')]);
+    close(move(w, 0.1, 0.4), [0, 0.5]);
+    close(move(w, 0.2, -0.3), [0, -0.25]); // at I: 0
+    close(move(w, 0.6, -0.9), [1, -1]); // at O and beyond: sign
   });
 
-  test('a Radial DeadZone acts on the magnitude: below inner zero, above outer length 1', () => {
+  test('a Radial DeadZone rescales the length: zero at or below I, v / m at or above O, (v / m)(m - I) / (O - I) between', () => {
     const w = axes(pair(['D']), [modifier('D', 'DeadZone', 'InnerThreshold: 0.2, OuterThreshold: 0.4, DeadZoneShape: Radial')]);
     close(move(w, 0.09, 0.12), [0, 0]); // 0.15 < 0.2
-    close(move(w, 0.15, 0.15), [0.15, 0.15]); // 0.21, kept, though each component is below 0.2
-    close(move(w, 0.18, 0.24), [0.18, 0.24]); // 0.3, kept
+    close(move(w, 0.12, 0.16), [0, 0]); // 0.2, at I
+    close(move(w, 0.18, 0.24), [0.3, 0.4]); // 0.3: half way, length 0.5
+    close(move(w, 0.24, 0.32), [0.6, 0.8]); // 0.4, at O: length 1
     close(move(w, 0.3, 0.4), [0.6, 0.8]); // 0.5 > 0.4: length 1
+  });
+
+  test('a Radial DeadZone on Axis3D uses the 3D length', async () => {
+    const { vectorModifierStep } = await import('../src/input.ts');
+    const dz = vectorModifierStep({ Name: 'D', Type: 'DeadZone', Params: { InnerThreshold: 0.5, OuterThreshold: 1.5, DeadZoneShape: 'Radial' } }, 3);
+    if (typeof dz === 'string') throw new Error(dz);
+    close(dz([0.3, 0, 0.4]), [0, 0, 0]); // m = 0.5, at I
+    const m = Math.hypot(0.1, 0.1, 0.6); // above I, though X and Y alone have length 0.14
+    close(dz([0.1, 0.1, 0.6]), [0.1, 0.1, 0.6].map((c) => (c / m) * (m - 0.5)));
+    close(dz([2 / 3, 2 / 3, 1 / 3]), [1 / 3, 1 / 3, 1 / 6]); // m = 1: (v / m) × 0.5
+    close(dz([0, 3, 4]), [0, 0.6, 0.8]);
+  });
+
+  test('Sensitivity on Axis3D: MultiplierX, MultiplierY and MultiplierZ, each defaulting to Multiplier', async () => {
+    const { vectorModifierStep } = await import('../src/input.ts');
+    const s = vectorModifierStep({ Name: 'S', Type: 'Sensitivity', Params: { Multiplier: 2, MultiplierX: 3, MultiplierZ: -1 } }, 3);
+    if (typeof s === 'string') throw new Error(s);
+    close(s([1, 1, 1]), [3, 2, -1]);
+    const d = vectorModifierStep({ Name: 'S', Type: 'Sensitivity', Params: { Multiplier: 2 } }, 3);
+    if (typeof d === 'string') throw new Error(d);
+    close(d([1, 0.5, 0.25]), [2, 1, 0.5]);
+  });
+
+  test('a ResponseCurve on a vector applies to its length and keeps the direction: v × f(m) / m', () => {
+    close(move(axes(pair(['E']), [modifier('E', 'ResponseCurve', 'CurveType: Exponential, Exponent: 2')]), 0.3, 0.4), [0.15, 0.2]); // f(0.5) = 0.25
+    const s = axes(pair(['S']), [modifier('S', 'ResponseCurve', 'CurveType: SCurve')]);
+    close(move(s, 0.3, 0.4), [0.3, 0.4]); // f(0.5) = 0.5
+    close(move(s, 0.15, 0.2), [0.09375, 0.125]); // f(0.25) = 0.15625
+    close(move(s, 1.2, 1.6), [0.6, 0.8]); // f(2) = f(1) = 1
+    close(move(s, 0, 0), [0, 0]);
+  });
+
+  test('Clamp acts per component', () => {
+    close(move(axes(pair(['K']), [modifier('K', 'Clamp', 'Min: -0.25, Max: 0.5')]), 0.75, -0.5), [0.5, -0.25]);
+  });
+
+  test('TriggerThreshold acts per component: sign(c) strictly above PressThreshold, else 0', () => {
+    const w = axes(pair(['T']), [modifier('T', 'TriggerThreshold', 'PressThreshold: 0.5')]);
+    close(move(w, 0.6, -0.6), [1, -1]);
+    close(move(w, 0.5, -0.51), [0, -1]);
+    close(move(w, 0.2, 0.3), [0, 0]);
   });
 
   test('RadialScaling clamps the magnitude to MaxRadius; Normalize gives length 1, zero stays zero', () => {
@@ -1287,6 +1360,35 @@ describe('Axis2D and Axis3D bindings (§11.5, §11.6)', () => {
   test('AxisSwizzle YXZ swaps X and Y; ZYX on a 2D value takes Z, which is 0', () => {
     close(move(axes(pair(['W']), [modifier('W', 'AxisSwizzle', 'SwizzleOrder: YXZ')]), 0.25, 0.5), [0.5, 0.25]);
     close(move(axes(pair(['W']), [modifier('W', 'AxisSwizzle', 'SwizzleOrder: ZYX')]), 0.25, 0.5), [0, 0.5]);
+  });
+
+  test('AxisSwizzle: letter i names the source of output i; XY and YX on two components; a missing component gives 0', async () => {
+    const { vectorModifierStep } = await import('../src/input.ts');
+    const on = (order: string, v: number[]) => {
+      const s = vectorModifierStep({ Name: 'W', Type: 'AxisSwizzle', Params: { SwizzleOrder: order } }, v.length as 2 | 3);
+      if (typeof s === 'string') throw new Error(s);
+      return s(v);
+    };
+    const v = [1, 2, 3];
+    expect(on('XYZ', v)).toEqual([1, 2, 3]);
+    expect(on('XZY', v)).toEqual([1, 3, 2]);
+    expect(on('YXZ', v)).toEqual([2, 1, 3]);
+    expect(on('YZX', v)).toEqual([2, 3, 1]); // a cycle: sources, not destinations ([3, 1, 2])
+    expect(on('ZXY', v)).toEqual([3, 1, 2]);
+    expect(on('ZYX', v)).toEqual([3, 2, 1]);
+    expect(on('XY', v)).toEqual([1, 2, 3]);
+    expect(on('YX', v)).toEqual([2, 1, 3]);
+    expect(on('YX', [1, 2])).toEqual([2, 1]);
+    expect(on('XY', [1, 2])).toEqual([1, 2]);
+    expect(on('ZXY', [1, 2])).toEqual([0, 1]); // Z is missing on a 2D value
+    expect(on('YZX', [1, 2])).toEqual([2, 0]);
+  });
+
+  test('a SwizzleOrder that is not one of the eight valid strings is data-refused', () => {
+    for (const order of ['XX', 'XYZW', 'xyz', 'X']) {
+      const w = axes(pair(['W']) + pair(), [modifier('W', 'AxisSwizzle', `SwizzleOrder: ${order}`)]);
+      expect(w.getSnapshot().refusedBindings.map((r) => [r.action, r.code]), order).toEqual([['Move', 'data-refused']]);
+    }
   });
 
   test('modifiers that change nothing on a vector are accepted: Linear curves, Clamp without bounds', () => {
@@ -1340,16 +1442,9 @@ describe('Axis2D and Axis3D bindings (§11.5, §11.6)', () => {
   });
 
   test.each([
-    ['ResponseCurve Exponential 2', 'ResponseCurve', 'CurveType: Exponential, Exponent: 2', 'Move'],
-    ['ResponseCurve SCurve', 'ResponseCurve', 'CurveType: SCurve', 'Move'],
     ['ResponseCurve Custom with points', 'ResponseCurve', 'CurveType: Custom, CurvePoints: [{ In: 0, Out: 0 }, { In: 1, Out: 0.5 }]', 'Move'],
-    ['Clamp with a bound', 'Clamp', 'Max: 0.5', 'Move'],
-    ['TriggerThreshold', 'TriggerThreshold', '', 'Move'],
     ['Custom', 'Custom', 'CalculatorClass: X', 'Move'],
-    ['AxisSwizzle YZX (sources or destinations?)', 'AxisSwizzle', 'SwizzleOrder: YZX', 'Move'],
-    ['AxisSwizzle that is not an order of XYZ', 'AxisSwizzle', 'SwizzleOrder: XX', 'Move'],
-    ['a Radial DeadZone on Axis3D', 'DeadZone', 'DeadZoneShape: Radial', 'Hand'],
-    ['MultiplierX on Axis3D', 'Sensitivity', 'MultiplierX: 2', 'Hand'],
+    ['ResponseCurve Custom with points on Axis3D', 'ResponseCurve', 'CurveType: Custom, CurvePoints: [{ In: 0, Out: 0 }, { In: 1, Out: 0.5 }]', 'Hand'],
   ])('%s is left out and listed as not-implemented', (_label, type, params, action) => {
     const bind = action === 'Hand'
       ? '  - Action: Hand\n    Inputs:\n      - { Device: Gyro, Input: Gyro.Pitch }\n      - { Device: Gyro, Input: Gyro.Yaw }\n      - { Device: Gyro, Input: Gyro.Roll }\n    Modifiers: [M]\n'
@@ -1359,15 +1454,48 @@ describe('Axis2D and Axis3D bindings (§11.5, §11.6)', () => {
     if (action === 'Move') close(move(w, 0.25, 0.5), [0.25, 0.5]); // the other binding still works
   });
 
-  test('a composite with Forward and Backward slots, or on Axis3D, is left out as not-implemented', () => {
-    const w = axes('  - Action: Move\n    CompositeInputs:\n      Forward: { Device: Keyboard, Input: Key.W }\n      Backward: { Device: Keyboard, Input: Key.S }\n'
-      + '  - Action: Hand\n    CompositeInputs:\n      Up: { Device: Keyboard, Input: Key.Q }\n');
-    expect(w.getSnapshot().refusedBindings.map((r) => [r.action, r.code])).toEqual([['Move', 'not-implemented'], ['Hand', 'not-implemented']]);
+  test('Forward or Backward on an Axis2D composite is an authoring error: data-refused', () => {
+    const w = axes('  - Action: Move\n    CompositeInputs:\n      Up: { Device: Keyboard, Input: Key.W }\n      Forward: { Device: Keyboard, Input: Key.R }\n'
+      + '  - Action: Look\n    CompositeInputs:\n      Backward: { Device: Keyboard, Input: Key.F }\n');
+    expect(w.getSnapshot().refusedBindings.map((r) => [r.action, r.code])).toEqual([['Move', 'data-refused'], ['Look', 'data-refused']]);
+  });
+
+  test('an Axis3D composite: X = Right - Left, Y = Up - Down, Z = Forward - Backward, scaled to length 1 when longer', async () => {
+    const { InputRouter } = await import('../src/index.ts');
+    const slots = ['Up: Key.Q', 'Down: Key.E', 'Left: Key.A', 'Right: Key.D', 'Forward: Key.W', 'Backward: Key.S'];
+    const files = [
+      doc('input_action', 'Name: Hand\nValueType: Axis3D\nTriggerBehavior: WhileHeld\n'), set('Main', ['Hand']),
+      doc('input_mapping', `ActionSet: Main\nBindings:\n  - Action: Hand\n    CompositeInputs:\n${slots.map((x) => { const [k, i] = x.split(': '); return `      ${k}: { Device: Keyboard, Input: ${i} }\n`; }).join('')}`),
+    ];
+    const { game } = loadGame([{ path: 'g.yaml', text: files.join('\n') }]);
+    const router = new InputRouter(game);
+    expect(router.refusedBindings()).toEqual([]);
+    const value = (keys: string[]) => router.vectorValue('Hand', router.sets, (i) => (keys.includes(i) ? 1 : 0))!;
+    expect(value(['Key.W'])).toEqual([0, 0, 1]);
+    close(value(['Key.S', 'Key.A']), [-Math.SQRT1_2, 0, -Math.SQRT1_2]);
+    const all = value(['Key.D', 'Key.Q', 'Key.W']);
+    all.forEach((c) => expect(c).toBeCloseTo(1 / Math.sqrt(3), 12));
+    // Opposite keys cancel: zero, so the binding is off.
+    expect(value(['Key.W', 'Key.S'])).toEqual([0, 0, 0]);
+    // A slot is 1 while held, whatever its raw value.
+    expect(router.vectorValue('Hand', router.sets, (i) => (i === 'Key.W' ? 0.25 : 0))).toEqual([0, 0, 1]);
+  });
+
+  test('opposite composite keys held together give zero and the binding is off', () => {
+    const w = axes('  - Action: Look\n    CompositeInputs:\n      Up: { Device: Keyboard, Input: Key.W }\n      Down: { Device: Keyboard, Input: Key.S }\n');
+    w.setRawInput('Key.W', 1); // on: one trigger
+    w.setRawInput('Key.S', 1); // cancels: off
+    w.advance(0.1);
+    w.advance(0.1); // no WhileHeld repeat: the action is off
+    expect(hits(w)).toBe(1);
+    w.setRawInput('Key.S', 0);
+    w.advance(0.1);
+    expect(hits(w)).toBe(2);
   });
 
   test('a Move whose bindings are all refused gives zeros, not WASD or the refused composite', () => {
     const w = axes('  - Action: Move\n    CompositeInputs:\n      Up: { Device: Keyboard, Input: Key.W }\n    Modifiers: [S]\n',
-      [modifier('S', 'ResponseCurve', 'CurveType: SCurve')]);
+      [modifier('S', 'ResponseCurve', 'CurveType: Custom, CurvePoints: [{ In: 0, Out: 0 }, { In: 1, Out: 0.5 }]')]);
     w.setRawInput('Key.W', 1);
     expect(w.getSnapshot().actions.Move).toEqual([0, 0]);
   });
@@ -1584,5 +1712,196 @@ describe('remapping (§11.8)', () => {
     w.setRawInput('Key.Space', 0);
     w.advance(0.1);
     expect(hits(w)).toBe(1);
+  });
+});
+
+describe('OnDoubleTap (§11.2 "Taps")', () => {
+  /** `Act` (OnDoubleTap, TapThreshold 0.25, DoubleTapWindow given) on Key.Space; `placements` as `world`. */
+  const dtap = (window = 0.5, extra: Partial<Parameters<typeof world>[0]> = {}) => world({
+    actions: doc('input_action', `Name: Act\nValueType: Digital\nTriggerBehavior: OnDoubleTap\nTapThreshold: 0.25\nDoubleTapWindow: ${window}\n`),
+    sets: set('Main', ['Act']),
+    mappings: mapping('Main', { Act: ['Key.Space'] }),
+    ...extra,
+  });
+  /** Presses at the current time plus `wait`, releases `held` later; each call processed at its time. */
+  const tapAt = (w: World, wait: number, held: number, player = 0) => {
+    w.advance(wait);
+    w.setRawInput('Key.Space', 1, player);
+    w.advance(0);
+    w.advance(held);
+    w.setRawInput('Key.Space', 0, player);
+    w.advance(0);
+  };
+
+  test('triggers at the release of the second tap; inclusive TapThreshold and DoubleTapWindow', () => {
+    const w = dtap(0.5);
+    tapAt(w, 0.25, 0.25); // pressed 0.25, released 0.5: held exactly TapThreshold, a tap
+    expect(hits(w)).toBe(0);
+    w.advance(0.5);
+    w.setRawInput('Key.Space', 1);
+    w.advance(0); // pressed at 1.0: exactly DoubleTapWindow after the release
+    expect(hits(w)).toBe(0); // not at the press
+    w.advance(0.25);
+    w.setRawInput('Key.Space', 0);
+    w.advance(0); // released at 1.25: the second tap completes
+    expect(hits(w)).toBe(1);
+  });
+
+  test('a second press later than DoubleTapWindow is a new first tap', () => {
+    const w = dtap(0.5);
+    tapAt(w, 0.25, 0); // released 0.25
+    tapAt(w, 0.75, 0); // pressed 1.0, 0.75 after: a new first tap
+    expect(hits(w)).toBe(0);
+    tapAt(w, 0.5, 0); // pressed 1.5, exactly 0.5 after 1.0
+    expect(hits(w)).toBe(1);
+  });
+
+  test('a second press held longer than TapThreshold is no tap and gives nothing', () => {
+    const w = dtap(0.5);
+    tapAt(w, 0.25, 0);
+    tapAt(w, 0.25, 0.5);
+    expect(hits(w)).toBe(0);
+  });
+
+  test('a press held longer than TapThreshold clears the pending first tap', () => {
+    const w = dtap(5);
+    tapAt(w, 0.25, 0); // first tap
+    tapAt(w, 0.25, 0.5); // too long: no tap, the first is cleared
+    tapAt(w, 0.25, 0); // a new first tap, though within 5 s of the first
+    expect(hits(w)).toBe(0);
+    tapAt(w, 0.25, 0);
+    expect(hits(w)).toBe(1);
+  });
+
+  test('a third tap starts a new pair: it does not pair with the second', () => {
+    const w = dtap(0.5);
+    for (let i = 0; i < 3; i++) { w.setRawInput('Key.Space', 1); w.setRawInput('Key.Space', 0); }
+    w.advance(0.1);
+    expect(hits(w)).toBe(1);
+    w.setRawInput('Key.Space', 1);
+    w.setRawInput('Key.Space', 0);
+    w.advance(0.1); // the fourth tap pairs with the third
+    expect(hits(w)).toBe(2);
+  });
+
+  test('taps are per player: one tap each does not pair', () => {
+    const w = dtap(0.5, { placements: ['    PlayerIndex: 0\n', '    PlayerIndex: 1\n'] });
+    tapAt(w, 0.25, 0, 0);
+    tapAt(w, 0.25, 0, 1);
+    expect([hits(w, 'p'), hits(w, 'q')]).toEqual([0, 0]);
+    tapAt(w, 0.25, 0, 1);
+    expect([hits(w, 'p'), hits(w, 'q')]).toEqual([0, 1]);
+  });
+
+  test('a rebound binding drops the pending first tap, like a pending hold', () => {
+    const w = dtap(5);
+    tapAt(w, 0.25, 0);
+    w.remapBinding('Act', 'Key.Space', 'Key.Q');
+    w.advance(0.1);
+    for (const n of [0, 1]) {
+      w.setRawInput('Key.Q', 1);
+      w.setRawInput('Key.Q', 0);
+      w.advance(0.1);
+      expect(hits(w)).toBe(n);
+    }
+  });
+
+  test('an action turned off by its set stopping drops the pending first tap', () => {
+    const w = dtap(5, { sets: set('Main', ['Act'], 'ActivationTags: { BlockedTags: [State.Busy] }\n') });
+    tapAt(w, 0.25, 0); // first tap
+    w.setRawInput('Key.Space', 1);
+    w.advance(0.1);
+    const h = w.controller('p').applyEffect('Busy').handle!;
+    w.advance(0.1); // off without a release
+    w.controller('p').removeEffect(h);
+    w.setRawInput('Key.Space', 0);
+    w.advance(0.1);
+    tapAt(w, 0.1, 0); // a first tap again
+    expect(hits(w)).toBe(0);
+  });
+});
+
+describe('vector Device Inputs (§11.10 "Vector inputs")', () => {
+  /** `Look` (Axis2D, OnPressed) on Gamepad.LeftStick with an Axial DeadZone of 0.5, through the router. */
+  const router = async () => {
+    const { InputRouter } = await import('../src/index.ts');
+    const files = [
+      doc('input_action', 'Name: Look\nValueType: Axis2D\nTriggerBehavior: OnPressed\n'),
+      doc('input_modifier', 'Name: D\nType: DeadZone\nParams: { InnerThreshold: 0.5 }\n'),
+      set('Main', ['Look']),
+      doc('input_mapping', 'ActionSet: Main\nBindings:\n  - Action: Look\n    Inputs:\n      - { Device: Gamepad, Input: Gamepad.LeftStick }\n    Modifiers: [D]\n'),
+    ];
+    const { game } = loadGame([{ path: 'g.yaml', text: files.join('\n') }]);
+    return new InputRouter(game);
+  };
+
+  test('a stick move in one call is one value: a diagonal move makes no extra edge', async () => {
+    const r = await router();
+    const edges: string[] = [];
+    const emit = (e: { kind: string; action: string; held?: boolean }) => void edges.push(e.kind === 'held' ? `held ${e.held}` : 'trigger');
+    r.process([['Gamepad.LeftStick', [1, 0]]], () => r.sets, emit, 0);
+    expect(edges).toEqual(['held true', 'trigger']);
+    edges.length = 0;
+    r.process([['Gamepad.LeftStick', [0, 1]]], () => r.sets, emit, 0.1); // one call: stays on
+    expect(edges).toEqual([]);
+    expect(r.vectorValue('Look', r.sets)).toEqual([0, 1]);
+    // The same move as two component calls passes through (0, 0): off, then on again.
+    r.process([['Gamepad.LeftStick.Y', 0], ['Gamepad.LeftStick.X', 1]], () => r.sets, emit, 0.2);
+    expect(edges).toEqual(['held false', 'held true', 'trigger']);
+  });
+
+  test('a call naming one component changes it alone', async () => {
+    const r = await router();
+    r.process([['Gamepad.LeftStick', [0.75, 1]]], () => r.sets, () => {}, 0);
+    r.process([['Gamepad.LeftStick.Y', -1]], () => r.sets, () => {}, 0.1);
+    expect(r.vectorValue('Look', r.sets)).toEqual([0.5, -1]);
+  });
+
+  test('setRawInput takes the vector in one call; a bad vector throws', () => {
+    const w = world({
+      actions: doc('input_action', 'Name: Move\nValueType: Axis2D\nTriggerBehavior: WhileHeld\n'),
+      sets: set('Main', ['Move']),
+      mappings: doc('input_mapping', 'ActionSet: Main\nPlatform: PC\nBindings:\n  - Action: Move\n    Inputs:\n      - { Device: Gamepad, Input: Gamepad.LeftStick }\n'),
+      grants: '  - AbilityClass: Count\n    InputID: Move\n',
+    });
+    w.setRawInput('Gamepad.LeftStick', [0.25, -0.5]);
+    expect(w.getSnapshot().actions.Move).toEqual([0.25, -0.5]);
+    w.setRawInput('Gamepad.LeftStick.X', 0);
+    expect(w.getSnapshot().actions.Move).toEqual([0, -0.5]);
+    for (const bad of [[1], [1, 2, 3, 4], [1, Number.NaN]]) expect(() => w.setRawInput('Gamepad.LeftStick', bad)).toThrow(/2 or 3 finite numbers/);
+  });
+
+  test('MultiplierZ (newer schema) is read when present on the modifier entity', async () => {
+    const { InputRouter } = await import('../src/index.ts');
+    const files = [
+      doc('input_action', 'Name: Hand\nValueType: Axis3D\nTriggerBehavior: WhileHeld\n'),
+      doc('input_modifier', 'Name: S\nType: Sensitivity\nParams: { Multiplier: 2 }\n'),
+      set('Main', ['Hand']),
+      doc('input_mapping', 'ActionSet: Main\nBindings:\n  - Action: Hand\n    Inputs:\n      - { Device: Gyro, Input: Gyro.Pitch }\n      - { Device: Gyro, Input: Gyro.Yaw }\n      - { Device: Gyro, Input: Gyro.Roll }\n    Modifiers: [S]\n'),
+    ];
+    const { game } = loadGame([{ path: 'g.yaml', text: files.join('\n') }]);
+    (game.byType.input_modifier as any).S.Params.MultiplierZ = -3; // not in the pinned schema yet
+    const r = new InputRouter(game);
+    expect(r.vectorValue('Hand', r.sets, () => 0.5)).toEqual([1, 1, -1.5]);
+  });
+});
+
+describe('one value per Action (§11.10 "One value per Action")', () => {
+  test('the highest binding Priority gives the value, the first declared on a tie; never a sum', async () => {
+    const { InputRouter } = await import('../src/index.ts');
+    const bind = (input: string, priority: number) => `  - Action: Move\n    Inputs:\n      - { Device: ${input.split('.')[0]}, Input: ${input} }\n    Priority: ${priority}\n`;
+    const files = [
+      doc('input_action', 'Name: Move\nValueType: Axis2D\nTriggerBehavior: WhileHeld\n'), set('Main', ['Move']),
+      doc('input_mapping', `ActionSet: Main\nBindings:\n${bind('Gamepad.LeftStick', 0)}`),
+      doc('input_mapping', `ActionSet: Main\nPlatform: PC\nBindings:\n${bind('Gamepad.RightStick', 0)}${bind('Mouse.Axis', 1)}`),
+    ];
+    const { game, issues } = loadGame([{ path: 'g.yaml', text: files.join('\n') }]);
+    expect(issues).toEqual([]);
+    const r = new InputRouter(game);
+    const raw = new Map([['Gamepad.LeftStick.X', 0.5], ['Gamepad.RightStick.Y', 0.25]]);
+    // A tie at Priority 0: the PC mapping first, then the one with no Platform.
+    expect(r.vectorValue('Move', r.sets, (i) => raw.get(i) ?? 0)).toEqual([0, 0.25]);
+    raw.set('Mouse.Axis.X', -0.125);
+    expect(r.vectorValue('Move', r.sets, (i) => raw.get(i) ?? 0)).toEqual([-0.125, 0]);
   });
 });

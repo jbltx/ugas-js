@@ -32,7 +32,7 @@ Script format, shared by both hosts:
 
 A `set` step may add `"player": n` to feed local player n (§11.9), as in `{ "set": { "Key.D": 1 }, "player": 1 }`. Without it, the step feeds player 0.
 
-A `set` value is any finite number, so a script can drive an analog input too, such as `{ "Gamepad.LeftStick.X": 0.5 }`. A stick bound as one input (`Gamepad.LeftStick`) is read from its `.X` and `.Y` inputs. The value goes through the binding's modifiers; `actions.Move` in the snapshot shows the result.
+A `set` value is any finite number, so a script can drive an analog input too, such as `{ "Gamepad.LeftStick.X": 0.5 }`. A stick bound as one input (`Gamepad.LeftStick`) is read from its `.X` and `.Y` inputs. A value of 2 or 3 numbers sets a vector input in one call, as in `{ "Gamepad.LeftStick": [0.7, 0.7] }`: a diagonal move gives one edge (§11.10 "Vector inputs"). Naming `.X` alone changes that component only. The value goes through the binding's modifiers; `actions.Move` in the snapshot shows the result.
 
 A snapshot has `tick`, `time`, `scene`, `instances[]`, `regions[]`, `spawnPoints[]`, `actions`, `actionSets` (player 0's controlled instance's active action sets, in declaration order), `players` (only when a player other than 0 controls an instance: each player `{ index, instance, actions, actionSets }`, by index), `refusedBindings` (bindings the runtime left out, each `{ set, action?, input?, code, reason }`; an entry with no `action` is a repeated `ActionSet` and `Platform` pair, whose mappings all are left out; `code` is `not-implemented` or `data-refused`; empty with none) and `cues`. In an observation, `cues` lists every Gameplay Cue (§12) since the previous observation, or since the script started, in processing order; each is `{ tag, type, instance, source, effect, level, at }`, the §12.3 `CueContext`: `tag` is `CueTag`; `type` is `NotifyType`, `Execute` (a burst), `Add` or `Remove` (a looping cue starts or stops); `instance` is `Target`, the one it is on; `source` is `EffectContext.InstigatorGC`, the instigator of the effect instance that caused it (for `Remove`, the instance whose end took the count to 0), or null when it has none (a region's application) or no longer exists; `effect` is `EffectName`; `level` is `Level`; `at` is `Time`, the gameplay time. In `window.ugas.snapshot()` it lists the last tick's cues; `window.ugas.drainCues()` returns those since its last call. To check that a hit produced its cue, assert that the observation after it lists the tag on the instance that was hit. Each instance has:
 
@@ -78,7 +78,7 @@ In the browser (`?paused=1`) the same script gives the same gameplay state. Entr
 In the browser, `window.ugasReady` becomes `true` once the scene renders. Then `window.ugas` offers:
 
 - `snapshot()`;
-- `set(input, value)`;
+- `set(input, value)`, where `value` is a number or a vector of 2 or 3 numbers;
 - `advance(seconds)`: resolves after `round(seconds * 60)` physics steps;
 - `run(script)`: same format, resolves to `{ <label>: snapshot }`.
 

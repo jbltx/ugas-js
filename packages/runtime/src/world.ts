@@ -2,7 +2,7 @@ import type { Entity, Game } from './game.ts';
 import { AnchorStore } from './anchors.ts';
 import { SceneRefusedError } from './errors.ts';
 import {
-  checkPlayer, InputRouter, moveKeys, RawInput,
+  checkPlayer, checkRawValue, InputRouter, moveKeys, RawInput, type RawValue,
   type ActionEdge, type BindingConflict, type BindingInfo, type BindingOverride, type MoveKeys, type RemapOptions,
 } from './input.ts';
 import type { ViewerPort } from './port.ts';
@@ -75,8 +75,12 @@ export interface World extends ViewerPort {
   evaluateRegions(): void;
   /** The names of the regions an instance is a member of, in declared order. */
   regionsOf(id: string): string[];
-  /** Seam 2 for local player `player` (§11.9), 0 by default. */
-  setRawInput(input: string, value: number, player?: number): void;
+  /**
+   * Seam 2 for local player `player` (§11.9), 0 by default. An array of 2 or 3 numbers is the value of
+   * a vector Device Input (`Gamepad.LeftStick`, [x, y]): one call that sets its `.X`, `.Y` (and `.Z`)
+   * inputs together (§11.10 "Vector inputs").
+   */
+  setRawInput(input: string, value: number | readonly number[], player?: number): void;
   /** The bindings of an action, remaps included (§11.8 `GetBindingsForAction`). */
   bindingsForAction(action: string): BindingInfo[];
   /**
@@ -286,7 +290,7 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
    * Outside calls since the last advance, in call order (§11.10 rule 1): raw input changes, each of
    * one player, and binding changes (§11.8). Processed at the next instant.
    */
-  let pending: ({ player: number; input: string; value: number } | { overrides: BindingOverride[] })[] = [];
+  let pending: ({ player: number; input: string; value: RawValue } | { overrides: BindingOverride[] })[] = [];
 
   /** Attempts, in grant order and with no target, every grant whose InputID is the action's Name. */
   function fire(inst: Instance, action: string): { bound: boolean; activated: boolean } {
@@ -591,6 +595,7 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
     },
     setRawInput(name, value, player = 0) {
       checkPlayer(player, 'setRawInput');
+      if (typeof value !== 'number') checkRawValue(value, `setRawInput("${name}")`);
       playerOf(player).input.set(name, value);
       pending.push({ player, input: name, value });
       snapshot = null;
