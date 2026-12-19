@@ -671,6 +671,8 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
       throw new ScenarioError('scenario-missing', `${s.id}: no ability named ${JSON.stringify(name)}`);
   };
   for (const n of worldAbilities(s)) knownAbility(n);
+  /** Abilities a `grant` entry grants: their grants come and go with the timeline, so none is looked up before the run. */
+  const timelineGrants = new Set(s.timeline.flatMap((e) => (e.grant === undefined ? [] : [e.grant])));
   // The ids a world save written in the scenario lists: an instance that is no placement is a
   // controller id from its load on (README, "World saves").
   const writtenIds = new Set(sceneSpec ? s.timeline.flatMap((e) => [e.load, e.advance])
@@ -727,7 +729,8 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
     if (e.activate !== undefined) knownAbility(e.activate);
     // An inline world's grants come and go with its effects: activating by name with no grant now is
     // a rejected attempt (Granted, §8.3), not a scenario error.
-    if (e.activate !== undefined && e.handle === undefined && !written) {
+    // So do the grants of a `grant` entry: the activation is played against the grants of its instant.
+    if (e.activate !== undefined && e.handle === undefined && !written && !timelineGrants.has(e.activate)) {
       const gc = named(e.controller);
       if (gc && gc.grantedAbilities().filter((g) => g.ability === e.activate).length <= 1) grantOf(gc, e.activate);
     }
@@ -822,7 +825,7 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
       throw new ScenarioError('scenario-missing', `${s.id}: no effect named ${JSON.stringify(e.cost)}`);
     if (e.check === 'active') {
       knownAbility(e.ability);
-      if (!written && gc) grantOf(gc, e.ability);
+      if (!written && gc && !timelineGrants.has(e.ability)) grantOf(gc, e.ability);
     }
   }
 
@@ -1210,7 +1213,7 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
       if (e.check === 'active' && sameInstant(e.at, t)) {
         const gc = gcOf(e.controller);
         // False when the controller holds no grant of the ability (README, "active").
-        const none = written && !gc.grantedAbilities().some((g) => g.ability === e.ability);
+        const none = (written || timelineGrants.has(e.ability)) && !gc.grantedAbilities().some((g) => g.ability === e.ability);
         active.set(j, none ? false : gc.isAbilityActive(grantOf(gc, e.ability)));
       }
     });
