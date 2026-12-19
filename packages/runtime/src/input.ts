@@ -156,13 +156,36 @@ const signed = (c: number, k: number) => (k === 0 ? 0 : sign(c) * k);
 const deadZoneScale = (a: number, inner: number, outer: number) =>
   a <= inner ? 0 : inner >= outer || a >= outer ? 1 : (a - inner) / (outer - inner);
 
-/** The §11.6 response curve `f` of a non-negative length; undefined for a `Custom` curve with points. */
-function responseCurve(p: Record<string, any>): ((t: number) => number) | undefined {
+/**
+ * The §11.6 `Custom` curve of `CurvePoints`, read in ascending `In` whatever their written order:
+ * linear between the two points around `t`, the first `Out` at or below the first `In`, the last
+ * `Out` at or above the last `In`; one point is a constant. A string for an authoring error: a
+ * point without numeric `In` and `Out`, or two points with the same `In`.
+ */
+function customCurve(points: readonly any[]): ((t: number) => number) | string {
+  if (!points.every((q) => typeof q?.In === 'number' && typeof q?.Out === 'number')) return 'a CurvePoints point lacks a numeric In or Out (§11.6)';
+  const pts = [...points].sort((a, b) => a.In - b.In) as { In: number; Out: number }[];
+  for (let i = 1; i < pts.length; i++) if (pts[i].In === pts[i - 1].In) return `two CurvePoints have In ${pts[i].In} (§11.6)`;
+  return (t) => {
+    if (t <= pts[0].In) return pts[0].Out;
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1], b = pts[i];
+      if (t < b.In) return a.Out + ((t - a.In) / (b.In - a.In)) * (b.Out - a.Out);
+    }
+    return pts[pts.length - 1].Out;
+  };
+}
+
+/**
+ * The §11.6 response curve `f` of a non-negative length (`Custom` with no points is `Linear`); a
+ * string for an authoring error in `CurvePoints`, undefined for an unknown `CurveType`.
+ */
+function responseCurve(p: Record<string, any>): ((t: number) => number) | string | undefined {
   const type = p.CurveType ?? 'Linear';
   if (type === 'Linear') return (t) => t;
   if (type === 'Exponential') { const e = p.Exponent ?? 1; return (t) => t ** e; }
   if (type === 'SCurve') return (t) => { const u = Math.min(t, 1); return u * u * (3 - 2 * u); };
-  if (type === 'Custom' && !(p.CurvePoints ?? []).length) return (t) => t;
+  if (type === 'Custom') return (p.CurvePoints ?? []).length ? customCurve(p.CurvePoints) : (t) => t;
   return undefined;
 }
 
@@ -191,7 +214,8 @@ export function vectorModifierStep(m: { Name: string; Type: string; Params?: Rec
     }
     case 'ResponseCurve': {
       const f = responseCurve(p);
-      if (!f) return `a ${p.CurveType} ResponseCurve with CurvePoints is not defined on a vector (§11.6)`;
+      if (!f) return `a ${p.CurveType} ResponseCurve is not implemented`;
+      if (typeof f === 'string') return `data:${f}`;
       // On the length, direction kept: v × f(m) / m; the zero vector stays zero.
       return (v) => toLength(v, f(Math.hypot(...v)));
     }
@@ -228,9 +252,10 @@ export function vectorModifierStep(m: { Name: string; Type: string; Params?: Rec
 /**
  * A modifier as a scalar step (§11.6 "One-Component Values", "Vector Values"), for the value of a
  * Digital or Axis1D binding, with the §11.6 parameter defaults. Undefined for a modifier this
- * runtime does not implement there: `Custom`.
+ * runtime does not implement there: `Custom`. A string `data:<reason>` for an authoring error in
+ * the modifier's data (`CurvePoints`).
  */
-export function modifierStep(m: { Name: string; Type: string; Params?: Record<string, any> }): Step | undefined {
+export function modifierStep(m: { Name: string; Type: string; Params?: Record<string, any> }): Step | string | undefined {
   const p = m.Params ?? {};
   switch (m.Type) {
     // Axial and Radial are the same on one component.
@@ -241,18 +266,9 @@ export function modifierStep(m: { Name: string; Type: string; Params?: Record<st
     case 'Sensitivity': return (v) => v * (p.Multiplier ?? 1);
     case 'ResponseCurve': {
       const f = responseCurve(p);
+      if (typeof f === 'string') return `data:${f}`;
+      // sign(c) × f(|c|); zero stays zero.
       if (f) return (v) => (v === 0 ? 0 : signed(v, f(Math.abs(v))));
-      if (p.CurveType === 'Custom') {
-        const pts = [...(p.CurvePoints ?? [])].sort((a: any, b: any) => a.In - b.In) as { In: number; Out: number }[];
-        return (v) => {
-          if (v <= pts[0].In) return pts[0].Out;
-          for (let i = 1; i < pts.length; i++) {
-            const a = pts[i - 1], b = pts[i];
-            if (v <= b.In) return b.In === a.In ? b.Out : a.Out + ((v - a.In) / (b.In - a.In)) * (b.Out - a.Out);
-          }
-          return pts[pts.length - 1].Out;
-        };
-      }
       break;
     }
     case 'AxisInvert': return (v) => (p.InvertX ? -v : v);
@@ -554,6 +570,11 @@ export class InputRouter {
             continue;
           }
           const step = modifierStep(m);
+          if (typeof step === 'string') {
+            refuse('data-refused', `modifier "${n}" on a ${valueType} binding: ${step.slice(5)}`);
+            refusedHere = true;
+            break;
+          }
           if (!step) {
             refuse('not-implemented', `modifier "${n}": ${m.Type}${m.Type === 'ResponseCurve' ? ` ${m.Params?.CurveType}` : ''} is not implemented on a ${valueType} binding`);
             refusedHere = true;
@@ -562,6 +583,14 @@ export class InputRouter {
           steps.push(step);
         }
         if (refusedHere) return;
+        // A vector Device Input on a one-component binding never gives a value: an authoring error.
+        // Its component inputs (`Gamepad.LeftStick.X`) are valid there.
+        const vectorInput = oneComponent && [...(b.Inputs ?? []), ...Object.values(b.CompositeInputs ?? {})]
+          .map((i: any) => i.Input as string).find((i) => VECTOR_INPUTS.has(i));
+        if (vectorInput) {
+          refuse('data-refused', `${vectorInput} reports a 2D vector; a ${valueType} binding reads one component, such as ${vectorInput}.X (§11.4, §11.5)`);
+          return;
+        }
         const priority = b.Priority ?? 0;
         const hold = typeof b.HoldThreshold === 'number' ? { hold: b.HoldThreshold as number } : {};
         let inputs: string[] = (b.Inputs ?? []).map((i: { Input: string }) => i.Input);
@@ -802,10 +831,13 @@ export class InputRouter {
    * whether a binding that was on became hidden. Bindings are taken by `Priority`, highest first; an
    * on binding of a consuming action hides its inputs from the strictly lower bindings of other
    * actions (§11.2). Equal priorities hide nothing; a binding that is not on hides nothing. Updates
-   * the per-binding hidden latches and hold timers. Ignores the rule 5 latch.
+   * the per-binding hidden latches and hold timers. Ignores the rule 5 latch. `read`: a dry
+   * evaluation for `vectorValue`, on these raw values, of a copy of the state: no hold starts, and a
+   * hold binding is on only if its hold has already completed.
    */
-  private states(st: PlayerState, active: ActionSetDefinition[], byInput: boolean): Map<string, { raw: boolean; on: boolean; hiddenOff: boolean }> {
-    const get = (input: string) => st.raw.get(input) ?? 0;
+  private states(st: PlayerState, active: ActionSetDefinition[], byInput: boolean, read?: (input: string) => number): Map<string, { raw: boolean; on: boolean; hiddenOff: boolean }> {
+    const get = read ?? ((input: string) => st.raw.get(input) ?? 0);
+    const completed = st.onBindings;
     const isOn = (i: string, b: Binding) => {
       const v = get(i);
       return v !== 0 && b.steps.reduce((x, f) => f(x), v) !== 0;
@@ -848,15 +880,17 @@ export class InputRouter {
       if (st.hiddenLatch.has(b)) continue;
       if (b.hold !== undefined) {
         if (st.holdLatch.has(b)) continue;
+        // A dry evaluation: on only once its hold has completed.
+        if (read && !completed.has(b)) continue;
         const hold = st.holdDue.get(b);
-        if (hold === undefined) {
+        if (!read && hold === undefined) {
           // Held when its set became active: no hold until release (§11.10 rule 5).
           if (!byInput) st.holdLatch.add(b);
           else started.push({ b, set });
           continue;
         }
         // Due at `now`: completes only at its place among the waits, never in an input call.
-        if (st.now < hold.due || (st.now === hold.due && hold.key > st.holdLimit)) continue;
+        if (!read && (st.now < hold!.due || (st.now === hold!.due && hold!.key > st.holdLimit))) continue;
       }
       on.add(b);
       state.on = true;
@@ -874,7 +908,7 @@ export class InputRouter {
     // Holds started together take their keys in Action order: sets by descending Priority, then
     // Name, then binding declaration order.
     started.sort((x, y) => y.set.priority - x.set.priority || (x.set.name < y.set.name ? -1 : x.set.name > y.set.name ? 1 : 0) || x.b.order - y.b.order);
-    for (const { b } of started) st.holdDue.set(b, { due: st.now + b.hold!, key: this.order() });
+    if (!read) for (const { b } of started) st.holdDue.set(b, { due: st.now + b.hold!, key: this.order() });
     st.onBindings = on;
     for (const s of out.values()) if (s.on) s.hiddenOff = false;
     return out;
@@ -886,27 +920,33 @@ export class InputRouter {
   }
 
   /**
-   * The value of an Axis2D or Axis3D action after modifiers, given the active sets: the value of its
-   * highest-`Priority` binding in its winning set whose value is nonzero, the first declared on a
-   * tie (pinned `input_mapping.json`, `Priority`: "the highest priority binding that is satisfiable
-   * wins"), else zeros. `get` reads raw values; by default as the router has processed them for
-   * player 0. Hiding, holds and the rule 5 latch are not applied: this is the value of the inputs,
-   * not whether the action is on. Undefined for an action that is not an axis of 2 or 3 components
-   * or that no applying mapping binds; zeros when its bindings were all refused.
+   * The value of an Axis2D or Axis3D action after modifiers, given the active sets (§11.10 "One value
+   * per Action"): the value of its highest-`Priority` binding in its winning set that is on, the
+   * first declared on a tie, else zeros. A binding is on as for the action's edges, with `player`'s
+   * state: a hidden binding, one latched until release (rule 5, or hidden then released), and one
+   * whose `HoldThreshold` has not been reached give no value. `get` reads raw values, by default as
+   * the router has processed them; values not yet routed are read as if routed now, with no hold
+   * started. Undefined for an action that is not an axis of 2 or 3 components or that no applying
+   * mapping binds; zeros when its bindings were all refused.
    */
-  vectorValue(action: string, active: ActionSetDefinition[], get?: (input: string) => number): number[] | undefined {
+  vectorValue(action: string, active: ActionSetDefinition[], get?: (input: string) => number, player = 0): number[] | undefined {
     const a = this.actions.get(action);
     const dims = a?.valueType === 'Axis2D' ? 2 : a?.valueType === 'Axis3D' ? 3 : 0;
     if (!dims || !this.declared.has(action)) return undefined;
-    const read = get ?? ((input: string) => this.state(0).raw.get(input) ?? 0);
+    const st = this.state(player);
+    const read = get ?? ((input: string) => st.raw.get(input) ?? 0);
+    // A dry evaluation on a copy of the player's state: nothing of the router changes.
+    const copy: PlayerState = {
+      ...st, hiddenLatch: new Set(st.hiddenLatch), holdDue: new Map(st.holdDue), holdLatch: new Set(st.holdLatch),
+    };
+    const state = this.states(copy, active, true, read).get(action)!;
+    // Rule 5: an action that turns on while latched stays off until its value returns to zero.
+    const zero = new Array<number>(dims).fill(0);
+    if (!state.on || (!st.held.has(action) && st.latched.has(action))) return zero;
     const set = this.winningSet(action, active);
-    const list = [...((set && this.bindings.get(set.name)?.get(action)) || [])].filter((b) => b.vector);
+    const list = [...((set && this.bindings.get(set.name)?.get(action)) || [])].filter((b) => b.vector && copy.onBindings.has(b));
     list.sort((x, y) => y.priority - x.priority || x.order - y.order);
-    for (const b of list) {
-      const v = this.vectorOf(b, read);
-      if (v.some((c) => c !== 0)) return v;
-    }
-    return new Array<number>(dims).fill(0);
+    return list.length ? this.vectorOf(list[0], read) : zero;
   }
 
   /** The next hold of `player` not yet completed, if any (§11.10): the earliest due, then the lowest key. */

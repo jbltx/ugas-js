@@ -472,11 +472,12 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
   collectCues();
 
   function build(): Snapshot {
-    // The mover reads each player's Move action (Axis2D): its binding's value after modifiers, from
-    // that player's raw input as set, in its controlled instance's active sets. A game with no Move
-    // binding: WASD.
+    // The mover reads each player's Move action (Axis2D): the value of its binding that is on, after
+    // modifiers (§11.10 "One value per Action"), from that player's raw input as set and its router
+    // state (hidden, latched and holding bindings give none), in its controlled instance's active
+    // sets. A game with no Move binding: WASD.
     const moveOf = (pl: LocalPlayer): [number, number] => {
-      const value = router.vectorValue('Move', activeSetsOf(pl.inst), (i) => pl.input.get(i));
+      const value = router.vectorValue('Move', activeSetsOf(pl.inst), (i) => pl.input.get(i), pl.index);
       return value?.length === 2 ? [value[0], value[1]] : pl.input.move(keys);
     };
     const moves = new Map([...players.values()].map((pl) => [pl.index, moveOf(pl)] as const));
