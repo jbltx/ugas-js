@@ -768,7 +768,17 @@ export class GameplayController {
   destroy(): void {
     if (this.lifecycle !== 'alive') return;
     this.lifecycle = 'requested';
-    this.group.requestDestruction(() => this.cleanup());
+    // A request for a GC another request has destroyed meanwhile does nothing (§4.3).
+    this.group.requestDestruction(() => { if (this.lifecycle === 'requested') this.cleanup(); });
+  }
+
+  /**
+   * @internal One cleanup of a call that destroys several GCs as one request (§4.3, a scene
+   * unload §18.3), carried out now, inside that request: a destruction requested for this GC
+   * meanwhile then does nothing. Does nothing for a GC whose cleanup has begun.
+   */
+  destroyWithin(): void {
+    if (this.lifecycle === 'alive' || this.lifecycle === 'requested') this.cleanup();
   }
 
   private cleanup(): void {
@@ -838,6 +848,13 @@ export class GameplayController {
   get anchor(): Vec3 | undefined {
     // A controller that no longer exists has no anchor (§4.3, §17.2): no query finds it, and it is out of any range.
     if (this.destroyed) return undefined;
+    const a = typeof this.anchorSource === 'function' ? this.anchorSource() : this.anchorSource;
+    return a ?? undefined;
+  }
+
+  /** The anchor a GC has until step 5 of its cleanup (§4.3), whatever its cleanup has begun. */
+  private placedAt(): Vec3 | undefined {
+    if (this.lifecycle === 'destroyed') return undefined;
     const a = typeof this.anchorSource === 'function' ? this.anchorSource() : this.anchorSource;
     return a ?? undefined;
   }
@@ -952,7 +969,9 @@ export class GameplayController {
       return;
     }
     if (this.speculation && target !== this) {
-      // A predicted application to a GC the client does not own still draws its seed (§13.8.4).
+      // A predicted application to a GC the client does not own still draws its seed (§13.8.4),
+      // once a calculation that cannot be predicted is ruled out (§9.5 rule 4).
+      this.refuseNonPredictable(def, attempt);
       if (def.executions && stream) stream.deriveSeed();
       this.speculation.overlay(attempt, target, def);
       return;
@@ -1153,9 +1172,13 @@ export class GameplayController {
   }
 
   private applyNow(effect: string | EffectDefinition, options: ApplyOptions): ApplyResult {
-    if (this.destroyed) return { outcome: 'rejected', handle: null };
+    // An area application made to a GC whose cleanup has begun is not an application to it: it is
+    // a query at its anchor, made while the GC has one (§4.3, until step 5; §17.3). Any other
+    // application to it fails (§4.3).
+    if (this.lifecycle === 'destroyed') return { outcome: 'rejected', handle: null };
     const def = this.definition(effect);
-    return def.area ? this.applyArea(def, def.area, options) : this.applyOne(def, options);
+    if (def.area) return this.applyArea(def, def.area, options);
+    return this.destroyed ? { outcome: 'rejected', handle: null } : this.applyOne(def, options);
   }
 
   /**
@@ -1166,21 +1189,25 @@ export class GameplayController {
   private applyArea(def: EffectDefinition, area: NonNullable<EffectDefinition['area']>, options: ApplyOptions): ApplyResult {
     const failed: ApplyResult = { outcome: 'rejected', handle: null, targets: [] };
     const instigator = options.source === undefined ? this : options.source;
-    // Spec gap: the filter and a Cone's direction are relative to the instigator (§17.3 rules 3
-    // and 4). With none (a region's application, §17.4) there is nothing to resolve them against:
+    // An area application needs an instigator: its filter and a Cone's direction are relative to
+    // it (§17.3 rules 3 and 4). A scene whose region names an effect with an `Area` is not loaded
+    // (§17.4, §18.2), so no region reaches this; a host call with `source: null` still does, and
     // the application fails.
     if (!instigator) return failed;
     // As for one application (§9.1, §9.3 rule 4): an instigator that no longer exists, or whose
     // clock is at another time, fails it.
-    if (instigator !== this && (instigator.lifecycle === 'severed' || instigator.lifecycle === 'destroyed')) return failed;
+    // A GC in its cleanup instigates until its step 2 cut, as for one application (§4.3).
+    if (instigator.lifecycle === 'severed' || instigator.lifecycle === 'destroyed') return failed;
     if (!sameInstant(instigator.now, this.now)) return failed;
     const level = levelOf(options.level);
-    // Rule 3: WorldOrigin, else the anchor of the GC it was applied to, else the instigator's.
-    // Spec gap: (b) holds "when it was applied with ApplyGameplayEffectToTarget"; this runtime
-    // falls through to (c) whenever the GC applied to has no anchor, and fails only when no rule
-    // yields a position.
-    const origin = options.worldOrigin ?? this.anchor ?? instigator.anchor;
+    // Rule 3: the origin is WorldOrigin, else the anchor of the GC the application is made to,
+    // which a GC in its cleanup keeps until step 5 (§4.3). With neither the application fails: the
+    // instigator's anchor never stands in (§17.3).
+    const origin = options.worldOrigin ?? this.placedAt();
     if (!origin) return failed;
+    // A Cone points along the facing of the instigator's anchor; with no anchor there is no
+    // facing, and the application fails (§17.1, §17.3).
+    if (area.shape === 'Cone' && !instigator.placedAt()) return failed;
     // Rule 2: the radius is evaluated once, here. Spec gap: `Source: Target` reads the GC the
     // effect was applied to. A radius that is not finite and above zero fails the application, as
     // a Duration does (§9.1 test 3).
@@ -1207,7 +1234,9 @@ export class GameplayController {
     for (const t of hits) {
       if (instigator.speculation && t !== instigator) {
         // Under prediction an application to another controller is shown, not made, and still
-        // draws its seed (§13.8.4, §17.3 rule 7).
+        // draws its seed (§13.8.4, §17.3 rule 7). A calculation that cannot be predicted is found
+        // first, as on the predicting controller (§9.5 rule 4).
+        instigator.refuseNonPredictable(def, options.activation?.attempt);
         if (def.executions && stream) stream.deriveSeed();
         instigator.speculation.overlay(options.activation?.attempt ?? -1, t, def);
         targets.push({ target: t, result: null });
@@ -1216,6 +1245,18 @@ export class GameplayController {
       targets.push({ target: t, result: t.group.operate(() => t.applyOne(def, { ...options, source: instigator })) });
     }
     return { outcome: 'applied', handle: null, targets };
+  }
+
+  /**
+   * §9.5 rule 4: a calculation that cannot be predicted, found while speculating, aborts the
+   * prediction; the client unwinds it. Where nothing can unwind it (a step, a cancellation), it is
+   * refused. Every application under a speculation reaches this before it draws or shows anything,
+   * on this controller or on another one.
+   */
+  private refuseNonPredictable(def: EffectDefinition, attempt: number | undefined, calcs?: { calc: ExecutionCalculation }[]): void {
+    if (!this.speculation || !(calcs ?? this.calculationsOf(def)).some((c) => c.calc.predictable === false)) return;
+    this.speculation.nonPredictable?.(def, attempt);
+    throw new UgasError('not-implemented', `effect ${JSON.stringify(def.name)}: a calculation with Predictable false cannot run under a PredictionClient; this runtime does not fall back to the authority outside a request's prediction (§9.5 rule 4)`);
   }
 
   private applyOne(def: EffectDefinition, options: ApplyOptions): ApplyResult {
@@ -1232,12 +1273,7 @@ export class GameplayController {
     // fails the application, which changes nothing.
     if (instigator && !sameInstant(instigator.now, now)) return this.reject(def, now);
     const calcs = this.calculationsOf(def);
-    // §9.5 rule 4: a calculation that cannot be predicted, found while speculating, aborts the
-    // prediction; the client unwinds it. Where nothing can unwind it (a step, a cancellation), it is refused.
-    if (this.speculation && calcs.some((c) => c.calc.predictable === false)) {
-      this.speculation.nonPredictable?.(def, options.activation?.attempt);
-      throw new UgasError('not-implemented', `effect ${JSON.stringify(def.name)}: a calculation with Predictable false cannot run under a PredictionClient; this runtime does not fall back to the authority outside a request's prediction (§9.5 rule 4)`);
-    }
+    this.refuseNonPredictable(def, options.activation?.attempt, calcs);
     // §9.5 rule 3: the applier draws the seed of an effect with Executions before the §9.1 tests,
     // whatever their result: from the activation's stream for a Commit or a task, else from this
     // controller's stream. The one place every application draws it.

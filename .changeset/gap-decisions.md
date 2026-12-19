@@ -1,0 +1,5 @@
+---
+"@ugas/runtime": minor
+---
+
+[Changed] An area application takes its origin from `WorldOrigin`, else the anchor of the GC it is made to, and fails with neither: the instigator's anchor no longer stands in. A `Cone` whose instigator has no anchor fails. An area application made to a GC whose cleanup has begun still queries at its anchor (until step 5), and that GC is no target. A region whose `AppliedEffects` names an effect with an `Area` refuses the scene, and an ability whose `Cost` or `Cooldown` effect has an `Area` is refused as an authoring error (`data-refused` in `refusedGrants()`). `world.unload()` destroys only the instances of the scene's placements: another instance keeps its anchor and leaves the regions as by an exit. An unload is one request, so a `destroy` requested after it in the same operation no longer overtakes its destructions. `save()` on an unloaded world throws `capture-refused`, and `load()` into it brings the scene back inside the call. Under a `PredictionClient`, an application to another controller now reaches the late non-predictable hook before anything is drawn or shown.

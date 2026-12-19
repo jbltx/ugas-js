@@ -1,6 +1,6 @@
 import { gameCurves, type Entity, type Game } from './game.ts';
 import { AnchorStore } from './anchors.ts';
-import { SceneRefusedError } from './errors.ts';
+import { SceneRefusedError, UgasError } from './errors.ts';
 import {
   checkPlayer, checkRawValue, InputRouter, moveKeys, RawInput, type RawValue,
   type ActionEdge, type BindingInfo, type BindingOverride, type DeviceInput, type MoveKeys, type RemapOptions, type RemapResult,
@@ -124,26 +124,32 @@ export interface World extends ViewerPort {
    */
   destroy(id: string): void;
   /**
-   * Unloads the scene (§18.3, §4.3): every instance of the world is destroyed in creation order,
-   * one whole cleanup after another (each with its events, step 5 included, before the next
-   * starts), then the regions are torn down. Requested inside an operation (a handler, a task, an
-   * observer), it is carried out when the outermost operation completes, as a destruction is, in
-   * order with the destructions requested before it. A second call, or a call on an unloaded world,
-   * does nothing. A controller the host keeps in the world's group but outside the world is not
-   * destroyed; it loses its references to the destroyed ones as §4.3 step 2 says.
+   * Unloads the scene (§18.3, §4.3): its spawn points go, every instance of one of its placements
+   * is destroyed in creation order, one whole cleanup after another (each with its events, step 5
+   * included, before the next starts), then its regions are torn down: a GC still a member of one
+   * leaves it as by an exit (its region effects and granted tags are removed, `onRegion` reports
+   * `left`). An instance that is no placement (one a world load created from a `Controller`) is not
+   * destroyed: it keeps its anchor and stays in `instanceIds`. The unload is one request: requested
+   * inside an operation (a handler, a task, an observer), it returns at once and is carried out
+   * whole when the outermost operation completes, in order with the destructions requested before
+   * and after it; a destruction requested after it for an instance it destroys does nothing. The
+   * `subscribe` listeners are told once when it is complete. A second call, while one is queued or
+   * on an unloaded world, does nothing. A controller the host keeps in the world's group but outside
+   * the world is not destroyed; it loses its references to the destroyed ones as §4.3 step 2 says.
    *
-   * Afterwards the world holds nothing: the snapshot has no instance, region or spawn point;
-   * `instanceIds` is empty. `advance`, `evaluateRegions`, the input and binding calls and
-   * `setPlayerInstance(player, null)` work, with nothing to act on; no player controls a GC. A call
-   * that names an instance (`controller`, `destroy`, `regionsOf`, `setAnchorPose`,
-   * `setPlayerInstance`) throws as for an unknown instance. `save()` and `load()` throw: a save taken
-   * before the unload loads into a new world of the same scene (§18.3, §14.6).
+   * Afterwards the snapshot has no region or spawn point, and lists only the instances that stayed.
+   * `advance`, `evaluateRegions` (no region), the input and binding calls work, and the calls that
+   * name an instance work on those that stayed. `save()` throws `capture-refused` and changes
+   * nothing (§14.2). `load()` is an ordinary world load: it brings the scene back inside the call
+   * (regions and spawn points from the scene, the save's instances), ends the GCs the world held,
+   * and when refused leaves the world unloaded, with nothing rebuilt.
    */
   unload(): void;
   /**
    * The world save (§14.6; docs/persistence.md). `captureTimestamp`: the host's clock reading,
    * written only when given. Input is not saved; an active ability is saved as if cancelled now,
-   * and the world goes on unchanged. Throws `capture-refused` while an operation is open.
+   * and the world goes on unchanged. Throws `capture-refused` while an operation is open, and while
+   * the scene is unloaded (§14.2, §18.3).
    */
   save(options?: { captureTimestamp?: number }): WorldSave;
   /**
@@ -286,11 +292,19 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
     const extra = Object.keys(r.Filter ?? {}).filter((k) => k !== 'RequireTags' && k !== 'ExcludeTags');
     if (extra.length) refuse(`Scene "${name}" region "${r.Name}": a region Filter has only RequireTags and ExcludeTags, not ${extra.join(', ')} (§17.4)`);
     if (!['Sphere', 'Box', 'Capsule'].includes(r.Shape)) refuse(`Scene "${name}" region "${r.Name}": unknown Shape ${JSON.stringify(r.Shape)}`);
+    // A region applies its effects with no instigator, so it cannot make an area application: an
+    // AppliedEffects entry that names an effect with an `Area` is an authoring error (§17.4, §18.2).
+    for (const e of (r.AppliedEffects ?? []) as string[])
+      if ((game.byType.gameplay_effect ?? {})[e]?.Area !== undefined)
+        refuse(`Scene "${name}" region "${r.Name}": AppliedEffects names "${e}", an effect with an Area, which a region cannot apply (§17.3, §17.4)`);
   }
 
   // 1. Regions.
   const regionList: Region[] = [];
-  let regionSnapshots: readonly RegionSnapshot[] = (scene.Regions ?? []).map((r: Entity) => {
+  let regionSnapshots: readonly RegionSnapshot[] = [];
+  // Regions and spawn points from the scene: at the load, and again when a world load brings back
+  // an unloaded scene (§18.3, §14.6 rule 5).
+  const buildRegions = () => (regionSnapshots = freeze((scene.Regions ?? []).map((r: Entity) => {
     regionList.push({
       name: r.Name,
       shape: regionShape(r, `Scene "${name}" region "${r.Name}"`),
@@ -312,7 +326,8 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
       effects: r.AppliedEffects ?? [],
       tags: r.GrantedTags ?? [],
     };
-  });
+  })));
+  buildRegions();
 
   /** The declared position of the region whose GrantedTags effect is `effect` (§4.3 step 3). */
   const regionIndex = new Map(regionList.map((r, i) => [regionTagsEffect(r.name), i] as const));
@@ -374,15 +389,13 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
   });
 
   // 3. Spawn points.
-  let spawnPoints: readonly SpawnPointSnapshot[] = (scene.SpawnPoints ?? []).map((s: Entity) => ({
+  const sceneSpawnPoints = (): readonly SpawnPointSnapshot[] => freeze((scene.SpawnPoints ?? []).map((s: Entity) => ({
     name: s.Name,
     position: s.Position,
     rotation: s.Rotation ?? IDENTITY,
     tags: s.Tags ?? [],
-  }));
-
-  freeze(regionSnapshots);
-  freeze(spawnPoints);
+  })));
+  let spawnPoints = sceneSpawnPoints();
 
   const keys: MoveKeys = moveKeys(game);
   // Input to abilities (§11). Each local player's input goes to the instance it controls (§11.9):
@@ -809,58 +822,70 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
     },
   };
 
-  /** Set when an unload is requested (§18.3): from then on a second one, a save or a load does nothing or throws. */
+  /** Set when an unload is requested (§18.3): from then on a second one does nothing, and a save is refused. */
   let unloaded = false;
-  const refuseUnloaded = (call: string) => {
-    // Spec gap: §18.3 and §14.6 do not say what a save of an unloaded scene is, nor a load into one
-    // whose regions are torn down. Both are refused; a save taken before the unload loads into a new world.
-    if (unloaded) throw new Error(`${call}: the world is unloaded (§18.3); load the save into a new world of the scene`);
-  };
 
   /**
-   * §18.3 "Unloading a Scene", carried out between operations (§4.3): the instances' destructions
-   * are queued in creation order, then the regions' teardown behind them. Each cleanup is whole
-   * before the next starts; a destruction a cleanup requests comes after the ones already queued.
+   * §18.3 "Unloading a Scene", one request carried out whole between operations (§4.3): the
+   * instances of the scene's placements are destroyed in creation order, one whole cleanup after
+   * another, inside this request, so no destruction requested meanwhile comes between two of them;
+   * one requested for such an instance then does nothing. Then the spawn points go, and the regions
+   * are torn down: a GC still a member of one leaves it as by an exit (§17.4), regions in declared
+   * order, members in creation order. Any other GC stays in the world with its anchor.
    */
   function unloadNow(): void {
-    // Spec gap: §18.3 says "its placed instances are destroyed"; an instance a world load created
-    // that is not a placement of the scene is destroyed too, so the unloaded world holds nothing.
-    for (const inst of [...instances]) inst.gc.destroy();
-    group.requestDestruction(() => {
-      // §18.3 "then its regions are torn down". Each member left at its step 5 with no exit (§17.4):
-      // the effects a region applied went with its GC, so nothing is removed and no exit is reported.
-      for (const r of regionList) r.members.clear();
-      regionList.length = 0;
-      regionSnapshots = freeze([]);
-      // Spec gap: §18.3 tears down the regions and is silent on spawn points (§18.4); they are the
-      // scene's too and go with it, so the unloaded world holds nothing.
-      spawnPoints = freeze([]);
-      snapshot = null;
-      for (const l of [...listeners]) l();
-    });
+    spawnPoints = freeze([]);
+    for (const inst of instances.filter((i) => i.placement)) inst.gc.destroyWithin();
+    for (const region of regionList) {
+      for (const inst of instances.filter((i) => region.members.has(i.id))) {
+        // Exactly the instances this region applied; one that already expired is simply gone.
+        for (const h of region.members.get(inst.id)!) inst.gc.removeAnyEffect(h);
+        region.members.delete(inst.id);
+        options.onRegion?.({ event: 'left', region: region.name, instance: inst.id });
+      }
+    }
+    regionList.length = 0;
+    regionSnapshots = freeze([]);
+    snapshot = null;
+    // The host is told once, when the unload is complete.
+    for (const l of [...listeners]) l();
   }
 
   return {
     game,
     sceneName: name,
     save: (options) => {
-      refuseUnloaded('save');
+      // A world save names its scene: with none loaded the capture is refused and changes nothing (§14.2, §18.3).
+      if (unloaded) throw new UgasError('capture-refused', `save: the world holds no scene (§18.3); capture its GCs one by one (§14.2)`);
       return saveWorld(state, options);
     },
     // Offline time (§14.5) is advanced first; a refused save changes nothing.
     load: (data, options) => {
-      refuseUnloaded('load');
       // Too early is decided before anything, the offline advance included (§14.4).
       checkLoadAllowed(group);
-      loadWorld(state, options === undefined ? data : advanceWorldSave(game, data, options.elapsed).save);
+      const save = options === undefined ? data : advanceWorldSave(game, data, options.elapsed).save;
+      if (!unloaded) return loadWorld(state, save);
+      // A world load into a world that holds no scene is an ordinary world load: the scene comes back
+      // inside the call, its regions and spawn points rebuilt, and the GCs the world held end (§14.6
+      // rule 5). A refused load leaves the world unloaded, with nothing rebuilt.
+      buildRegions();
+      spawnPoints = sceneSpawnPoints();
+      try {
+        loadWorld(state, save);
+      } catch (e) {
+        regionList.length = 0;
+        regionSnapshots = freeze([]);
+        spawnPoints = freeze([]);
+        throw e;
+      }
+      unloaded = false;
     },
     unload() {
+      // A second unload, requested while one is queued or after it, does nothing (§18.3).
       if (unloaded) return;
       unloaded = true;
-      // §4.3: requested inside an operation, the whole unload is carried out when the outermost one
-      // completes, in order with the destructions requested before it.
-      // Spec gap: §4.3 defers each destruction; §18.3 does not say an unload is deferred as one
-      // request. It is, so its cleanups stay one after another in creation order.
+      // §4.3, §18.3: requested inside an operation, the whole unload is one request, carried out when
+      // the outermost one completes, in order with the destructions requested before and after it.
       group.requestDestruction(unloadNow);
     },
     controller(id) {

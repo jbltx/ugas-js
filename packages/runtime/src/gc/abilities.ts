@@ -430,11 +430,11 @@ export class AbilitySystem {
       if (cost.durationPolicy !== 'Instant')
         refuse(`Cost ${JSON.stringify(def.cost)} must be Instant, not ${JSON.stringify(cost.durationPolicy)}`);
     }
-    // Spec gap: Cost and Cooldown are applied to the owner (§8.4), and the spec does not say what an
-    // `Area` (§17.3) on either means. This runtime does not grant such an ability.
+    // A Cost and a Cooldown effect are applied to the owner, so one that declares an `Area` is an
+    // authoring error of the same kind: the ability is not granted (§8.3, §17.3).
     for (const [role, name] of [['Cost', def.cost], ['Cooldown', def.cooldown]] as const)
       if (name !== undefined && shape(role, name).area)
-        throw new UgasError('not-implemented', `ability ${JSON.stringify(def.name)} cannot be granted: ${role} ${JSON.stringify(name)} has an Area, which this runtime does not apply as a ${role} (§8.4, §17.3)`);
+        refuse(`${role} ${JSON.stringify(name)} must not declare an Area: it is applied to the owner (§17.3)`);
   }
 
   /**

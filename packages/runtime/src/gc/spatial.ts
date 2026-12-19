@@ -78,9 +78,9 @@ export function overlapCone(querying: GameplayController, apex: Vec3, direction:
 }
 
 /**
- * The forward direction of an orientation (§17.1): the quaternion [x, y, z, w] applied to +Z.
- * Spec gap: the spec leaves the frame to the engine and names no forward axis; this runtime takes +Z, the axis §11.5's
- * `Forward` composite slot drives. An absent orientation is the identity.
+ * The facing of an orientation (§17.1): the vector [0, 0, 1] rotated by the quaternion [x, y, z, w]
+ * (`q v q*`). With no orientation it is [0, 0, 1]. A GC with no anchor has no facing: a caller
+ * checks the anchor first.
  */
 export function forwardOf(q: readonly [number, number, number, number] | undefined): Vec3 {
   if (!q) return [0, 0, 1];

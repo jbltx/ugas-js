@@ -245,6 +245,73 @@ function checkSeeds(s: CoreScenario): void {
   });
 }
 
+const OUTCOMES = new Set(['applied', 'merged', 'queued', 'rejected']);
+const isVec3 = (v: unknown): v is Position => Array.isArray(v) && v.length === 3 && v.every((n) => typeof n === 'number' && Number.isFinite(n));
+
+/**
+ * The area entries and the unload entry (README, "Engine parts"): an `origin` is a point given to
+ * an `apply` of an effect that declares `Area`; an area entry has no `remove_at`; an `application`
+ * check is `made`, with its `targets`, only for an area entry, and `applied`, `merged` or `queued`
+ * only for an entry whose effect has no `Area`. A placement's `Rotation` is a quaternion
+ * `[x, y, z, w]` beside a `Position`, in a scenario with no `save`. An `unload` names the
+ * scenario's scene and carries only `at`, `id` and `comment`; a second one needs a `restore` or a
+ * `load` between the two, and after one, until the next `restore` or `load`, no entry moves or
+ * triggers a placement's instance and none saves. `areaEffects`: the names of the effects that
+ * declare `Area`.
+ */
+function checkAreaAndUnload(s: CoreScenario, scene: Entity | undefined, areaEffects: ReadonlySet<string>): void {
+  const bad = (why: string): never => { throw new ScenarioError('scenario-invalid', `${s.id}: ${why}`); };
+  s.timeline.forEach((e, i) => {
+    const area = e.apply !== undefined && areaEffects.has(e.apply);
+    if (e.origin !== undefined) {
+      if (e.apply === undefined) bad(`timeline[${i}]: an origin belongs to an apply entry`);
+      if (!isVec3(e.origin)) bad(`timeline[${i}]: origin must be three finite numbers`);
+      if (!area) bad(`timeline[${i}]: an origin needs an effect that declares Area`);
+    }
+    if (area && e.remove_at !== undefined) bad(`timeline[${i}]: an apply of an effect with Area has no remove_at (there is no one instance to remove)`);
+  });
+  for (const x of s.expect) {
+    if (x.check !== 'application') continue;
+    const entry = s.timeline.find((e) => e.id === x.id);
+    const area = entry?.apply !== undefined && areaEffects.has(entry.apply);
+    if (x.outcome === 'made') {
+      if (!area) bad(`application check ${JSON.stringify(x.id)}: made names an apply of an effect with Area`);
+      if (!Array.isArray(x.targets) || !x.targets.every((t) => typeof t?.controller === 'string' && OUTCOMES.has(t?.outcome)))
+        bad(`application check ${JSON.stringify(x.id)}: made needs targets, each a controller and an outcome`);
+    } else {
+      if (x.targets !== undefined) bad(`application check ${JSON.stringify(x.id)}: targets are written with made only`);
+      if (area && x.outcome !== 'rejected') bad(`application check ${JSON.stringify(x.id)}: an area entry is made or rejected`);
+    }
+  }
+  const placements = (scene?.Placements ?? []) as Entity[];
+  for (const p of placements) {
+    if (p?.Rotation === undefined) continue;
+    const q: unknown = p.Rotation;
+    if (!Array.isArray(q) || q.length !== 4 || !q.every((n) => typeof n === 'number' && Number.isFinite(n)))
+      bad(`placement ${JSON.stringify(p.InstanceId)}: Rotation must be four finite numbers [x, y, z, w]`);
+    if (p.Position === undefined) bad(`placement ${JSON.stringify(p.InstanceId)}: a Rotation needs a Position`);
+    if (s.timeline.some((e) => e.save !== undefined)) bad('a scenario with a placement Rotation has no save');
+  }
+  const placed = new Set(placements.flatMap((p, k) => (p?.Enabled === false ? [] : [p?.InstanceId ?? `${p?.Controller}#${k}`])));
+  let unloaded = false;
+  for (const [i, e] of s.timeline.entries()) {
+    if (e.restore !== undefined || e.load !== undefined) unloaded = false;
+    if (e.unload !== undefined) {
+      if (!scene) bad(`timeline[${i}]: an unload entry needs a scene`);
+      if (e.unload !== scene!.Name) bad(`timeline[${i}]: unload names ${JSON.stringify(e.unload)}, not the scenario's scene`);
+      const extra = Object.keys(e).filter((k) => !['at', 'id', 'comment', 'unload'].includes(k));
+      if (extra.length) bad(`timeline[${i}]: an unload entry has only at, id and comment, got ${extra.join(', ')}`);
+      if (unloaded) bad(`timeline[${i}]: a second unload needs a restore or a load between the two`);
+      unloaded = true;
+      continue;
+    }
+    if (!unloaded) continue;
+    if ((e.move !== undefined && placed.has(e.move)) || (e.trigger !== undefined && placed.has(e.controller!)))
+      bad(`timeline[${i}]: after an unload, no move or trigger of a placement's instance`);
+    if (e.save !== undefined) bad(`timeline[${i}]: after an unload, no save (a world capture is refused then)`);
+  }
+}
+
 export function unsupportedPart(s: CoreScenario): string | undefined {
   return !s.pack && !inlineAbilities(s) && s.timeline.some((e) => e.activate !== undefined || e.trigger !== undefined)
     ? 'an ability activation in an inline world without abilities (it has no ability entities)' : undefined;
@@ -396,6 +463,9 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
   // A scene, and whether the scenario asserts that it is refused (a `scene` check stands alone).
   const sceneSpec = sceneOf(s, options.game);
   const refusalChecked = s.expect.some((e) => e.check === 'scene');
+  const areaEffects = new Set<string>(((s.world?.effects ?? []) as Entity[]).filter((x) => x?.Area !== undefined).map((x) => x.Name)
+    .concat(s.pack && options.game ? Object.values(options.game.byType.gameplay_effect ?? {}).filter((x) => x?.Area !== undefined).map((x) => x.Name) : []));
+  checkAreaAndUnload(s, sceneSpec?.scene, areaEffects);
   if (refusalChecked && !sceneSpec) throw new ScenarioError('scenario-invalid', `${s.id}: a scene check needs a scene`);
   // An inline world's curves are shared by all its controllers (§9.4.2), and so are a pack's
   // `curve` entities ("pack": a pack scenario reads the pack's curves).
@@ -426,12 +496,13 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
     const sceneSeeds = new Map(((sceneSpec.scene.Placements ?? []) as Entity[])
       .map((p) => [p.InstanceId as string, seedOf.get(p.Controller as string)] as const)
       .filter((x): x is readonly [string, string] => x[1] !== undefined));
+    const open = () => createWorld(sceneSpec.game, undefined, {
+      scene: sceneSpec.scene, group, seeds: (id) => sceneSeeds.get(id) ?? createdSeeds.get(id),
+      // While the scene loads, its placements are the group's members in order; then the world's.
+      onRegion: (r) => { recorder?.region(world ? world.controller(r.instance) : group.controllers[ids.indexOf(r.instance)]!, r.event, r.region); },
+    });
     try {
-      world = createWorld(sceneSpec.game, undefined, {
-        scene: sceneSpec.scene, group, seeds: (id) => sceneSeeds.get(id) ?? createdSeeds.get(id),
-        // While the scene loads, its placements are the group's members in order; then the world's.
-        onRegion: (r) => recorder?.region(world ? world.controller(r.instance) : group.controllers[ids.indexOf(r.instance)]!, r.event, r.region),
-      });
+      world = open();
     } catch (e) {
       if (refusalChecked && e instanceof SceneRefusedError)
         return { observations: s.expect.map(() => ({ loaded: false })), states: [], events: [] };
@@ -459,12 +530,26 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
   const segments = new Map([...gcs].map(([id, gc]) => [id, [{ gc, from: 0, off: 0 }]]));
   /** The offset from each position of the group's event log on. */
   const logOffsets: { from: number; off: number }[] = [{ from: 0, off: 0 }];
+  /**
+   * The `rejected` events of failed area entries (README, "application"): the format records one on
+   * the controller the entry names as target, where the runtime logs none (§17.3 rule 7). Each is
+   * kept with the GC and the length of its event log at the call, so it is listed in place.
+   */
+  const callEvents: { gc: GameplayController; pos: number; at: number; effect: string }[] = [];
   /** Every event of an identity, across the GCs that held it, on scenario time. */
   const eventsOf = (id: string): { at: number; event: string; effect: string }[] => {
     const list = segments.get(id) ?? [];
     return list.flatMap((sg, k) => {
       const next = list.slice(k + 1).find((x) => x.gc === sg.gc);
-      return sg.gc.events.slice(sg.from, next ? next.from : undefined).map((x) => ({ at: x.at + sg.off, event: x.event, effect: x.effect }));
+      const end = next ? next.from : sg.gc.events.length;
+      const extra = callEvents.filter((c) => c.gc === sg.gc && c.pos >= sg.from && c.pos <= end);
+      const out: { at: number; event: string; effect: string }[] = [];
+      for (let n = sg.from; n <= end; n++) {
+        for (const c of extra) if (c.pos === n) out.push({ at: c.at, event: 'rejected', effect: c.effect });
+        const x = sg.gc.events[n];
+        if (n < end && x) out.push({ at: x.at + sg.off, event: x.event, effect: x.effect });
+      }
+      return out;
     });
   };
   const several = !sceneSpec && gcs.size > 1;
@@ -534,8 +619,11 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
   const worldLoads = sceneSpec ? s.timeline.filter((e) => e.restore !== undefined || e.load !== undefined).map((e) => e.at) : [];
   const gone = (id: string | undefined, at: number) => (destroyedAt.get(id ?? ONLY) ?? []).some((d) =>
     (at > d || sameInstant(at, d)) && !worldLoads.some((l) => (l > d || sameInstant(l, d)) && l < at && !sameInstant(l, at)));
+  // An unload destroys every placement's instance (README, "Unloading a scene").
+  for (const e of s.timeline) if (e.unload !== undefined)
+    for (const id of placementIds(sceneSpec!.scene)) destroyedAt.set(id, [...(destroyedAt.get(id) ?? []), e.at]);
   for (const e of s.timeline) {
-    if (e.destroy !== undefined) continue;
+    if (e.destroy !== undefined || e.unload !== undefined) continue;
     if ((e.move !== undefined && gone(e.move, e.at)) || (e.trigger !== undefined && gone(e.controller, e.at)))
       throw new ScenarioError('scenario-invalid', `${s.id}: a move or a trigger names a destroyed controller`);
     for (const id of [e.controller, e.target, e.source]) if (id !== undefined) named(id);
@@ -730,6 +818,8 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
       const seed = typeof i?.Controller === 'string' ? seedOf.get(i.Controller) : undefined;
       if (typeof i?.InstanceId === 'string' && seed !== undefined) createdSeeds.set(i.InstanceId, seed);
     }
+    // After an unload this is an ordinary world load into the same world: it brings the scene back
+    // inside the call (§18.3, §14.6 rule 5).
     world!.load(worldDocument(sceneSpec!, doc, 'in'));
     off = t - (doc as WorldSave).Time;
     logOffsets.push({ from: group.events.length, off });
@@ -857,6 +947,24 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
         if (wantAfter.has(i)) after.set(i, snapAll());
         return;
       }
+      if (e.unload !== undefined) {
+        // The title's unload, from outside any operation: carried out at once, inside the call
+        // (§18.3). Each instance it destroyed has its `destroyed` event, in creation order, then the
+        // world has its `unloaded` event.
+        // The trace follows the runtime's order (§18.3): each placement's cleanup and its `destroyed`
+        // event, in creation order, then the exits of the controllers that stay, then `unloaded`.
+        // A destroyed instance leaves the world at its step 5, which tells the world's listeners.
+        const alive = [...gcs.values()].filter((gc) => !gc.destroyed);
+        const told = new Set<GameplayController>();
+        const off = world!.subscribe(() => {
+          for (const gc of alive) if (gc.destroyed && !told.has(gc)) { told.add(gc); recorder?.destroyed(gc, t, i); }
+        });
+        try { world!.unload(); } finally { off(); }
+        recorder?.markAll(i, mark);
+        recorder?.unloaded(t, i);
+        if (wantAfter.has(i)) after.set(i, snapAll());
+        return;
+      }
       if (e.evaluate !== undefined) {
         world!.evaluateRegions();
         recorder?.markAll(i, mark);
@@ -918,14 +1026,19 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
         }
       } else {
         const target = gcOf(e.target);
-        results.set(i, target.applyEffect(e.apply!, { source: e.source === undefined ? target : gcOf(e.source), ...(e.level !== undefined && { level: e.level }) }));
+        const pos = target.events.length;
+        results.set(i, target.applyEffect(e.apply!, { source: e.source === undefined ? target : gcOf(e.source),
+          ...(e.level !== undefined && { level: e.level }), ...(e.origin !== undefined && { worldOrigin: e.origin }) }));
+        const r = results.get(i)!;
+        if (r.targets !== undefined && r.outcome === 'rejected') callEvents.push({ gc: target, pos, at: t, effect: e.apply! });
       }
       // A failed entry is one `rejected` step of the run (README, "Run traces"), whatever the reason:
       // written here when the runtime logged none (a destroyed controller, no grant of the ability).
       if (e.activate !== undefined) {
         if (!activations.get(i)!.activated) recorder?.rejected(gcOf(e.controller), t, mark, { ability: e.activate });
       } else if (results.get(i)!.outcome === 'rejected') recorder?.rejected(gcOf(e.target), t, mark, { effect: e.apply! });
-      recorder?.markTimeline(i, mark, e.activate !== undefined ? 'ability' : 'effect');
+      if (e.apply !== undefined && results.get(i)!.targets !== undefined) recorder?.markArea(i, mark, e.apply);
+      else recorder?.markTimeline(i, mark, e.activate !== undefined ? 'ability' : 'effect');
       if (wantAfter.has(i)) after.set(i, snapAll());
     });
     s.timeline.forEach((e, i) => {
@@ -1074,7 +1187,15 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
       case 'application': {
         const r = results.get(indexOf(e.id));
         if (!r) throw new Error(`${s.id}: timeline entry ${JSON.stringify(e.id)} was never applied`);
-        return { outcome: r.outcome };
+        // An area application (§17.3) the runtime reports `applied` once its query ran: `made`, with
+        // each target's controller and outcome in order. A failed one is `rejected` with no targets.
+        if (r.targets === undefined || r.outcome === 'rejected') return { outcome: r.outcome };
+        return { outcome: 'made', targets: r.targets.map((x) => {
+          // A target shown as another controller's prediction overlay (§13.8.4) has no outcome of
+          // its own; the format has no prediction, so a scenario cannot reach one.
+          if (!x.result) throw new Error(`${s.id}: timeline entry ${JSON.stringify(e.id)} has a target shown as a prediction overlay`);
+          return { controller: idOf.get(x.target)!, outcome: x.result.outcome };
+        }) };
       }
       case 'events':
         gcOf(e.controller);
@@ -1243,6 +1364,26 @@ function traceRecorder(group: ControllerGroup, scene: SceneSpec | undefined, wit
     destroyed(gc: GameplayController, at: number, i: number) {
       members.delete(gc);
       push(gc, { at, event: 'destroyed', timeline: i });
+    },
+    /** An `unload` entry's last event, of the world: no controller is in a region now. */
+    unloaded(at: number, i: number) {
+      members.clear();
+      push(undefined, { at, event: 'unloaded', timeline: i });
+    },
+    /**
+     * Timeline entry `i` is an area application: every target's own outcome event since `from`
+     * (`applied`, `merged`, `queued`, `rejected`), in target order, and an execution on application
+     * right after an `applied`.
+     */
+    markArea(i: number, from: number, effect: string) {
+      const made = events.slice(from);
+      made.forEach((r, k) => {
+        if (r.event.effect !== effect) return;
+        if (['applied', 'merged', 'queued', 'rejected'].includes(r.event.event)) r.event.timeline = i;
+        const prev = made[k - 1];
+        if (r.event.event === 'executed' && prev?.event.event === 'applied' && prev.gc === r.gc &&
+          prev.event.effect === effect && prev.event.at === r.event.at) r.event.timeline = i;
+      });
     },
     /** A `move` entry's event, with the new position in its state. */
     moved(gc: GameplayController, at: number, i: number) {

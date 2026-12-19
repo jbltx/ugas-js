@@ -56,6 +56,17 @@ export interface CoreScenario {
     /** With `apply`: the application's `Level` (§9.9), 1 when absent. */
     level?: number;
     /**
+     * With `apply` of an effect that declares `Area`: the `EffectContext.WorldOrigin` the
+     * application supplies (§9.9, §17.3 rule 3). Absent: none is supplied.
+     */
+    origin?: [number, number, number];
+    /**
+     * The title unloads the scene of this `Name` now (§18.3), from outside any operation. The ids of
+     * the instances it destroyed may still be named: checks read their final state, and an `apply`
+     * or `activate` naming one is rejected.
+     */
+    unload?: string;
+    /**
      * A save of the controller as a §14 snapshot of this name, or a restore of the snapshot of this
      * name, at the end of the instant (series S). In a scene scenario a world save (§14.6); with
      * several controllers and no scene, with `controller`, a snapshot of that controller alone.
@@ -120,7 +131,11 @@ export type CoreExpectation =
       tags?: Record<string, number>; all_tags?: Record<string, number> }
   /** `report: true` in place of `count`: the count is observed and asserted by nothing here (the advance pass). */
   | { check: 'executions'; controller?: string; effect: string; count?: number; until?: number; report?: true }
-  | { check: 'application'; id: string; outcome: Outcome }
+  /**
+   * An `apply` entry of an effect with `Area` is an area application (§17.3): `made` with its
+   * `targets` in order and what each target's application did, or `rejected` when it failed.
+   */
+  | { check: 'application'; id: string; outcome: Outcome | 'made'; targets?: AreaTargetOutcome[] }
   | { check: 'events'; controller?: string; effect: string; sequence: { event: string; at: number }[] }
   | { check: 'affordable'; controller?: string; at: number; cost: string; affordable: boolean }
   | { check: 'activation'; id: string; outcome: ActivationOutcome }
@@ -186,6 +201,9 @@ export type ActivationOutcome = 'activated' | 'rejected';
 
 export type Outcome = 'applied' | 'merged' | 'queued' | 'rejected';
 
+/** One target of an area application as an `application` check lists it (§17.3 rules 5 and 7). */
+export interface AreaTargetOutcome { controller: string; outcome: Outcome }
+
 /** One observation per `expect` entry, carrying the asserted keys (the spec's `--results` shape). */
 export interface CoreObservation {
   current?: Record<string, number>;
@@ -193,7 +211,9 @@ export interface CoreObservation {
   tags?: Record<string, number>;
   all_tags?: Record<string, number>;
   count?: number;
-  outcome?: Outcome | ActivationOutcome | LoadOutcome | AdvanceOutcome;
+  outcome?: Outcome | 'made' | ActivationOutcome | LoadOutcome | AdvanceOutcome;
+  /** `application` of an area application that was made: its targets in order. */
+  targets?: AreaTargetOutcome[];
   /** `advance`: whether the advanced document's `LastGrantHandle` is above its source's. */
   issues_grant_handles?: boolean;
   /** `missed`: the list an advance returned. */

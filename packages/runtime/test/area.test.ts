@@ -1,7 +1,9 @@
 // An effect's `Area` (§17.3 "Area application"): one §17.2 query at application, then one ordinary
 // application to each target, in distance then creation order.
 import { describe, expect, test } from 'vitest';
-import { errorCode } from '../src/errors.ts';
+import { errorCode, SceneRefusedError } from '../src/errors.ts';
+import { createWorld } from '../src/world.ts';
+import { arenaFiles } from './helpers.ts';
 import { ControllerGroup, GameplayController, type Vec3 } from '../src/gc/controller.ts';
 import { normalizeEffect } from '../src/gc/effects.ts';
 import type { ExecutionCalculation } from '../src/gc/executions.ts';
@@ -86,19 +88,20 @@ describe('area application (§17.3)', () => {
     expect(weak!.applyEffect('Blast')).toEqual({ outcome: 'rejected', handle: null, targets: [] });
   });
 
-  test('rule 3: WorldOrigin, else the GC applied to, else the instigator; none fails', () => {
+  test('rule 3: WorldOrigin, else the GC applied to; never the instigator; none fails', () => {
     const { gcs: [me, near, far, ghost] } = world([hit({ Shape: 'Sphere', Radius: 1.5, Affiliation: 'Any' })],
       [{ pos: [0, 0, 0] }, { pos: [1, 0, 0] }, { pos: [10, 0, 0] }, {}]);
     // (a) WorldOrigin
     expect(near!.applyEffect('Blast', { source: me!, worldOrigin: [10, 0, 1] }).targets!.map((t) => t.target)).toEqual([far]);
     // (b) the GC it was applied to
     expect(far!.applyEffect('Blast', { source: me! }).targets!.map((t) => t.target)).toEqual([far]);
-    // (c) the instigator's anchor, when the GC applied to has none
-    expect(ghost!.applyEffect('Blast', { source: me! }).targets!.map((t) => t.target)).toEqual([me, near]);
-    // None: an ordinary rejected result, nothing changes.
+    // The GC applied to has no anchor: the instigator's does not stand in, and nothing changes.
     const before = healths([me!, near!, far!, ghost!]);
+    expect(ghost!.applyEffect('Blast', { source: me! })).toEqual({ outcome: 'rejected', handle: null, targets: [] });
     expect(ghost!.applyEffect('Blast')).toEqual({ outcome: 'rejected', handle: null, targets: [] });
     expect(healths([me!, near!, far!, ghost!])).toEqual(before);
+    // A WorldOrigin still serves when the GC applied to has no anchor.
+    expect(ghost!.applyEffect('Blast', { source: me!, worldOrigin: [1, 0, 0] }).targets!.map((t) => t.target)).toEqual([near, me]);
   });
 
   test.each([
@@ -141,6 +144,36 @@ describe('area application (§17.3)', () => {
     const s = Math.SQRT1_2;
     const turned = world(effects, [{ pos: [0, 0, 0], rot: [0, s, 0, s] }, ...spots]);
     expect(turned.gcs[0]!.applyEffect('Blast').targets!.map((t) => turned.gcs.indexOf(t.target))).toEqual([3]);
+  });
+
+  test('a Cone whose instigator has no anchor is not made, whatever the origin (§17.1)', () => {
+    const { gcs: [ghost, a, b] } = world([hit({ Shape: 'Cone', Radius: 5, HalfAngleDeg: 45, Affiliation: 'Any' })], [{}, { pos: [0, 0, 0] }, { pos: [0, 0, 1] }]);
+    expect(a!.applyEffect('Blast', { source: ghost! })).toEqual({ outcome: 'rejected', handle: null, targets: [] });
+    expect(a!.applyEffect('Blast', { source: ghost!, worldOrigin: [0, 0, 0] })).toEqual({ outcome: 'rejected', handle: null, targets: [] });
+    expect(healths([ghost!, a!, b!])).toEqual([100, 100, 100]);
+  });
+
+  test('made to a GC whose cleanup has begun: a query at its anchor, which is no target (§4.3, §17.3)', () => {
+    const { gcs: [me, dying, a, far] } = world([hit({ Shape: 'Sphere', Radius: 2, Affiliation: 'Any' })],
+      [{ pos: [0, 0, 5] }, { pos: [0, 0, 0] }, { pos: [1, 0, 0] }, { pos: [9, 0, 0] }]);
+    const seen: { targets: (GameplayController | undefined)[]; one: string }[] = [];
+    // A handler of the dying GC's cleanup, made by its attacker: the blast at its death.
+    dying!.group.observer = {
+      created: () => {},
+      effect: (gc, e) => {
+        if (gc !== dying || e.event !== 'removed' || seen.length) return;
+        const r = dying!.applyEffect('Blast', { source: me! });
+        const one = dying!.applyEffect({ ...normalizeEffect(hit({ Shape: 'Sphere', Radius: 2 })), area: undefined }, { source: me! });
+        seen.push({ targets: r.targets!.map((t) => t.target), one: one.outcome });
+      },
+      ability: () => {},
+    };
+    dying!.applyEffect({ ...normalizeEffect({ Name: 'Mark', DurationPolicy: 'Infinite' }) });
+    dying!.destroy();
+    expect(seen).toEqual([{ targets: [a], one: 'rejected' }]);
+    expect(healths([me!, dying!, a!, far!])).toEqual([100, 100, 90, 100]);
+    // Once it is destroyed it has no anchor: the area application is not made.
+    expect(dying!.applyEffect('Blast', { source: me! })).toEqual({ outcome: 'rejected', handle: null });
   });
 
   test('rule 6: each target obeys the execution policy and the §9.1 tests on its own', () => {
@@ -195,7 +228,11 @@ describe('area application (§17.3)', () => {
     // ApplyEffectToTarget: the origin is the target's anchor; affiliation stays relative to the instigator.
     expect(me.tryActivateAbility(me.grantAbility('Smite'), b).activated).toBe(true);
     expect(healths([me, a, b])).toEqual([100, 90, 90]);
+    // An authoring error, refused and reported as a Cost that is not Instant (§8.3), not a limit of the runtime.
     expect(me.grantAbility('Bad')).toBeNull();
+    const refused = me.refusedGrants().find((r) => r.ability === 'Bad')!;
+    expect(refused.code).toBe('data-refused');
+    expect(refused.reason).toMatch(/must not declare an Area/);
   });
 
   test('under prediction an application to another controller is an overlay and draws its seed', () => {
@@ -228,9 +265,47 @@ describe('area application (§17.3)', () => {
     expect(other.gcs[1]!.activeEffects()).toEqual([]);
   });
 
-  test('a region-style application with no instigator fails', () => {
+  test('under prediction a non-predictable calculation on another target reaches the late-find hook before anything is drawn or shown (§9.5 rule 4)', () => {
+    const secret: ExecutionCalculation = { predictable: false, execute: () => [] };
+    const group = new ControllerGroup({ calculations: { Secret: secret } });
+    const effects = [hit({ Shape: 'Sphere', Radius: 10 }, { Modifiers: [], Executions: [{ CalculatorClass: 'Secret' }] })];
+    const me = new GameplayController({ group, effects, anchor: [0, 0, 0], attributes: [{ Name: 'Health', BaseValue: 100 }] });
+    const other = new GameplayController({ group, effects, anchor: [1, 0, 0], attributes: [{ Name: 'Health', BaseValue: 100 }] });
+    const shown: GameplayController[] = [];
+    const found: (number | undefined)[] = [];
+    me.speculation = { overlay: (_n, t) => { shown.push(t); }, nonPredictable: (_d, attempt) => { found.push(attempt); throw new Error('unwound'); } };
+    const stream = new DeterministicRng('5', 0);
+    expect(() => me.applyEffect('Blast', { activation: { stream, attempt: 7 } })).toThrow('unwound');
+    expect(found).toEqual([7]);
+    expect(shown).toEqual([]);
+    expect(stream.save().draws).toBe(0);
+    // The single-target path of a task (applyToOther) reaches it too; with no hook it is refused.
+    const single = normalizeEffect({ Name: 'Peek', DurationPolicy: 'Instant', Executions: [{ CalculatorClass: 'Secret' }] });
+    expect(() => me.applyToOther(other, single, 1, 8, undefined, stream)).toThrow('unwound');
+    expect(found).toEqual([7, 8]);
+    me.speculation = { overlay: (_n, t) => { shown.push(t); } };
+    expect(errorCode((() => { try { me.applyToOther(other, single, 1, 9, undefined, stream); } catch (e) { return e; } })())).toBe('not-implemented');
+    expect(shown).toEqual([]);
+    expect(stream.save().draws).toBe(0);
+    expect(other.baseValue('Health')).toBe(100);
+  });
+
+  test('a host application with no instigator fails (a region cannot make one: its scene is refused)', () => {
     const { gcs: [me] } = world([hit({ Shape: 'Sphere', Radius: 10 })], [{ pos: [0, 0, 0] }, { pos: [1, 0, 0] }]);
     expect(me!.applyEffect('Blast', { source: null })).toEqual({ outcome: 'rejected', handle: null, targets: [] });
+  });
+});
+
+describe('a region cannot make an area application (§17.4, §18.2)', () => {
+  test('a region whose AppliedEffects names an effect with an Area: the scene is not loaded', () => {
+    const game = loadGame(arenaFiles()).game;
+    const scene = structuredClone(game.byType.scene!.Arena!);
+    const withArea = { ...game, byType: { ...game.byType, gameplay_effect: { ...game.byType.gameplay_effect, Blast: hit({ Shape: 'Sphere', Radius: 1 }) } } };
+    scene.Regions[0].AppliedEffects = ['Blast'];
+    expect(() => createWorld(withArea, undefined, { scene })).toThrow(SceneRefusedError);
+    // The same region without it loads.
+    scene.Regions[0].AppliedEffects = [];
+    expect(createWorld(withArea, undefined, { scene }).instanceIds.length).toBeGreaterThan(0);
   });
 });
 

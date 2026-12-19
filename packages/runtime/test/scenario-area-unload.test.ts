@@ -1,0 +1,212 @@
+// The scenario driver's area entries and `unload` entry: `Area` on an inline effect, `origin` on an
+// `apply` entry, `Rotation` on an inline placement, the `made` outcome of an `application` check
+// with its `targets`, and the `unload` entry with its `unloaded` trace event (§17.3, §18.3).
+import { describe, expect, test } from 'vitest';
+import { compareCore } from '../src/scenario/compare.ts';
+import { playCoreScenario, type Play } from '../src/scenario/driver.ts';
+import { ScenarioError, type CoreScenario } from '../src/scenario/types.ts';
+
+const play = (s: CoreScenario): Play => {
+  const p = playCoreScenario(s, { trace: true });
+  if (typeof p === 'symbol') throw new Error('unsupported');
+  return p;
+};
+const scenario = (x: Record<string, unknown>) => ({ series: 'E', title: '', spec: ['17.3'], duration: 3, ...x }) as unknown as CoreScenario;
+const configurations = [
+  { name: 'Mage', attributes: [{ Name: 'Health', BaseValue: 100 }], team: 'blue' },
+  { name: 'Grunt', attributes: [{ Name: 'Health', BaseValue: 100 }], team: 'red' },
+];
+const blast = (area: Record<string, unknown> = { Shape: 'Sphere', Radius: 4, Affiliation: 'Hostile' }) => ({
+  Name: 'Blast', DurationPolicy: 'Instant', Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -10 }],
+  ApplicationBlockedTags: ['State.Shielded'], Area: area,
+});
+const hit = { Name: 'Hit', DurationPolicy: 'Instant', Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -10 }] };
+const field = (placements: Record<string, unknown>[], extra: Record<string, unknown> = {}) => ({
+  configurations, effects: [blast(), hit],
+  scene: { Name: 'Field', Placements: [{ Controller: 'Mage', InstanceId: 'caster', Position: [0, 0, 0] }, ...placements], ...extra },
+});
+const invalid = (s: CoreScenario) => {
+  try { play(s); } catch (e) { return e instanceof ScenarioError ? e.code : e; }
+  return 'played';
+};
+
+describe('scenario area entries', () => {
+  test('an area apply is made, with each target in order and its outcome', () => {
+    const s = scenario({
+      id: 'A01',
+      world: field([
+        { Controller: 'Grunt', InstanceId: 'far', Position: [3, 0, 0] },
+        { Controller: 'Grunt', InstanceId: 'near', Position: [1, 0, 0], StartupTags: ['State.Shielded'] },
+        { Controller: 'Grunt', InstanceId: 'out', Position: [9, 0, 0] },
+      ]),
+      timeline: [{ id: 'b', at: 1, apply: 'Blast', source: 'caster', target: 'caster' }],
+      expect: [
+        { check: 'application', id: 'b', outcome: 'made', targets: [{ controller: 'near', outcome: 'rejected' }, { controller: 'far', outcome: 'applied' }] },
+        { check: 'state', controller: 'far', at: 2, current: { Health: 90 } },
+        { check: 'events', controller: 'caster', effect: 'Blast', sequence: [] },
+      ],
+    });
+    const p = play(s);
+    expect(compareCore(s, p.observations)).toEqual([]);
+    expect(p.observations[0]).toEqual({ outcome: 'made', targets: [{ controller: 'near', outcome: 'rejected' }, { controller: 'far', outcome: 'applied' }] });
+    // Each target's own event carries the entry's timeline, in target order.
+    expect(p.trace!.events.filter((e) => e.effect === 'Blast').map((e) => [e.event, e.controller, e.timeline]))
+      .toEqual([['rejected', 'near', 0], ['applied', 'far', 0]]);
+    // A wrong target list is a difference.
+    const wrong = scenario({ ...s, expect: [{ check: 'application', id: 'b', outcome: 'made', targets: [{ controller: 'far', outcome: 'applied' }] }] });
+    expect(compareCore(wrong, play(wrong).observations)).toHaveLength(1);
+  });
+
+  test('an area apply that fails is rejected, with one rejected event on its target', () => {
+    const s = scenario({
+      id: 'A02',
+      world: field([{ Controller: 'Grunt', InstanceId: 'ghost' }]),
+      timeline: [{ id: 'b', at: 1, apply: 'Blast', target: 'ghost' }],
+      expect: [
+        { check: 'application', id: 'b', outcome: 'rejected' },
+        { check: 'events', controller: 'ghost', effect: 'Blast', sequence: [{ event: 'rejected', at: 1 }] },
+      ],
+    });
+    const p = play(s);
+    expect(compareCore(s, p.observations)).toEqual([]);
+    expect(p.observations[0]).toEqual({ outcome: 'rejected' });
+  });
+
+  test('an origin is the application\'s WorldOrigin', () => {
+    const s = scenario({
+      id: 'A03',
+      world: field([{ Controller: 'Grunt', InstanceId: 'g', Position: [10, 0, 0] }]),
+      timeline: [{ id: 'b', at: 1, apply: 'Blast', source: 'caster', target: 'caster', origin: [9, 0, 0] }],
+      expect: [{ check: 'application', id: 'b', outcome: 'made', targets: [{ controller: 'g', outcome: 'applied' }] }],
+    });
+    expect(compareCore(s, play(s).observations)).toEqual([]);
+  });
+
+  test('a placement Rotation is the anchor\'s orientation: a Cone points along it', () => {
+    const s = scenario({
+      id: 'A04',
+      world: { ...field([
+        { Controller: 'Grunt', InstanceId: 'front', Position: [0, 0, 5] },
+        { Controller: 'Grunt', InstanceId: 'back', Position: [0, 0, -5] },
+      ]), effects: [blast({ Shape: 'Cone', Radius: 10, HalfAngleDeg: 45, Affiliation: 'Hostile' })] },
+      timeline: [{ id: 'b', at: 1, apply: 'Blast', target: 'caster' }],
+      expect: [{ check: 'application', id: 'b', outcome: 'made', targets: [{ controller: 'back', outcome: 'applied' }] }],
+    });
+    // Turned half a turn about Y: it faces [0, 0, -1].
+    (s.world!.scene!.Placements as Record<string, unknown>[])[0]!.Rotation = [0, 1, 0, 0];
+    expect(compareCore(s, play(s).observations)).toEqual([]);
+  });
+
+  test('malformed area entries are scenario-invalid', () => {
+    const base = { world: field([{ Controller: 'Grunt', InstanceId: 'g', Position: [1, 0, 0] }]) };
+    const apply = { id: 'b', at: 1, apply: 'Blast', target: 'caster' };
+    const cases: Record<string, unknown>[] = [
+      { timeline: [{ ...apply, origin: [1, 0] }], expect: [] },
+      { timeline: [{ ...apply, apply: 'Hit', origin: [1, 0, 0] }], expect: [] },
+      { timeline: [{ at: 1, move: 'g', to: [0, 0, 0], origin: [1, 0, 0] }], expect: [] },
+      { timeline: [{ ...apply, remove_at: 2 }], expect: [] },
+      { timeline: [apply], expect: [{ check: 'application', id: 'b', outcome: 'applied' }] },
+      { timeline: [apply], expect: [{ check: 'application', id: 'b', outcome: 'made' }] },
+      { timeline: [{ ...apply, apply: 'Hit' }], expect: [{ check: 'application', id: 'b', outcome: 'made', targets: [] }] },
+      { timeline: [apply], expect: [{ check: 'application', id: 'b', outcome: 'rejected', targets: [] }] },
+      { timeline: [apply], expect: [{ check: 'application', id: 'b', outcome: 'made', targets: [{ controller: 'g', outcome: 'made' }] }] },
+    ];
+    for (const [k, c] of cases.entries()) expect(invalid(scenario({ id: `A05-${k}`, ...base, ...c })), `case ${k}`).toBe('scenario-invalid');
+    const rotated = (p: Record<string, unknown>, timeline: unknown[] = []) =>
+      scenario({ id: 'A06', world: field([{ Controller: 'Grunt', InstanceId: 'g', ...p }]), timeline, expect: [] });
+    expect(invalid(rotated({ Rotation: [0, 1, 0, 0] }))).toBe('scenario-invalid');
+    expect(invalid(rotated({ Position: [1, 0, 0], Rotation: [0, 1, 0] }))).toBe('scenario-invalid');
+    expect(invalid(rotated({ Position: [1, 0, 0], Rotation: [0, 1, 0, 0] }, [{ at: 1, save: 'w' }]))).toBe('scenario-invalid');
+    expect(invalid(rotated({ Position: [1, 0, 0], Rotation: [0, 1, 0, 0] }))).toBe('played');
+  });
+});
+
+describe('scenario unload entry', () => {
+  const camp = field([{ Controller: 'Grunt', InstanceId: 'g', Position: [1, 0, 0] }],
+    { Regions: [{ Name: 'Ring', Shape: 'Sphere', Origin: [0, 0, 0], Radius: 5, GrantedTags: ['Zone.Ring'] }] });
+
+  test('unloads the scene: its instances are destroyed, a destroyed id is rejected, and the trace ends with unloaded', () => {
+    const s = scenario({
+      id: 'U01', world: camp, duration: 4,
+      timeline: [
+        { id: 'out', at: 1, unload: 'Field' },
+        { id: 'gone', at: 2, apply: 'Hit', target: 'g' },
+      ],
+      expect: [
+        { check: 'state', controller: 'g', before: 'out', tags: { 'Zone.Ring': 1 } },
+        { check: 'state', controller: 'g', after: 'out', current: { Health: 100 }, tags: { 'Zone.Ring': 0 } },
+        { check: 'application', id: 'gone', outcome: 'rejected' },
+      ],
+    });
+    const p = play(s);
+    expect(compareCore(s, p.observations)).toEqual([]);
+    expect(p.trace!.events.filter((e) => e.at === 1).map((e) => [e.event, e.controller, e.timeline]))
+      .toEqual([['destroyed', 'caster', 0], ['destroyed', 'g', 0], ['unloaded', undefined, 0]]);
+  });
+
+  test('the trace of an unload: the placements destroyed in creation order, then the exits of the one that stays, then unloaded', () => {
+    const soldier = { name: 'Soldier', attributes: [{ Name: 'Health', BaseValue: 100 }, { Name: 'Armor', BaseValue: 0 }] };
+    const entry = (id: string, x: number, controller?: string) => ({
+      InstanceId: id, ...(controller && { Controller: controller }), Position: [x, 0, 0],
+      Snapshot: { Version: 1, OwnerActorID: id, AttributeSets: [{ Name: 'attributes', Attributes: [{ Name: 'Health', BaseValue: 100 }, { Name: 'Armor', BaseValue: 0 }] }], ActiveEffects: [], GrantedAbilities: [] },
+    });
+    const s = scenario({
+      id: 'U03', duration: 4,
+      world: {
+        configurations: [soldier],
+        effects: [{ Name: 'Bless', DurationPolicy: 'Infinite', Modifiers: [{ Attribute: 'Armor', Operation: 'Add', Magnitude: 5 }] }],
+        scene: {
+          Name: 'Camp',
+          Placements: [{ Controller: 'Soldier', InstanceId: 'a', Position: [0, 0, 0] }, { Controller: 'Soldier', InstanceId: 'b', Position: [1, 0, 0] }],
+          Regions: [{ Name: 'Aura', Shape: 'Sphere', Origin: [0, 0, 0], Radius: 5, AppliedEffects: ['Bless'], GrantedTags: ['Zone.Aura'] }],
+        },
+      },
+      timeline: [
+        { id: 'game', at: 1, load: { Version: 1, Scene: 'Camp', Time: 1, Instances: [entry('a', 0), entry('b', 1), entry('summon', 2, 'Soldier')] } },
+        { at: 2, evaluate: 'regions' },
+        { id: 'out', at: 3, unload: 'Camp' },
+      ],
+      expect: [{ check: 'state', controller: 'summon', after: 'out', current: { Armor: 0 }, tags: { 'Zone.Aura': 0 } }],
+    });
+    const p = play(s);
+    expect(compareCore(s, p.observations)).toEqual([]);
+    expect(p.trace!.events.filter((e) => e.at === 3).map((e) => [e.event, e.controller, e.effect ?? e.region]))
+      .toEqual([
+        ['removed', 'a', 'Bless'], ['destroyed', 'a', undefined],
+        ['removed', 'b', 'Bless'], ['destroyed', 'b', undefined],
+        ['removed', 'summon', 'Bless'], ['left', 'summon', 'Aura'],
+        ['unloaded', undefined, undefined],
+      ]);
+  });
+
+  test('a world restore after an unload loads the scene first, then the save', () => {
+    const s = scenario({
+      id: 'U02', world: camp, duration: 4,
+      timeline: [
+        { at: 0, apply: 'Hit', target: 'g' },
+        { at: 1, save: 'w' },
+        { at: 2, unload: 'Field' },
+        { id: 'back', at: 3, restore: 'w' },
+        { id: 'again', at: 4, apply: 'Hit', target: 'g' },
+      ],
+      expect: [
+        { check: 'state', controller: 'g', after: 'back', current: { Health: 90 }, tags: { 'Zone.Ring': 1 } },
+        { check: 'application', id: 'again', outcome: 'applied' },
+      ],
+    });
+    expect(compareCore(s, play(s).observations)).toEqual([]);
+  });
+
+  test('malformed unload entries are scenario-invalid', () => {
+    const cases: Record<string, unknown>[] = [
+      // No scene: an inline world of one controller.
+      { world: { attributes: [{ Name: 'Health', BaseValue: 100 }], effects: [hit] }, timeline: [{ at: 1, unload: 'Field' }] },
+      { world: camp, timeline: [{ at: 1, unload: 'Elsewhere' }] },
+      { world: camp, timeline: [{ at: 1, unload: 'Field', target: 'g' }] },
+      { world: camp, timeline: [{ at: 1, unload: 'Field' }, { at: 2, unload: 'Field' }] },
+      { world: camp, timeline: [{ at: 1, unload: 'Field' }, { at: 2, move: 'g', to: [0, 0, 0] }] },
+      { world: camp, timeline: [{ at: 1, unload: 'Field' }, { at: 2, save: 'w' }] },
+    ];
+    for (const [k, c] of cases.entries()) expect(invalid(scenario({ id: `U03-${k}`, expect: [], ...c })), `case ${k}`).toBe('scenario-invalid');
+  });
+});
