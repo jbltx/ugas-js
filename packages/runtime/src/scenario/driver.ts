@@ -2,7 +2,7 @@
 // entries ask about. Expectations are read only for what to observe (which moment, names, effect,
 // id), never for a value; comparing is compare.ts's job.
 import { SceneRefusedError, UgasError } from '../errors.ts';
-import type { Entity, Game } from '../game.ts';
+import { gameCurves, type Entity, type Game } from '../game.ts';
 import { createWorld, regionTagsEffect, STARTUP_TAGS_EFFECT, type World } from '../world.ts';
 import type { ActivationResult } from '../gc/abilities.ts';
 import type { AttributeDefinition } from '../gc/attributes.ts';
@@ -88,6 +88,11 @@ interface PackEntry extends Omit<PackSpec, 'name'> { id: string; position?: [num
  * world (which has no ability entities).
  */
 export function unsupportedPart(s: CoreScenario): string | undefined {
+  // Saves (§14): the runtime does not capture, restore or load a controller yet.
+  const raw = s as unknown as { timeline: Record<string, unknown>[]; expect: { check: string }[] };
+  if (raw.timeline.some((e) => e.save !== undefined || e.restore !== undefined || e.load !== undefined)
+    || raw.expect.some((e) => e.check === 'saved' || e.check === 'load'))
+    return 'saving, restoring or loading a controller (§14), not implemented';
   return !s.pack && s.timeline.some((e) => e.activate !== undefined)
     ? 'an ability activation in an inline world (it has no ability entities)' : undefined;
 }
@@ -137,7 +142,7 @@ function sceneOf(s: CoreScenario, game: Game | undefined): SceneSpec | undefined
       sets[set] = { Name: set, Attributes: (c.attributes as Entity[]).map(({ BaseValue, ...a }) => ({ ...a, DefaultBaseValue: BaseValue })) };
       configs[c.name] = {
         Name: c.name, AttributeSets: [{ Name: set }], OwnedTags: c.owned_tags ?? [],
-        ActiveEffects: (c.active_effects ?? []).map((e) => ({ EffectClass: e })), ...(c.team !== undefined && { Team: c.team }),
+        StartupEffects: (c.startup_effects ?? []).map((e) => ({ EffectClass: e })), ...(c.team !== undefined && { Team: c.team }),
       };
     }
     const effects = Object.fromEntries(((w.effects ?? []) as Entity[]).map((e) => [e.Name, e]));
@@ -155,7 +160,7 @@ function sceneOf(s: CoreScenario, game: Game | undefined): SceneSpec | undefined
   // The README's runner refuses a pack scene that extends another or has a disabled placement.
   if (scene.Extends !== undefined || (scene.Placements ?? []).some((p: Entity) => p.Enabled === false))
     throw new ScenarioError('scenario-invalid', `${s.id}: scene ${JSON.stringify(scene.Name)} extends another or has a disabled placement`);
-  const curves = Object.values(game.byType.curve ?? {});
+  const curves = gameCurves(game);
   return { game, scene, ...(curves.length && { curves }) };
 }
 
@@ -188,8 +193,10 @@ export function playCoreScenario(s: CoreScenario, options: PlayOptions = {}): Pl
   const sceneSpec = sceneOf(s, options.game);
   const refusalChecked = s.expect.some((e) => e.check === 'scene');
   if (refusalChecked && !sceneSpec) throw new ScenarioError('scenario-invalid', `${s.id}: a scene check needs a scene`);
-  // An inline world's curves are shared by all its controllers (§9.4.2), and so are a pack scene's.
-  const curves = s.world?.curves ?? sceneSpec?.curves;
+  // An inline world's curves are shared by all its controllers (§9.4.2), and so are a pack's
+  // `curve` entities ("pack": a pack scenario reads the pack's curves).
+  const packCurves = options.game && !s.world ? gameCurves(options.game) : [];
+  const curves = s.world?.curves ?? sceneSpec?.curves ?? (packCurves.length ? packCurves : undefined);
   const group = new ControllerGroup(curves ? { curves } : {});
   const recorder = trace ? traceRecorder(group, sceneSpec) : undefined;
   const positions = new Map<string, Position>();

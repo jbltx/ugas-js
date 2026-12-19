@@ -7,8 +7,8 @@ import { loadBaseline, loadCore, loadEngine } from './run.ts';
 
 const baseline = loadBaseline();
 const passing = new Set([...baseline.core, ...baseline.engine]);
-// Engine scenarios that need a part this runtime lacks are left out (none today).
-const scenarios = [...loadCore(), ...loadEngine().filter((s) => runCoreScenario(s) !== UNSUPPORTED)];
+// Scenarios that need a part this runtime lacks are left out (series S, saves).
+const scenarios = [...loadCore(), ...loadEngine()].filter((s) => runCoreScenario(s) !== UNSUPPORTED);
 
 describe.each([['whole', Infinity], ['0.1', 0.1], ['1/60', 1 / 60], ['0.037', 0.037]])('step %s', (_label, step) => {
   test.each(scenarios.map((s) => [s.id, s] as const))('%s', (_id, s) => {

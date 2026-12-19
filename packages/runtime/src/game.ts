@@ -52,3 +52,11 @@ export function loadGame(files: SourceFile[]): { game: Game; issues: Issue[] } {
   issues.push(...checkReferences(entities));
   return { game: { entities, byType }, issues };
 }
+
+/**
+ * The game's `curve` entities, in file then document order (§9.4.2). Two of one `Name` are both
+ * listed, so the curve table refuses the name instead of keeping the last.
+ */
+export function gameCurves(game: Game): Entity[] {
+  return game.entities.filter(({ entity }) => schemaType(entity) === 'curve').map(({ entity }) => entity);
+}

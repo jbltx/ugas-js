@@ -1,4 +1,4 @@
-import type { Entity, Game } from './game.ts';
+import { gameCurves, type Entity, type Game } from './game.ts';
 import { AnchorStore } from './anchors.ts';
 import { SceneRefusedError } from './errors.ts';
 import {
@@ -94,7 +94,7 @@ export interface World extends ViewerPort {
    * changes nothing and says why. Throws only on a bad player or mode.
    */
   remapBinding(action: string, oldInput: string | DeviceInput, newInput: string | DeviceInput, options?: RemapOptions): RemapResult;
-  /** §11.8 `ResetToDefaults`: a player's remaps in `set` are dropped, in every platform's mapping, from the next update. */
+  /** §11.8 `ResetToDefaults`: a player's remaps in `set` are dropped, in every platform's mapping, from the next update. An unknown set changes nothing. */
   resetBindings(set: string, player?: number): void;
   /** §11.8 `SaveMappings`: a player's remaps, as plain data a host can store, each naming its slot by content. */
   getBindingOverrides(player?: number): BindingOverride[];
@@ -195,6 +195,17 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
         refuse(`${where} ("${id}"): AttributeOverrides names attribute "${attr}", which controller "${p.Controller}" does not register`);
       }
     }
+    // §18.2: a StartupEffects entry is `{EffectClass, Level?}`, `Level` an integer of at least 1 (§9.9).
+    const startup: unknown = p.StartupEffects ?? [];
+    if (!Array.isArray(startup)) refuse(`${where} ("${id}"): StartupEffects must be a list`);
+    (startup as unknown[]).forEach((e, i) => {
+      const entry = e as Entity;
+      if (typeof e !== 'object' || e === null || Array.isArray(e) || typeof entry.EffectClass !== 'string')
+        refuse(`${where} ("${id}"): StartupEffects[${i}] is not an {EffectClass, Level} entry`);
+      const level: unknown = entry.Level ?? 1;
+      if (typeof level !== 'number' || !Number.isInteger(level) || level < 1)
+        refuse(`${where} ("${id}"): StartupEffects[${i}].Level must be an integer >= 1 (§9.9)`);
+    });
     // §18.2 rule 7: two enabled placements naming one PlayerIndex are an authoring error.
     if (p.PlayerIndex !== undefined) {
       const other = indexes.get(p.PlayerIndex);
@@ -238,7 +249,10 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
   // 2. Placements, in declaration order, each with its controller and startup state (§18.2). All
   // their controllers share one group: one clock and order of events (§9.3 rule 4), and the
   // candidates of each other's spatial queries (§17.2). Anchors are the poses the world stores.
-  const group = options.group ?? new ControllerGroup();
+  // The game's `curve` entities are the curves a magnitude reads (§9.4.2), unless the caller's
+  // group brings its own.
+  const curves = gameCurves(game);
+  const group = options.group ?? new ControllerGroup(curves.length ? { curves } : {});
   const anchors = new AnchorStore();
   const instances: Instance[] = [];
   const byId = new Map<string, Instance>();
@@ -255,12 +269,12 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
     });
     // StartupTags: one generated Infinite effect, separate from the OwnedTags one.
     if (p.StartupTags?.length) gc.applyEffect(tagsEffect(STARTUP_TAGS_EFFECT, p.StartupTags));
-    // StartupEffects, in listed order.
-    (p.StartupEffects ?? []).forEach((effect: string, i: number) => {
+    // StartupEffects, in listed order, each at its entry's Level (1 when absent, §18.2, §9.9).
+    (p.StartupEffects ?? []).forEach((entry: Entity, i: number) => {
       try {
-        gc.applyEffect(effect);
+        gc.applyEffect(entry.EffectClass, { level: entry.Level ?? 1 });
       } catch (e) {
-        throw new Error(`${where} ("${id}") StartupEffects[${i}] (${effect}): ${e instanceof Error ? e.message : String(e)}`);
+        throw new Error(`${where} ("${id}") StartupEffects[${i}] (${entry.EffectClass}): ${e instanceof Error ? e.message : String(e)}`);
       }
     });
 

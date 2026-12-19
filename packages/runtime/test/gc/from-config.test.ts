@@ -79,17 +79,27 @@ describe('controllerFromConfig: genre packs', () => {
     const own = game.byType.gameplay_effect ?? {};
     const resolveEffect = (n: string) => (n === 'GE_MineralIncome' ? undefined : own[n]);
     expect(() => controllerFromConfig(game, 'GC_Commander', { effects: [], resolveEffect }))
-      .toThrow(/ActiveEffects\[0\] \(GE_MineralIncome\): unknown effect/);
+      .toThrow(/StartupEffects\[0\] \(GE_MineralIncome\): unknown effect/);
     const income = { Name: 'GE_MineralIncome', DurationPolicy: 'Infinite', Period: { Period: 1 },
       Modifiers: [{ Attribute: 'Minerals', Operation: 'Add', Magnitude: 1 }] };
     const gc = controllerFromConfig(game, 'GC_Commander', { effects: [income], resolveEffect });
     gc.advance(3);
     expect(gc.baseValue('Minerals')).toBe(56);
   });
+
+  test('the old ActiveEffects key is refused, also when startup effects are not applied (§4.6)', () => {
+    const game = pack('strategy');
+    const config = game.byType.gameplay_controller!.GC_Commander!;
+    const old = { ...game, byType: { ...game.byType, gameplay_controller: {
+      GC_Commander: { ...config, ActiveEffects: config.StartupEffects, StartupEffects: undefined } } } };
+    for (const startupEffects of [true, false])
+      expect(() => controllerFromConfig(old, 'GC_Commander', { startupEffects }))
+        .toThrow(/ActiveEffects is not a configuration field: startup effects are StartupEffects \(§4\.6\)/);
+  });
 });
 
 describe('controllerFromConfig: Team (§4.6, §17.2)', () => {
-  const S = 'https://ugas.jbltx.com/v1.0.0-draft.17/schemas';
+  const S = 'https://ugas.jbltx.com/v1.0.0-draft.20/schemas';
   const withTeam = (team: string) =>
     load([
       { path: 'a.yaml', text: `$schema: ${S}/attribute_set.json\nName: Stats\nAttributes:\n  - Name: Hits\n    DefaultBaseValue: 0\n` },

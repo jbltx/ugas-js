@@ -1,13 +1,13 @@
 // A Gameplay Controller created from a `gameplay_controller` configuration (§4.3, §4.6, §6.2).
 import { rethrown, UgasError } from '../errors.ts';
-import type { Entity, Game } from '../game.ts';
+import { gameCurves, type Entity, type Game } from '../game.ts';
 import type { AttributeDefinition } from './attributes.ts';
 import { GameplayController, type ControllerOptions } from './controller.ts';
 
 export interface ControllerFromConfigOptions {
   /** Base Values applied after the configuration's own. */
   baseValues?: Readonly<Record<string, number>>;
-  /** Default true: apply the configuration's `ActiveEffects` at t = 0, in declared order (only `EffectClass` is read). */
+  /** Default true: apply the configuration's `StartupEffects` at t = 0, in declared order, each at its `Level`. */
   startupEffects?: boolean;
   /**
    * Effect definitions to register instead of the game's own (raw entities or normalised).
@@ -24,6 +24,7 @@ export interface ControllerFromConfigOptions {
    * Passed to the controller: its group, anchor and `Team` (§9.3 rule 4, §17.1, §17.2). A `team`
    * given here replaces the configuration's `Team` (§17.2 "Team model" rule 1).
    */
+  /** Without a group, the controller reads the game's `curve` entities (§9.4.2); a group brings its own. */
   group?: ControllerOptions['group'];
   anchor?: ControllerOptions['anchor'];
   team?: string;
@@ -37,8 +38,8 @@ const isObj = (v: unknown): v is Entity => typeof v === 'object' && v !== null &
  *    the set's `DefaultBaseValue` unless the configuration gives a `BaseValue`, with the set's
  *    `Clamping`;
  * 2. its `OwnedTags` are one grant of a generated Infinite effect (§9.7);
- * 3. its `ActiveEffects` are applied at t = 0, in declared order, each at its entry's `Level`
- *    (1 when none, §4.6, §9.9); snapshot fields are ignored;
+ * 3. its `StartupEffects` are applied at t = 0, in declared order, each at its entry's `Level`
+ *    (1 when none, §4.6, §9.9);
  * 4. its `GrantedAbilities` are granted in declared order, keeping `Level` and `InputID` on the
  *    grant; the game's `gameplay_ability` entities are looked up by `AbilityClass`. An ability this
  *    runtime refuses (an extension task type, §10.7; a cost or cooldown of the wrong kind, §8.3; an
@@ -77,7 +78,6 @@ export function controllerFromConfig(game: Game, controllerName: string, options
     for (const o of overrides) {
       if (!isObj(o) || typeof o.Name !== 'string') return fail(`AttributeSets[${i}].Attributes: an entry names no attribute`);
       if (!own.has(o.Name)) fail(`AttributeSets[${i}] sets ${JSON.stringify(o.Name)}, which set ${JSON.stringify(reg.Name)} does not declare`);
-      // `CurrentValue` is snapshot state (§4.6), ignored here.
       if (o.BaseValue !== undefined) {
         if (typeof o.BaseValue !== 'number' || !Number.isFinite(o.BaseValue)) fail(`${o.Name}: BaseValue must be a finite number`);
         attributes.get(o.Name)!.BaseValue = o.BaseValue;
@@ -102,6 +102,9 @@ export function controllerFromConfig(game: Game, controllerName: string, options
           fail(`attribute ${JSON.stringify(a.Name)} is bounded by ${JSON.stringify(b)}, which the restriction drops`);
   }
 
+  // §4.6: startup effects are `StartupEffects`; the old `ActiveEffects` key is refused, not read.
+  if (config.ActiveEffects !== undefined) fail('ActiveEffects is not a configuration field: startup effects are StartupEffects (§4.6)');
+
   const ownedTags: unknown = config.OwnedTags ?? [];
   if (!Array.isArray(ownedTags) || !ownedTags.every((t) => typeof t === 'string')) return fail('OwnedTags must be a list of tags');
 
@@ -119,7 +122,7 @@ export function controllerFromConfig(game: Game, controllerName: string, options
       ? { effects: options.effects, ...(options.resolveEffect && { resolveEffect: options.resolveEffect }) }
       : { resolveEffect: (name: string) => (Object.hasOwn(effects, name) ? effects[name] : undefined) }),
     resolveAbility: (name: string) => (Object.hasOwn(abilities, name) ? abilities[name] : undefined),
-    ...(options.group && { group: options.group }),
+    ...(options.group ? { group: options.group } : { curves: gameCurves(game) }),
     ...(options.anchor && { anchor: options.anchor }),
     ...(team !== undefined && { team }),
   });
@@ -142,16 +145,16 @@ export function controllerFromConfig(game: Game, controllerName: string, options
   }
 
   if (options.startupEffects ?? true) {
-    const startup: unknown = config.ActiveEffects ?? [];
-    if (!Array.isArray(startup)) return fail('ActiveEffects must be a list');
+    const startup: unknown = config.StartupEffects ?? [];
+    if (!Array.isArray(startup)) return fail('StartupEffects must be a list');
     startup.forEach((entry: unknown, i) => {
-      if (!isObj(entry) || typeof entry.EffectClass !== 'string') return fail(`ActiveEffects[${i}] names no EffectClass`);
+      if (!isObj(entry) || typeof entry.EffectClass !== 'string') return fail(`StartupEffects[${i}] names no EffectClass`);
       const level = entry.Level ?? 1;
-      if (typeof level !== 'number' || !Number.isInteger(level) || level < 1) fail(`ActiveEffects[${i}].Level must be an integer >= 1 (§9.9)`);
+      if (typeof level !== 'number' || !Number.isInteger(level) || level < 1) fail(`StartupEffects[${i}].Level must be an integer >= 1 (§9.9)`);
       try {
         gc.applyEffect(entry.EffectClass, { level: level as number });
       } catch (e) {
-        fail(`ActiveEffects[${i}] (${entry.EffectClass}): ${e instanceof Error ? e.message : String(e)}`, e);
+        fail(`StartupEffects[${i}] (${entry.EffectClass}): ${e instanceof Error ? e.message : String(e)}`, e);
       }
     });
   }

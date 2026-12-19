@@ -1,12 +1,8 @@
-import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
-import { runCoreScenario } from '../../conformance/adapter.ts';
-import { compareCore } from '../../conformance/compare.ts';
 import { CurveTable, curveValue } from '../../src/gc/curves.ts';
 import { ControllerGroup, GameplayController } from '../../src/gc/controller.ts';
 import { normalizeEffect } from '../../src/gc/effects.ts';
 import { controllerFromConfig, loadGame } from '../../src/index.ts';
-import type { CoreScenario } from '../../src/scenario/types.ts';
 
 const damage = { Name: 'DamageByLevel', Points: [{ In: 1, Out: 25 }, { In: 5, Out: 60 }, { In: 10, Out: 90 }] };
 const power = { Name: 'Power', Points: [{ In: 1, Out: 10 }, { In: 3, Out: 30 }] };
@@ -188,22 +184,22 @@ describe('levels from an ability grant (§9.9)', () => {
 });
 
 describe('levels of startup effects (§9.9)', () => {
-  const yaml = (level: string) => `$schema: https://ugas.jbltx.com/v1.0.0-draft.17/schemas/gameplay_controller.json
+  const yaml = (level: string) => `$schema: https://ugas.jbltx.com/v1.0.0-draft.20/schemas/gameplay_controller.json
 Name: Hero
 OwnerActor:
   ActorType: Hero
 AttributeSets:
   - Name: Stats
-ActiveEffects:
+StartupEffects:
   - EffectClass: Buff${level}
 ---
-$schema: https://ugas.jbltx.com/v1.0.0-draft.17/schemas/attribute_set.json
+$schema: https://ugas.jbltx.com/v1.0.0-draft.20/schemas/attribute_set.json
 Name: Stats
 Attributes:
   - Name: Power
     DefaultBaseValue: 100
 ---
-$schema: https://ugas.jbltx.com/v1.0.0-draft.17/schemas/gameplay_effect.json
+$schema: https://ugas.jbltx.com/v1.0.0-draft.20/schemas/gameplay_effect.json
 Name: Buff
 DurationPolicy: Infinite
 Modifiers:
@@ -212,38 +208,29 @@ Modifiers:
     Magnitude:
       Type: ScalableFloat
       Curve: Power
+---
+$schema: https://ugas.jbltx.com/v1.0.0-draft.20/schemas/curve.json
+Name: Power
+Points:
+  - { In: 1, Out: 10 }
+  - { In: 3, Out: 30 }
 `;
   const hero = (level: string) => {
     const { game, issues } = loadGame([{ path: 'hero.yaml', text: yaml(level) }]);
     expect(issues).toEqual([]);
-    return controllerFromConfig(game, 'Hero', { group: new ControllerGroup({ curves: [power] }) });
+    return controllerFromConfig(game, 'Hero'); // the game's own curve document
+  };
+  const heroInGroup = (level: string) => {
+    const { game } = loadGame([{ path: 'hero.yaml', text: yaml(level) }]);
+    return controllerFromConfig(game, 'Hero', { group: new ControllerGroup({ curves: [{ ...power, Points: [{ In: 1, Out: 1 }] }] }) });
   };
 
   test("a configuration's entry is applied at its Level, 1 when none", () => {
     expect(hero('').currentValue('Power')).toBe(110);
     expect(hero('\n    Level: 3').currentValue('Power')).toBe(130);
   });
-});
 
-/**
- * Scenarios of spec main whose expectation this runtime does not produce, by id, with what it
- * produces and the section read. Each still plays, and its test asserts the listed difference, so
- * the list documents a disagreement instead of hiding it. E17 to E36 (scenes, regions and
- * movement, jbltx/ugas#196) were derived by hand and first executed here: none disagrees.
- */
-const KNOWN_DISAGREEMENTS: Record<string, string[]> = {};
-
-describe("spec main's series M, X22, X23 and E09 to E36 (copies, see fixtures/README.md)", () => {
-  const dir = new URL('../fixtures/spec-main/', import.meta.url);
-  const scenarios = readdirSync(dir).filter((f) => f.endsWith('.json')).sort()
-    .map((f) => JSON.parse(readFileSync(new URL(f, dir), 'utf8')) as CoreScenario & { model?: string })
-    .filter((s) => s.model === undefined); // behaviour fixtures (N9) play in prediction-spec-main.test.ts
-
-  test('there are 44', () => expect(scenarios.length).toBe(44));
-  // E28 and the waits only tell runtimes apart at large and small steps (conformance/engine/README.md).
-  test.each(scenarios.flatMap((s) => [Infinity, 0.1].map((step) => [s.id, step, s] as const)))('%s at step %s', (_id, step, s) => {
-    const observations = runCoreScenario(s, step);
-    if (typeof observations === 'symbol') throw new Error('unsupported');
-    expect(compareCore(s, observations)).toEqual(KNOWN_DISAGREEMENTS[s.id] ?? []);
+  test("a group's curves replace the game's", () => {
+    expect(heroInGroup('').currentValue('Power')).toBe(101);
   });
 });

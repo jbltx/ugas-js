@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { createWorld, loadGame, type World } from '../src/index.ts';
 
-const S = 'https://ugas.jbltx.com/v1.0.0-draft.17/schemas';
+const S = 'https://ugas.jbltx.com/v1.0.0-draft.20/schemas';
 const doc = (schema: string, body: string) => `---\n$schema: ${S}/${schema}.json\n${body}`;
 
 /**
@@ -20,6 +20,11 @@ function world(opts: {
   placements?: [string, string];
   /** Create the world even when the load reports issues (a game loaded past them). */
   ignoreIssues?: boolean;
+  /**
+   * The load must report an issue matching this, and the world is created past it: the schema or
+   * the reference checker catches the authoring error first, and the runtime still refuses it.
+   */
+  loadIssue?: RegExp;
   /** The host's `inputComponents` world option (§11.4). */
   inputComponents?: Record<string, number>;
 }): World {
@@ -35,7 +40,8 @@ function world(opts: {
     opts.actions, opts.sets, opts.mappings,
   ];
   const { game, issues } = loadGame([{ path: 'game.yaml', text: files.join('\n') }]);
-  if (issues.length && !opts.ignoreIssues) throw new Error(JSON.stringify(issues));
+  if (opts.loadIssue) expect(issues.map((i) => i.message).some((m) => opts.loadIssue!.test(m)), JSON.stringify(issues)).toBe(true);
+  else if (issues.length && !opts.ignoreIssues) throw new Error(JSON.stringify(issues));
   return createWorld(game, undefined, opts.inputComponents ? { inputComponents: opts.inputComponents } : {});
 }
 const action = (name: string, trigger: string) => doc('input_action', `Name: ${name}\nValueType: Digital\nTriggerBehavior: ${trigger}\n`);
@@ -993,6 +999,7 @@ describe('hold order and the set latch (§10.7, §11.10)', () => {
         mappings: repeat(rawMapping('Main', [['A1', 'Key.1']])) + '\n' + other(rawMapping('Main', [['A2', 'Key.2']])) + '\n'
           + repeat(rawMapping('Main', [['A1', 'Key.3']])),
         grants: grant('Set10', 'A1') + grant('Add1', 'A2'),
+        loadIssue: /is repeated \(§11\.5\)/,
       });
       expect(w.getSnapshot().refusedBindings).toEqual([{
         set: 'Main', code: 'data-refused',
@@ -1253,7 +1260,7 @@ describe('Axis2D and Axis3D bindings (§11.5, §11.6)', () => {
   const modifier = (name: string, type: string, params = '') =>
     doc('input_modifier', `Name: ${name}\nType: ${type}\n${params ? `Params: { ${params} }\n` : ''}`);
   /** `Move` (Axis2D) and `Look` (Axis2D, WhileHeld, bound to `Count`), with the binding lines and modifiers given. */
-  const axes = (bindings: string, modifiers: string[] = [], opts: { ignoreIssues?: boolean } = {}) => world({
+  const axes = (bindings: string, modifiers: string[] = [], opts: { ignoreIssues?: boolean; loadIssue?: RegExp } = {}) => world({
     actions: [
       doc('input_action', 'Name: Move\nValueType: Axis2D\nTriggerBehavior: WhileHeld\n'),
       doc('input_action', 'Name: Look\nValueType: Axis2D\nTriggerBehavior: WhileHeld\n'),
@@ -1390,7 +1397,8 @@ describe('Axis2D and Axis3D bindings (§11.5, §11.6)', () => {
 
   test('a SwizzleOrder that is not one of the eight valid strings is data-refused', () => {
     for (const order of ['XX', 'XYZW', 'xyz', 'X']) {
-      const w = axes(pair(['W']) + pair(), [modifier('W', 'AxisSwizzle', `SwizzleOrder: ${order}`)]);
+      // The schema refuses the modifier document itself, so the binding names an unknown modifier.
+      const w = axes(pair(['W']) + pair(), [modifier('W', 'AxisSwizzle', `SwizzleOrder: ${order}`)], { loadIssue: /SwizzleOrder/ });
       expect(w.getSnapshot().refusedBindings.map((r) => [r.action, r.code]), order).toEqual([['Move', 'data-refused']]);
     }
   });
@@ -1459,7 +1467,7 @@ describe('Axis2D and Axis3D bindings (§11.5, §11.6)', () => {
 
   test('Forward or Backward on an Axis2D composite is an authoring error: data-refused', () => {
     const w = axes('  - Action: Move\n    CompositeInputs:\n      Up: { Device: Keyboard, Input: Key.W }\n      Forward: { Device: Keyboard, Input: Key.R }\n'
-      + '  - Action: Look\n    CompositeInputs:\n      Backward: { Device: Keyboard, Input: Key.F }\n');
+      + '  - Action: Look\n    CompositeInputs:\n      Backward: { Device: Keyboard, Input: Key.F }\n', [], { loadIssue: /Forward is set for Axis2D action 'Move'/ });
     expect(w.getSnapshot().refusedBindings.map((r) => [r.action, r.code])).toEqual([['Move', 'data-refused'], ['Look', 'data-refused']]);
   });
 
@@ -1761,7 +1769,8 @@ describe('remapping (§11.8)', () => {
     expect([hits(w, 'p'), hits(w, 'q')]).toEqual([0, 1]);
     w.setBindingOverrides([], 1);
     expect(w.getBindingOverrides(1)).toEqual([]);
-    expect(() => w.resetBindings('Nope')).toThrow(/unknown Action Set/);
+    w.resetBindings('Nope');
+    expect(w.getBindingOverrides()).toEqual([]);
   });
 
   test('a saved remap names its slot by content: it finds the slot at another position', () => {
@@ -2300,16 +2309,16 @@ describe('vector Device Inputs (§11.10 "Vector inputs")', () => {
     for (const bad of [[1], [1, 2, 3, 4], [1, Number.NaN]]) expect(() => w.setRawInput('Gamepad.LeftStick', bad)).toThrow(/2 or 3 finite numbers/);
   });
 
-  test('MultiplierZ (newer schema) is read when present on the modifier entity', async () => {
+  test('MultiplierZ is read from the game file', async () => {
     const { InputRouter } = await import('../src/index.ts');
     const files = [
       doc('input_action', 'Name: Hand\nValueType: Axis3D\nTriggerBehavior: WhileHeld\n'),
-      doc('input_modifier', 'Name: S\nType: Sensitivity\nParams: { Multiplier: 2 }\n'),
+      doc('input_modifier', 'Name: S\nType: Sensitivity\nParams: { Multiplier: 2, MultiplierZ: -3 }\n'),
       set('Main', ['Hand']),
       doc('input_mapping', 'ActionSet: Main\nBindings:\n  - Action: Hand\n    Inputs:\n      - { Device: Gyro, Input: Gyro.Pitch }\n      - { Device: Gyro, Input: Gyro.Yaw }\n      - { Device: Gyro, Input: Gyro.Roll }\n    Modifiers: [S]\n'),
     ];
-    const { game } = loadGame([{ path: 'g.yaml', text: files.join('\n') }]);
-    (game.byType.input_modifier as any).S.Params.MultiplierZ = -3; // not in the pinned schema yet
+    const { game, issues } = loadGame([{ path: 'g.yaml', text: files.join('\n') }]);
+    expect(issues).toEqual([]);
     const r = new InputRouter(game);
     expect(r.vectorValue('Hand', r.sets, () => 0.5)).toEqual([1, 1, -1.5]);
   });
@@ -2480,6 +2489,7 @@ describe('the Custom response curve (§11.6)', () => {
       sets: set('Main', ['Act', 'Move']),
       mappings: doc('input_mapping', 'ActionSet: Main\nPlatform: PC\nBindings:\n  - Action: Act\n    Inputs:\n      - { Device: Keyboard, Input: Key.Space }\n    Modifiers: [C]\n'
         + '  - Action: Move\n    Inputs:\n      - { Device: Gamepad, Input: Gamepad.LeftStick }\n    Modifiers: [C]\n'),
+      loadIssue: /CurvePoints with a repeated In/,
     });
     expect(w.getSnapshot().refusedBindings.map((r) => [r.action, r.code])).toEqual([['Act', 'data-refused'], ['Move', 'data-refused']]);
   });
@@ -2494,6 +2504,7 @@ describe('a vector Device Input on a one-component binding (§11.4, §11.5)', ()
         + '  - Action: Act\n    Inputs:\n      - { Device: Gamepad, Input: Gamepad.LeftStick }\n'
         + '  - Action: Aim\n    Inputs:\n      - { Device: Mouse, Input: Mouse.Axis }\n'
         + '  - Action: Act\n    Inputs:\n      - { Device: Gamepad, Input: Gamepad.RightStick.X }\n'),
+      loadIssue: /names vector input 'Gamepad.LeftStick' for Digital action/,
     });
     expect(w.getSnapshot().refusedBindings).toEqual([
       { set: 'Main', action: 'Act', input: 'Gamepad.LeftStick', code: 'data-refused', reason: 'Gamepad.LeftStick reports a 2D vector; a Digital binding reads one component, such as Gamepad.LeftStick.X (§11.4, §11.5)' },

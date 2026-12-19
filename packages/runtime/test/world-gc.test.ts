@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import { createWorld, loadGame, type Game, type World } from '../src/index.ts';
 import { arenaFiles } from './helpers.ts';
 
-const S = 'https://ugas.jbltx.com/v1.0.0-draft.17/schemas';
+const S = 'https://ugas.jbltx.com/v1.0.0-draft.20/schemas';
 const effect = (body: string) => `---\n$schema: ${S}/gameplay_effect.json\n${body}`;
 const EFFECTS = [
   effect('Name: BuffA\nDurationPolicy: Infinite\nModifiers:\n  - Attribute: AttackPower\n    Operation: Add\n    Magnitude: { Type: ScalableFloat, Value: 1 }\n'),
@@ -13,6 +13,8 @@ const EFFECTS = [
   effect('Name: EnemyOnly\nDurationPolicy: Infinite\nApplicationRequiredTags: [Faction.Enemy]\n'),
   effect('Name: GrantCast\nDurationPolicy: Infinite\nGrantedTags: [State.CanCast]\n'),
   effect('Name: Mark\nDurationPolicy: Infinite\nGrantedTags: [State.Combat]\n'),
+  // The arena's DamageByLevel curve: 25 at level 1, 60 at level 5.
+  effect('Name: Scaled\nDurationPolicy: Instant\nModifiers:\n  - Attribute: Health\n    Operation: Add\n    Magnitude: { Type: ScalableFloat, Value: -1, Curve: DamageByLevel }\n'),
 ].join('\n');
 
 /** The arena with its scene replaced (YAML body after `Name: Test`) and the test effects. */
@@ -33,13 +35,33 @@ test('startup order: AttributeOverrides, then StartupTags, then StartupEffects',
   - Controller: Goblin
     InstanceId: g
     StartupTags: [Faction.Enemy]
-    StartupEffects: [EnemyOnly, Sting]
+    StartupEffects: [{ EffectClass: EnemyOnly }, { EffectClass: Sting }]
     AttributeOverrides: { Health: 60 }
 `));
   const g = inst(w, 'g');
   // Sting ran on the overridden base; EnemyOnly saw the startup tag.
   expect(g.base.Health).toBe(59);
   expect(g.effects).toEqual(['<OwnedTags>', '<StartupTags>', 'EnemyOnly']);
+});
+
+test("a placement's StartupEffects entry is applied at its Level, 1 when absent, reading the game's curves (§18.2, §9.9)", () => {
+  const at = (entry: string) => createWorld(game(`Placements:
+  - Controller: Goblin
+    InstanceId: g
+    AttributeOverrides: { Health: 100 }
+    StartupEffects: [${entry}]
+`)).controller('g').baseValue('Health');
+  expect(at('{ EffectClass: Scaled }')).toBe(75);
+  expect(at('{ EffectClass: Scaled, Level: 5 }')).toBe(40);
+  expect(at('{ EffectClass: Scaled, Level: 3 }')).toBe(57.5);
+});
+
+test('a StartupEffects entry that is not an {EffectClass, Level} object refuses the scene (§18.2)', () => {
+  // The schema refuses both; a scene given past it is refused as a whole at load (rule 11).
+  const load = (entry: unknown) => () => createWorld(game('Placements: []\n'), undefined,
+    { scene: { Name: 'Bad', Placements: [{ Controller: 'Goblin', InstanceId: 'g', StartupEffects: [entry] }] } });
+  expect(load('Sting')).toThrow(/StartupEffects\[0\] is not an \{EffectClass, Level\} entry/);
+  expect(load({ EffectClass: 'Sting', Level: 0 })).toThrow(/StartupEffects\[0\]\.Level must be an integer >= 1/);
 });
 
 test('an AttributeOverrides key the controller does not register is an authoring error', () => {
