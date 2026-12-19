@@ -4,6 +4,7 @@ import { Attributes, type AttributeDefinition, type BoundModifier, type Resolved
 import { evaluateAttributeBased, normalizeEffect, type AttributeBasedMagnitude, type EffectDefinition, type EffectModifier, type Magnitude } from './effects.ts';
 import { CurveTable, curveValue, type RefusedCurve } from './curves.ts';
 import { TagContainer } from './tags.ts';
+import { DeterministicRng } from './rng.ts';
 import type { ControllerCheckpoint, EffectInstanceState, RestoreOptions } from './checkpoint.ts';
 import {
   AbilitySystem, normalizeAbility,
@@ -87,6 +88,13 @@ export interface ApplyOptions {
    * Default 1.
    */
   level?: number;
+  /**
+   * The new instance's effect stream (§9.5 rule 3): the stream of a seed the applier derived
+   * (`DeterministicRng.derive()` on the activation stream, in application order). The instance
+   * holds it, checkpoints carry it, and `ControllerOptions.onExecution` hands it out. Ignored by an
+   * Instant application and a merge. Absent: the instance holds no stream and runs no calculation.
+   */
+  stream?: DeterministicRng;
 }
 
 /** An application's level (§9.9): 1 when none is given; anything but an integer >= 1 throws. */
@@ -134,6 +142,15 @@ export interface ControllerOptions {
    * `refusedCurves()`, and a magnitude naming it fails its application.
    */
   curves?: readonly unknown[] | CurveTable;
+  /**
+   * The calculation seam of an execution (§9.5 rule 3): called at each execution of an instance
+   * that holds an effect stream (`ApplyOptions.stream`, or a checkpoint's), after its modifiers are
+   * written, with that stream; whatever it draws moves the instance's position. Not called for an
+   * instance without a stream: it runs no calculation (§13.8.6). The runtime has no `Executions`
+   * yet; this is where a host runs its own. It also runs while a `PredictionClient` predicts and
+   * replays (`speculation` is set then): nothing done there may leave the client.
+   */
+  onExecution?: (execution: { handle: EffectHandle; effect: string; at: number; readonly rng: DeterministicRng }) => void;
 }
 
 /** A position in engine units (§17.1); the frame is the host's. */
@@ -367,6 +384,8 @@ interface Instance {
    * each live magnitude bound to the controller it reads (§9.4.2).
    */
   modifiers: readonly BoundModifier[];
+  /** Its effect stream (§9.5 rule 3), when it holds one. */
+  stream?: DeterministicRng;
 }
 
 /**
@@ -405,12 +424,14 @@ export class GameplayController {
   private readonly anchorSource: Vec3 | (() => Vec3 | null | undefined) | undefined;
   /** The curves a magnitude of an effect on this controller reads (§9.4.2). */
   private readonly curves: CurveTable;
+  private readonly onExecution: ControllerOptions['onExecution'];
 
   constructor(options: ControllerOptions) {
     if (options.team !== undefined && (typeof options.team !== 'string' || !options.team))
       throw new Error(`team must be a non-empty string, got ${JSON.stringify(options.team)} (§17.2)`);
     this.team = options.team;
     this.anchorSource = options.anchor;
+    this.onExecution = options.onExecution;
     this.attributes = new Attributes(options.attributes);
     this.resolveEffect = options.resolveEffect;
     this.resolveAbility = options.resolveAbility;
@@ -577,6 +598,7 @@ export class GameplayController {
         ...(m.channel !== undefined && { channel: m.channel }),
         ...(m.from && { from: id(members.find((c) => c.attributes === m.from), `effect ${JSON.stringify(i.def.name)}`) }),
       })),
+      ...(i.stream && { stream: i.stream.save() }),
     });
     // A deep copy, shared with nothing the controller keeps; the data is JSON throughout.
     return JSON.parse(JSON.stringify({
@@ -623,8 +645,10 @@ export class GameplayController {
           fail(`effect ${JSON.stringify(def.name)} reads unknown attribute ${JSON.stringify(m.magnitude.backingAttribute)}`);
         return from === undefined ? rest : { ...rest, from: reads };
       });
+      let stream: DeterministicRng | undefined;
+      try { if (e.stream) stream = DeterministicRng.fromState(e.stream); } catch (x) { fail(`effect ${JSON.stringify(def.name)}: ${(x as Error).message}`, x); }
       return {
-        handle: e.handle, def, state: e.state, start: e.start, order: e.order, level: e.level, ticks: e.ticks, modifiers,
+        handle: e.handle, def, state: e.state, start: e.start, order: e.order, level: e.level, ticks: e.ticks, modifiers, ...(stream && { stream }),
         // A checkpoint without `source` (none, or one older than the field) restores no instigator.
         source: typeof e.source === 'number' ? member(e.source) : null,
         ...(e.duration !== undefined && { duration: e.duration }), ...(e.expireAt !== undefined && { expireAt: e.expireAt }),
@@ -634,6 +658,7 @@ export class GameplayController {
     for (const a of cp.abilities.active) {
       if (!grants.has(a.grant)) fail(`attempt ${a.id} names unknown grant ${a.grant}`);
       if (a.target !== undefined) member(a.target);
+      try { if (a.stream) DeterministicRng.fromState(a.stream); } catch (x) { fail(`attempt ${a.id}: ${(x as Error).message}`, x); }
     }
 
     const at = options.at ?? cp.time;
@@ -726,6 +751,7 @@ export class GameplayController {
       return this.reject(def, now);
 
     const inst: Instance = { handle: this.nextHandle++, def, state: 'queued', start: now, order: -1, level, source: instigator, ticks: 0, duration, modifiers };
+    if (options.stream) inst.stream = options.stream;
     this.instances.set(inst.handle, inst);
     if (def.executionPolicy === 'RunInSequence' && running.length) {
       queue.push(inst);
@@ -735,6 +761,17 @@ export class GameplayController {
     }
     this.start(inst, now);
     return { outcome: 'applied', handle: inst.handle };
+  }
+
+  /** The activation stream of the active attempt named `attemptId` (§9.5 rule 3); undefined when it holds none or is not active. */
+  attemptStream(attemptId: string): DeterministicRng | undefined {
+    return this.abilities.attemptStream(attemptId);
+  }
+
+  /** The effect stream an active or queued instance holds (§9.5 rule 3); undefined when it holds none. */
+  effectStream(handle: EffectHandle): DeterministicRng | undefined {
+    const inst = this.instances.get(handle);
+    return inst && inst.state !== 'ended' ? inst.stream : undefined;
   }
 
   /** Removes an instance explicitly (§9.3 rule 6). Returns false when there is nothing to remove. */
@@ -835,12 +872,14 @@ export class GameplayController {
   /**
    * `TryActivateAbility` (§4.5) at the current time: the §8.3 checks in order, Commit (§8.4), then
    * the task sequence up to its first wait (§10.7). On rejection nothing changed and `failed`
-   * names the first check that failed.
+   * names the first check that failed. `options.attemptId` names the attempt (§8.8.1);
+   * `options.stream` is its activation stream (§9.5 rule 3), held by the attempt from Commit and
+   * kept in its checkpoints while it is active.
    */
-  tryActivateAbility(handle: AbilityHandle | null, target?: GameplayController, options: { attemptId?: string } = {}): ActivationResult {
+  tryActivateAbility(handle: AbilityHandle | null, target?: GameplayController, options: { attemptId?: string; stream?: DeterministicRng } = {}): ActivationResult {
     // The invalid handle of a refused grant fails the Granted check (§4.3, §8.3 check 1).
     if (handle === null) return { activated: false, failed: 'Granted' };
-    return this.abilities.tryActivate(handle, target, options.attemptId);
+    return this.abilities.tryActivate(handle, target, options.attemptId, options.stream);
   }
 
   /** `CancelAbility` (§8.6): cancels the grant's active attempts. */
@@ -1018,6 +1057,7 @@ export class GameplayController {
     this.attributes.write(periodicWrites(inst.modifiers).map((m) => this.resolve(m)));
     this.emit('executed', inst.def.name, at, inst.handle);
     this.cues(inst.def, 'Execute', at, inst.level, inst.source);
+    if (inst.stream) this.onExecution?.({ handle: inst.handle, effect: inst.def.name, at, rng: inst.stream });
   }
 
   /** When the next scheduled execution is due: `start + n × period`, put on the expiry when it is the same instant. */

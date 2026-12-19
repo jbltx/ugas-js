@@ -129,7 +129,7 @@ The formats are in the [UGAS spec](https://ugas.jbltx.com). What the engine adds
 | Schema | 16/16 valid accepted, 50/50 invalid rejected |
 | Core | 91 of 91 pass |
 | Engine | 7 of 7 pass |
-| Behaviour | 88 of 90 pass on the pinned corpus (the random generator, asynchronous activation and the owning client's prediction); the other two, `N3` and `N5`, were edited on spec main by [jbltx/ugas#202](https://github.com/jbltx/ugas/pull/202) and pass in their new form; 97 of 97 pass on spec main |
+| Behaviour | 88 of 90 pass on the pinned corpus (the random generator, asynchronous activation and the owning client's prediction); the other two, `N3` and `N5`, were edited on spec main by [jbltx/ugas#202](https://github.com/jbltx/ugas/pull/202) and pass in their new form; 106 of 106 pass on spec main |
 
 Prediction covers the owning client of one controller; the authority side, the wire format and persistence are not implemented. See [docs/conformance.md](docs/conformance.md).
 

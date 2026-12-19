@@ -69,6 +69,35 @@ describe('PredictionClient', () => {
     expect(client.stream(1, 0)).toBeUndefined();
   });
 
+  test('a host takes effect seeds from the activation stream in draw order, the same again on replay (§9.5.1, R7-seeds-in-draw-order)', () => {
+    const seeds: string[] = [];
+    const { client, fire, update, gc } = setup({ onApply: (n) => { seeds.push(n.rng.deriveSeed(), n.rng.deriveSeed()); } });
+    const before = gc.captureState();
+    fire(1, 'Fire', '42');
+    client.step(16, 16);
+    client.receive(update({ revision: 1, state: before }));
+    expect(seeds).toEqual(['2429506107436103504', '10757034340091904653', '2429506107436103504', '10757034340091904653']);
+  });
+
+  test('an active attempt holds its activation stream in checkpoints; State installs the position it carries (§9.5 rule 3, §13.8.6)', () => {
+    const { client, fire, update, gc } = setup({ onApply: (n) => { n.rng.next(); } });
+    fire(1, 'Fire', '42');
+    const held = gc.captureState().abilities.active.find((a) => a.attemptId === '1:0')!;
+    expect(held.stream).toMatchObject({ profile: 'ugas-pcg32-v1', increment: '1', draws: 1 });
+    // The authority's State carries the attempt with its stream two words further: the client takes that position.
+    const authority = gc.captureState();
+    const rng = client.stream(1, 0)!;
+    rng.next(); rng.next();
+    authority.abilities.active[0]!.stream = rng.save();
+    client.receive(update({ revision: 1, includedBases: [1], state: authority }));
+    expect(client.stream(1, 0)!.draws).toBe(3);
+    expect(client.stream(1, 0)!.state).toBe(rng.state);
+    // A State that leaves the stream out: the attempt holds none on the client.
+    delete authority.abilities.active[0]!.stream;
+    client.receive(update({ revision: 2, includedBases: [1], state: authority }));
+    expect(client.stream(1, 0)).toBeUndefined();
+  });
+
   test('predicts a request, then the authority confirms it', () => {
     const { client, fire, update, gc, mana } = setup();
     fire(1);

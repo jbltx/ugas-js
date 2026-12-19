@@ -3,6 +3,7 @@ import { errorCode, rethrown, UgasError, type DataErrorCode } from '../errors.ts
 import { sameInstant, type EffectHandle, type GameplayController } from './controller.ts';
 import type { EffectDefinition } from './effects.ts';
 import type { ControllerCheckpoint } from './checkpoint.ts';
+import { DeterministicRng } from './rng.ts';
 import { tagAndParents } from './tags.ts';
 import { nearest, overlapSphere, passesFilter, withinRange, type Affiliation } from './spatial.ts';
 
@@ -241,6 +242,8 @@ interface Attempt {
   request?: AsyncRequest;
   /** The attempt ID a synchronous activation was given (§8.8.1), e.g. a predicted node's `(base, sub)`; absent when none. */
   attemptId?: string;
+  /** Its activation stream (§9.5 rule 3), given at Commit; released with the attempt. */
+  stream?: DeterministicRng;
 }
 
 // ------------------------------------------------------------ asynchronous validation (§8.8 Path A)
@@ -430,9 +433,10 @@ export class AbilitySystem {
   /**
    * §8.3 checks in order, then Commit (§8.4), then the task sequence (§10.7). `attemptId` names the
    * attempt: a pending request with that ID is the same attempt, not a conflicting activation
-   * (§13.8.5), and the active attempt carries it, so `cancelAttempt` can end it.
+   * (§13.8.5), and the active attempt carries it, so `cancelAttempt` can end it. `stream` is the
+   * attempt's activation stream (§9.5 rule 3), held from Commit while the attempt is active.
    */
-  tryActivate(handle: AbilityHandle, target?: GameplayController, attemptId?: string): ActivationResult {
+  tryActivate(handle: AbilityHandle, target?: GameplayController, attemptId?: string, stream?: DeterministicRng): ActivationResult {
     const grant = this.grants.get(handle);
     const reject = (failed: ActivationCheck): ActivationResult => {
       if (grant) this.owner.group.observer?.ability(this.owner, { event: 'rejected', ability: grant.def.name, at: this.owner.time });
@@ -442,7 +446,10 @@ export class AbilitySystem {
     const failed = this.check(grant, target, attemptId === undefined ? undefined : this.requests.get(attemptId));
     if (failed) return reject(failed);
     // Activation is synchronous, so the recheck before Commit is the checks above.
-    const attempt = this.commit(grant, target, this.nextAttempt++, attemptId === undefined ? undefined : (a) => { a.attemptId = attemptId; });
+    const attempt = this.commit(grant, target, this.nextAttempt++, attemptId === undefined && !stream ? undefined : (a) => {
+      if (attemptId !== undefined) a.attemptId = attemptId;
+      if (stream) a.stream = stream;
+    });
     return attempt ? { activated: true, attempt: attempt.id } : reject('Commit');
   }
 
@@ -682,6 +689,11 @@ export class AbilitySystem {
   }
 
   // ------------------------------------------------------------ checkpoint (§13.8.3)
+  /** The activation stream of the active attempt named `attemptId` (§9.5 rule 3); undefined when none holds one. */
+  attemptStream(attemptId: string): DeterministicRng | undefined {
+    return this.active.find((a) => a.attemptId === attemptId && a.state === 'active')?.stream;
+  }
+
   /** @internal The abilities part of `GameplayController.captureState`. */
   captureState(ref: { ability(def: AbilityDefinition): string | AbilityDefinition; id(gc: GameplayController): number }): ControllerCheckpoint['abilities'] {
     return {
@@ -696,6 +708,7 @@ export class AbilitySystem {
         ...(a.target && { target: ref.id(a.target) }),
         ...(a.request && { request: a.request.id }),
         ...(a.attemptId !== undefined && { attemptId: a.attemptId }),
+        ...(a.stream && { stream: a.stream.save() }),
       })),
       requests: [...this.requests.values()].map((r) => ({
         id: r.id, ability: r.ability, timeoutMs: r.timeoutMs, deadline: r.deadline, started: r.started, key: r.key, phase: r.phase,
@@ -734,6 +747,7 @@ export class AbilitySystem {
       const a: Attempt = { id: x.id, grant: this.grants.get(x.grant)!, cursor: x.cursor, state: 'active', ownedTags: x.ownedTags };
       if (x.target !== undefined) a.target = ref.member(x.target);
       if (x.attemptId !== undefined) a.attemptId = x.attemptId;
+      if (x.stream) a.stream = DeterministicRng.fromState(x.stream);
       if (x.wait) a.wait = { ...x.wait, tagAdded: [...x.wait.tagAdded], tagRemoved: [...x.wait.tagRemoved], events: [...x.wait.events], inputs: [...x.wait.inputs],
         ...(x.wait.due !== undefined && { due: x.wait.due + shift }) };
       const r = x.request === undefined ? undefined : this.requests.get(x.request);

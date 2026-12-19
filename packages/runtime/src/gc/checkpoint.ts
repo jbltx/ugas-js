@@ -1,6 +1,8 @@
 // A controller checkpoint (§13.8.3): one controller's whole gameplay state as plain JSON data, no
 // class instances and no functions, so it can be copied, stored and restored. Tags and attribute
 // modifiers are not in it: they are derived from the active instances, and rebuilt on restore.
+// A random stream is on its holder (§9.5 rule 3, §13.8.3): an attempt or an effect instance.
+// There is no table of streams. A checkpoint written before streams were kept holds none.
 import type { AbilityDefinition, AttemptOutcome, AttemptPhase, RejectionReason } from './abilities.ts';
 import type { AttributeBasedMagnitude, EffectDefinition } from './effects.ts';
 import type { Operation } from './attributes.ts';
@@ -40,6 +42,11 @@ export interface EffectInstanceState {
   /** The instigator's id in the group (§9.9); absent or null when the instance has none. */
   source?: number | null;
   modifiers: ModifierState[];
+  /**
+   * The instance's effect stream (§9.5 rule 3), where it is now: absent when the instance holds
+   * none. An authoritative State may leave it out (§13.8.6): the instance then runs no calculation.
+   */
+  stream?: RngState;
 }
 
 /** One ability grant. `ability` is a registered ability's `Name`, or the whole definition. */
@@ -53,7 +60,11 @@ export interface WaitState { began: number; due?: number; tagAdded: string[]; ta
  * committed from; `attemptId` the attempt ID a synchronous activation was given (a predicted node's
  * `(base, sub)`, §13.8.5).
  */
-export interface AttemptState { id: number; grant: number; cursor: number; wait?: WaitState; ownedTags: number | null; target?: number; request?: string; attemptId?: string }
+export interface AttemptState {
+  id: number; grant: number; cursor: number; wait?: WaitState; ownedTags: number | null; target?: number; request?: string; attemptId?: string;
+  /** The attempt's activation stream (§9.5 rule 3), where it is now; absent when it holds none. */
+  stream?: RngState;
+}
 
 /** One known asynchronous attempt ID. `deadline` is on the group's monotonic clock (ms). `grant`: the grant's handle when it is still granted. */
 export interface AsyncRequestState {
@@ -88,8 +99,6 @@ export interface ControllerCheckpoint {
     /** Inputs held for `WaitInputRelease` (§10.8). */
     heldInputs: string[];
   };
-  /** Reserved for the controller's random streams by name; not written yet. */
-  rng?: Record<string, RngState>;
 }
 
 export interface RestoreOptions {
