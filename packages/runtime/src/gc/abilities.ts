@@ -253,6 +253,11 @@ interface Attempt {
   attemptId?: string;
   /** Its activation stream (§9.5 rule 3), given at Commit; released with the attempt. */
   stream?: DeterministicRng;
+  /**
+   * Stopped by a prediction client at a non-predictable application it cannot unwind (§13.4 rule
+   * 5): it runs no further task, cleanup tasks included, and stays as it is. Not in a checkpoint.
+   */
+  stopped?: boolean;
 }
 
 // ------------------------------------------------------------ asynchronous validation (§8.8 Path A)
@@ -676,6 +681,8 @@ export class AbilitySystem {
    * unknown or ended attempt.
    */
   cancelAttempt(attemptId: string): void {
+    // A stopped attempt stays as it is: no cleanup task runs (§13.4 rule 5).
+    if (this.active.some((x) => x.attemptId === attemptId && x.stopped)) return;
     const r = this.requests.get(attemptId);
     if (r?.phase === 'PendingConfirmation') this.terminalize(r, 'Cancelled');
     else if (r?.phase === 'Active' && r.attempt?.state === 'active') this.end(r.attempt, true);
@@ -873,6 +880,12 @@ export class AbilitySystem {
     return this.active.find((a) => a.id === id)?.attemptId;
   }
 
+  /** @internal Stops the running attempt numbered `id` where it is (§13.4 rule 5; see `Attempt.stopped`). */
+  stop(id: number): void {
+    const a = this.active.find((x) => x.id === id && x.state === 'active');
+    if (a) a.stopped = true;
+  }
+
   /** The activation stream of the active attempt named `attemptId` (§9.5 rule 3); undefined when none holds one. */
   attemptStream(attemptId: string): DeterministicRng | undefined {
     return this.active.find((a) => a.attemptId === attemptId && a.state === 'active')?.stream;
@@ -986,7 +999,10 @@ export class AbilitySystem {
           a.wait = wait;
           return;
         }
-      } else this.runInstant(a, task);
+      } else {
+        this.runInstant(a, task);
+        if (a.stopped) return;
+      }
       a.cursor++;
     }
     if (a.state === 'active') this.end(a, false);
@@ -1071,8 +1087,10 @@ export class AbilitySystem {
         const def = gc.effectDefinition(task.effect);
         // Spec gap: an effect with an `Area` is then one area application per actor, each from
         // that actor's anchor (§17.3 rule 3).
-        for (const t of overlapSphere(gc, at, task.radius, { ...task.filter, maxResults: task.maxTargets }))
+        for (const t of overlapSphere(gc, at, task.radius, { ...task.filter, maxResults: task.maxTargets })) {
           gc.applyToOther(t, def, level, a.id, a.grant.def.name, a.stream);
+          if (a.stopped) return; // §13.4 rule 5: no further application
+        }
         return;
       }
       default:
