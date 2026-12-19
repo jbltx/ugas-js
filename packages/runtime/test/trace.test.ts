@@ -19,6 +19,7 @@ const byId = (id: string): CoreScenario => {
 const gameOf = (s: CoreScenario): Game => (s.pack ? loadPack(s.pack.name) : ({ byType: {} } as unknown as Game));
 const grade = (s: CoreScenario, options: { step?: number; trace?: boolean } = {}) => gradeScenario(gameOf(s), s, options);
 
+/** Whether the value at a JSON pointer of the trace is null. */
 describe('run trace', () => {
   test.each(['P01', 'X01', 'G01', 'E03', 'E04', 'E05'])('%s: the trace validates against trace.schema.json', (id) => {
     const r = grade(byId(id), { trace: true });
@@ -39,7 +40,7 @@ describe('run trace', () => {
       if (s.expect.some((e) => e.check === 'scene')) { expect(r).not.toHaveProperty('trace'); continue; }
       expect(validate(r.trace), `${s.id}: ${JSON.stringify(validate.errors)}`).toBe(true);
     }
-    expect(graded).toBe(145 + 36); // every core scenario and every engine scenario
+    expect(graded).toBe(171 + 52); // every core scenario and every engine scenario
   });
 
   test('absent without the option', () => {

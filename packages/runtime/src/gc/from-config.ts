@@ -144,6 +144,9 @@ export function controllerFromConfig(game: Game, controllerName: string, options
         fail(`GrantedAbilities[${i}] (${entry.AbilityClass}): ${e instanceof Error ? e.message : String(e)}`, e);
       }
     });
+    // The state the controller is created with holds these grants (§4.3 step 4): a group's run
+    // trace records it again once they are made.
+    if (granted.length) options.group?.observer?.created(gc);
   }
 
   // §9.8 rule 7: an effect entry whose ability the runtime refuses is reported once, at load, and

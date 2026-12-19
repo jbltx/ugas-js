@@ -4,9 +4,7 @@ Which `@ugas/spec` version is pinned, what of it the runtime follows, and what i
 
 ## Spec status
 
-The pin is `@ugas/spec` `1.0.0-draft.20`. Nothing is vendored: the conformance corpora and the arena example come from the installed package. `games/arena/entities/` is a copy of the package's arena example files, unchanged, with its `DamageByLevel` curve.
-
-Ahead of the pin: the scenario driver plays the grant scenarios of spec main (`H01` to `H14`, `S45` to `S53`, unreleased). They join the baseline at the next pin bump. See [conformance.md](conformance.md#grant-scenarios-on-spec-main).
+The pin is `@ugas/spec` `1.0.0-draft.21`. Nothing is vendored: the conformance corpora and the arena example come from the installed package. `games/arena/entities/` is a copy of the package's arena example files, unchanged, with its `DamageByLevel` curve.
 
 ## Released and not implemented yet
 
@@ -21,7 +19,7 @@ Ahead of the pin: the scenario driver plays the grant scenarios of spec main (`H
 - [jbltx/ugas#246](https://github.com/jbltx/ugas/pull/246) (§9.8 rule 1, §8.8.1), followed, unreleased: notifications of an application come after the whole application; a request always carries a grant handle, and a by-name activation with no grant fails Granted locally and sends nothing.
 - Effect grants under prediction (§13.7, §13.8): a predicted application makes no grant, a predicted removal removes grants and cancels their attempts inside the speculation, and an installed State brings the grants each instance holds.
 
-These were followed on spec `main` before draft.18 to draft.20 shipped them.
+These were followed on spec `main` before draft.18 to draft.21 shipped them.
 
 - [jbltx/ugas#175](https://github.com/jbltx/ugas/pull/175) (§8.3, §8.4, §8.6, §10.7, §10.8): block and cancel tags act on other grants only, a cancel reaches every attempt in activation order, a bad cost or cooldown is refused at grant, a `WaitAny` child can wait and the first to complete at once stops the rest, `WaitDelay` 0 is no wait.
 - [jbltx/ugas#177](https://github.com/jbltx/ugas/pull/177) (§17.2): the GC identifier is creation order.

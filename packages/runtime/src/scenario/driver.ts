@@ -118,8 +118,8 @@ export function snapshotSets(s: CoreScenario, game?: Game, kept?: readonly strin
 
 /**
  * The abilities an inline world knows (README, "world"): the names its `grants`, its effects'
- * `GrantedAbilities` and its `grant` entries name, in first-seen order. A pack world knows none
- * here: the reference makes no grant in a pack world, so its traces carry no `grants`.
+ * `GrantedAbilities` and its `grant` entries name, in first-seen order. A pack world's are read
+ * from its game (`packCanGrant`).
  */
 export function worldAbilities(s: CoreScenario): string[] {
   if (!s.world) return [];
@@ -129,6 +129,21 @@ export function worldAbilities(s: CoreScenario): string[] {
     for (const g of ((e as { GrantedAbilities?: { AbilityClass: string }[] } | null)?.GrantedAbilities ?? [])) names.add(g.AbilityClass);
   for (const e of s.timeline) if (e.grant !== undefined) names.add(e.grant);
   return [...names];
+}
+
+/**
+ * Whether a pack world can hold a grant (README, "Run traces"): a controller's configuration has
+ * `GrantedAbilities`, an effect the scenario applies has them, or a `grant` entry.
+ */
+function packCanGrant(s: CoreScenario, game: Game): boolean {
+  if (s.timeline.some((e) => e.grant !== undefined)) return true;
+  const configs = s.pack!.controllers ? (s.pack!.controllers as unknown as PackEntry[]).map((c) => c.controller) : [s.pack!.controller as string];
+  const grants = (doc: Entity | undefined) => Array.isArray(doc?.GrantedAbilities) && doc.GrantedAbilities.length > 0;
+  if (configs.some((c) => grants(game.byType.gameplay_controller?.[c]))) return true;
+  const used = new Set<string>(s.timeline.flatMap((e) => (e.apply === undefined ? [] : [e.apply])));
+  for (const c of configs)
+    for (const st of (game.byType.gameplay_controller?.[c]?.StartupEffects ?? []) as Entity[]) used.add(st?.EffectClass);
+  return [...used].some((n) => grants(game.byType.gameplay_effect?.[n]));
 }
 
 /** A stub ability for a name a core world uses: no cost, no cooldown, no task (README, "Adapter"). */
@@ -264,7 +279,7 @@ export function playCoreScenario(s: CoreScenario, options: PlayOptions = {}): Pl
   const curves = s.world?.curves ?? sceneSpec?.curves ?? (packCurves.length ? packCurves : undefined);
   const group = new ControllerGroup(curves ? { curves } : {});
   // Only a world that can hold a grant observes grants: its trace states carry them (README, "Run traces").
-  const withGrants = worldAbilities(s).length > 0;
+  const withGrants = s.pack && options.game ? packCanGrant(s, options.game) : worldAbilities(s).length > 0;
   const recorder = trace ? traceRecorder(group, sceneSpec, withGrants) : undefined;
   const positions = new Map<string, Position>();
   let world: World | undefined;
@@ -286,9 +301,9 @@ export function playCoreScenario(s: CoreScenario, options: PlayOptions = {}): Pl
     const w = world;
     gcs = new Map(w.instanceIds.map((id) => [id, w.controller(id)]));
   } else gcs = controllersFor(s, group, options.game, positions);
-  const grantsOk = !s.pack && !sceneSpec && gcs.size === 1;
+  const grantsOk = !sceneSpec && gcs.size === 1;
   if ((s.world?.grants?.length || s.timeline.some((e) => e.grant !== undefined)) && !grantsOk)
-    throw new ScenarioError('scenario-invalid', `${s.id}: grants and grant entries need one controller in an inline world`);
+    throw new ScenarioError('scenario-invalid', `${s.id}: grants and grant entries need one controller and no scene`);
   if (s.world?.grants?.length) {
     // The configuration's grants, made at creation in listed order (§4.3 step 4, §4.6): part of the
     // state the controller is created with.
@@ -353,7 +368,7 @@ export function playCoreScenario(s: CoreScenario, options: PlayOptions = {}): Pl
     }
     if (e.ungrant !== undefined) {
       knownAbility(e.ungrant);
-      if (!grantsOk) throw new ScenarioError('scenario-invalid', `${s.id}: an ungrant entry needs one controller in an inline world`);
+      if (!grantsOk) throw new ScenarioError('scenario-invalid', `${s.id}: an ungrant entry needs one controller and no scene`);
       const ref = e.handle as Record<string, unknown> | undefined;
       if (typeof ref?.held_by !== 'string' || s.timeline[indexOf(ref.held_by)]!.apply === undefined)
         throw new ScenarioError('scenario-invalid', `${s.id}: an ungrant entry needs a handle held_by an apply entry`);
@@ -416,7 +431,7 @@ export function playCoreScenario(s: CoreScenario, options: PlayOptions = {}): Pl
       continue;
     }
     if (e.check === 'grants') {
-      if (!grantsOk) throw new ScenarioError('scenario-invalid', `${s.id}: a grants check needs one controller in an inline world`);
+      if (!grantsOk) throw new ScenarioError('scenario-invalid', `${s.id}: a grants check needs one controller and no scene`);
       if (e.before !== undefined) indexOf(e.before);
       if (e.after !== undefined) indexOf(e.after);
       continue;
@@ -656,11 +671,6 @@ export function playCoreScenario(s: CoreScenario, options: PlayOptions = {}): Pl
     for (const [i, r] of [...results].sort(([a], [b]) => a - b)) if (r.handle === handle && r.outcome !== 'merged') return i;
     return undefined;
   };
-  const holderPosition = (handle: number): number => {
-    const i = holderOf(handle);
-    if (i !== undefined) return i;
-    throw new ScenarioError('scenario-invalid', `${s.id}: a grant is held by an instance no timeline entry applied`);
-  };
 
   const observations = s.expect.map((e, j): CoreObservation => {
     switch (e.check) {
@@ -683,8 +693,11 @@ export function playCoreScenario(s: CoreScenario, options: PlayOptions = {}): Pl
           : e.after !== undefined ? after.get(indexOf(e.after)) : before.get(indexOf(e.before!));
         const snap = moment?.get(gcOf(e.controller));
         if (!snap) throw new Error(`${s.id}: expect[${j}] names a moment that was never reached`);
-        return { grants: snap.grants!.map((g) => listedGrant(g, (h) => {
-          const p = holderPosition(h);
+        // A grant held by an instance no entry applied (a startup effect's, a region's) is listed with
+        // `held_by: null` (README, "grants").
+        return { grants: snap.grants!.map((g) => listedGrant(g, (h): string | null => {
+          const p = holderOf(h);
+          if (p === undefined) return null;
           const id = s.timeline[p]!.id;
           if (id === undefined) throw new ScenarioError('scenario-invalid', `${s.id}: timeline[${p}] holds a grant a grants check lists, and has no id`);
           return id;

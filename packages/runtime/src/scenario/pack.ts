@@ -17,7 +17,7 @@ export interface PackSpec {
 
 /** Fields converted to the neutral shape, and fields that cannot change one controller's attribute or tag state. */
 const CONVERTED = new Set(['Name', 'DurationPolicy', 'Duration', 'Period', 'Modifiers', 'GrantedTags',
-  'ApplicationRequiredTags', 'ApplicationBlockedTags', 'ExecutionPolicy', 'MaxInstances', 'Priority']);
+  'ApplicationRequiredTags', 'ApplicationBlockedTags', 'ExecutionPolicy', 'MaxInstances', 'Priority', 'GrantedAbilities']);
 const INERT = new Set(['$schema', 'EffectTags', 'GameplayCues', 'Metadata']);
 const ATTRIBUTE_BASED = new Set(['Type', 'BackingAttribute', 'Source', 'Coefficient',
   'PreMultiplyAdditive', 'PostMultiplyAdditive', 'Snapshot']);
