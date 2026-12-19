@@ -144,6 +144,31 @@ describe('PredictionClient', () => {
     expect(group.time).toBe(20);
   });
 
+  test('an Instant cost takes a handle number while predicted; a rollback restores the counter from the checkpoint (§9.9, §13.8)', () => {
+    // Rejected: the counter is the checkpoint's, as if the request had never been predicted.
+    const rejected = setup();
+    const before = rejected.gc.captureState();
+    rejected.fire(1);
+    expect(rejected.gc.captureState().nextEffectHandle).toBeGreaterThan(before.nextEffectHandle);
+    rejected.client.step(16, 16);
+    rejected.client.receive(rejected.update({ revision: 1, resolvedThrough: 1, outcomes: [{ base: 1, accepted: [false] }], checkpointFrame: 1, state: before }));
+    expect(rejected.gc.captureState().nextEffectHandle).toBe(before.nextEffectHandle);
+    // Confirmed with a replay: the counter is where a run without rollback leaves it.
+    const replayed = setup();
+    replayed.fire(1);
+    const afterFirst = replayed.gc.captureState();
+    replayed.client.step(10, 10);
+    replayed.fire(2, 'Bolt');
+    replayed.client.step(10, 10);
+    replayed.client.receive(replayed.update({ revision: 1, resolvedThrough: 1, outcomes: [{ base: 1, accepted: [true] }], checkpointFrame: 0, state: afterFirst }));
+    const straight = setup();
+    straight.fire(1);
+    straight.client.step(10, 10);
+    straight.fire(2, 'Bolt');
+    straight.client.step(10, 10);
+    expect(replayed.gc.captureState().nextEffectHandle).toBe(straight.gc.captureState().nextEffectHandle);
+  });
+
   test('the window expires by time and by frames, discarding speculation', () => {
     const byTime = setup({ maxMillis: 100 });
     byTime.fire(1);
