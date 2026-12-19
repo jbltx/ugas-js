@@ -527,7 +527,8 @@ export class AbilitySystem {
     if (def.cost !== undefined && !gc.canAfford(def.cost, grant.level)) return 'Cost';
     // §8.3 check 8 and §17.3: an instigator or target without an anchor is out of range. A target
     // that no longer exists has none (§10.8 rule 1).
-    if (target && def.maxRange > 0 && !withinRange(gc, target, def.maxRange)) return 'Range';
+    // A target on another clock (§9.3 rule 4) is treated as one that no longer exists.
+    if (target && def.maxRange > 0 && (!reachable(gc, target) || !withinRange(gc, target, def.maxRange))) return 'Range';
     return undefined;
   }
 
@@ -554,8 +555,9 @@ export class AbilitySystem {
     if (cooldown) gc.applyEffect(cooldown, level);
     const attempt: Attempt = { id, grant, cursor: 0, state: 'active', ownedTags: null };
     // A supplied target that no longer exists is made like any other, and is not selected (§10.8 rule 1).
-    if (target) attempt.target = target.destroyed ? null : target;
-    target?.heldBy(gc);
+    // So is a target whose clock is not at the owner's time (§9.3 rule 4): it is never linked.
+    if (target) attempt.target = reachable(gc, target) ? target : null;
+    if (attempt.target) attempt.target.heldBy(gc);
     this.active.push(attempt);
     if (def.activationOwnedTags.length)
       attempt.ownedTags = gc.applyEffect({
@@ -1024,4 +1026,9 @@ export class AbilitySystem {
       throw new UgasError('data-refused', `ability ${JSON.stringify(def.name)}: Cooldown ${JSON.stringify(cd.name)} must be durational and grant a Cooldown.* tag (§8.3)`);
     return cd;
   }
+}
+
+/** A supplied target that exists and is on the owner's clock (§9.3 rule 4, §10 rule 1). */
+function reachable(owner: GameplayController, target: GameplayController): boolean {
+  return !target.destroyed && sameInstant(target.time, owner.time);
 }

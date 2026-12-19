@@ -378,6 +378,28 @@ describe('§10 rule 1: a supplied target that no longer exists', () => {
     expect(hero.baseValue('Mana')).toBe(100);
   });
 
+  test('§9.3 rule 4: a target on another clock is treated as one that no longer exists', () => {
+    const fx = [
+      { Name: 'Hit', DurationPolicy: 'Instant', Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -5 }] },
+      { Name: 'Mark', DurationPolicy: 'Infinite', GrantedTags: ['State.Marked'] },
+      { Name: 'Pay', DurationPolicy: 'Instant', Modifiers: [{ Attribute: 'Mana', Operation: 'Add', Magnitude: -10 }] },
+    ];
+    const abl = [
+      { Name: 'Strike', Tasks: [{ Type: 'ApplyEffectToTarget', Params: { EffectClass: 'Hit' } }, { Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Mark' } }] },
+      { Name: 'Bolt', MaxRange: 10, Cost: 'Pay', Tasks: [{ Type: 'ApplyEffectToTarget', Params: { EffectClass: 'Hit' } }] },
+    ];
+    const attrs = [{ Name: 'Health', BaseValue: 50 }, { Name: 'Mana', BaseValue: 100 }];
+    const hero = new GameplayController({ attributes: attrs, effects: fx, abilities: abl, group: new ControllerGroup(), anchor: [0, 0, 0] });
+    const goblin = new GameplayController({ attributes: attrs, effects: fx, abilities: abl, group: new ControllerGroup(), anchor: [1, 0, 0] });
+    goblin.advance(1);
+    expect(hero.tryActivateAbility(hero.grantAbility('Strike')!, goblin).activated).toBe(true);
+    expect(hero.tagCount('State.Marked')).toBe(1);
+    expect(goblin.baseValue('Health')).toBe(50);
+    expect(hero.captureState().abilities.active).toEqual([]);
+    expect(hero.tryActivateAbility(hero.grantAbility('Bolt')!, goblin)).toEqual({ activated: false, failed: 'Range' });
+    expect(hero.baseValue('Mana')).toBe(100);
+  });
+
   test('point 5: a holder outside the group is reached too', () => {
     const { a } = setup();
     const lone = new GameplayController({ attributes: [{ Name: 'Health', BaseValue: 50 }, { Name: 'Power', BaseValue: 0 }], effects });

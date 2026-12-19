@@ -84,7 +84,8 @@ export interface ApplyOptions {
    * The instigator (§9.9 `InstigatorGC`): the controller an `AttributeBased` magnitude with
    * `Source: Source` reads (§9.4.2). Default: the target itself, as for a self-applied effect or
    * one without an instigator. `null`: the application has no instigator (a region's, §17.4); a
-   * `Source: Source` magnitude then reads the target. Its clock must be at the target's time.
+   * `Source: Source` magnitude then reads the target. One whose clock is not at the target's time
+   * fails the application: it is rejected and changes nothing (§9.3 rule 4).
    */
   source?: GameplayController | null;
   /**
@@ -611,7 +612,8 @@ export class GameplayController {
    * 1. every active attempt is cancelled and every pending one retired, in attempt order (start
    *    order, §8.6, §8.8.1); cleanup tasks and end handlers run;
    * 2. every reference another member holds to it ends: an instance it instigated has no instigator,
-   *    a live `Source` magnitude keeps the value it reads now, and a supplied target that is this
+   *    every late `Source` read of it (a live magnitude, one evaluated at a periodic execution) keeps
+   *    the Current Value its Attribute has now, and a supplied target that is this
    *    controller is not selected (§9.4.2, §9.9, §10.8);
    * 3. every effect instance on it is removed, as instances removed together (§9.6): the waiting ones,
    *    then the running ones in activation order, generated ones included, each with its events and cues;
@@ -961,12 +963,13 @@ export class GameplayController {
     // While its attempts are cancelled (step 1) a GC being destroyed still instigates: what its
     // cleanup tasks and end handlers apply to others is cut with the rest at step 2.
     if (instigator && instigator !== this && (instigator.lifecycle === 'severed' || instigator.lifecycle === 'destroyed')) return this.reject(def, now);
+    // ... and one on the same clock (§9.3 rule 4): an instigator whose clock is at another time
+    // fails the application, which changes nothing.
+    if (instigator && !sameInstant(instigator.now, now)) return this.reject(def, now);
     instigator?.heldBy(this);
     const source = instigator ?? this;
     const level = levelOf(options.level);
     if (this.speculation && def.authoritativeOnly) return this.reject(def, now);
-    if (!sameInstant(source.now, now))
-      throw new Error(`applyEffect(${JSON.stringify(def.name)}): the source's clock (${source.now}) is not at the target's (${now})`);
 
     // Application tag tests (§9.1), for every policy; a failed application changes nothing.
     if (!def.requiredTags.every((t) => this.tags.matches(t)) || def.blockedTags.some((t) => this.tags.matches(t)))
@@ -1057,8 +1060,9 @@ export class GameplayController {
 
   /**
    * @internal A world load replaced the controllers of `gone` (§14.6 "Load"): an instance they
-   * instigated has an instigator that no longer exists (§9.9), and a live `Source` magnitude that
-   * reads one of them keeps the value it reads now (§9.4.2), as after a load whose instigator is gone.
+   * instigated has an instigator that no longer exists (§9.9), and each late `Source` read of one of
+   * them (a live magnitude, one evaluated at a periodic execution) keeps the Current Value its
+   * Attribute has now (§9.4.2): one value per Attribute, the same for every modifier that reads it.
    * An active attempt that targets one of them keeps a target that is not selected (§10 rule 1).
    * Also used when a controller is destroyed (§4.3). Emits nothing; no value changes.
    */
