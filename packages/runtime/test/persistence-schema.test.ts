@@ -207,12 +207,12 @@ describe('series S: every document a save entry writes validates, and so does th
   const validSnapshot = gcSchema;
   const validTrace = ajv.compile(traceSchema);
 
-  test('there are 47', () => expect(scenarios.length).toBe(47));
+  test('there are 62', () => expect(scenarios.length).toBe(62));
   test.each(scenarios.map((s) => [s.id, s] as const))('%s: every saved document validates, and so does the trace', (_id, s) => {
     const observations = runCoreScenario(s);
     if (typeof observations === 'symbol') throw new Error('unsupported');
     const documents = observations.flatMap((o, i) => (s.expect[i]!.check === 'saved' ? [o.document] : []));
-    expect(documents.length + s.timeline.filter((e) => e.load !== undefined).length).toBeGreaterThan(0);
+    expect(documents.length + s.timeline.filter((e) => e.load !== undefined || e.advance !== undefined).length).toBeGreaterThan(0);
     for (const d of documents) expect(validSnapshot(d) ? [] : validSnapshot.errors).toEqual([]);
     // A pack world's snapshot holds the attributes it keeps (S44); an inline world's, its own.
     const sets = s.pack ? snapshotSets(s, loadPack(s.pack.name)) : undefined;
@@ -280,7 +280,7 @@ describe('series S: every document a save entry writes validates, and so does th
 });
 
 describe('a world save with grants held by effect instances (§9.8, §14.2, §14.6)', () => {
-  const S = 'https://ugas.jbltx.com/v1.0.0-draft.21/schemas';
+  const S = 'https://ugas.jbltx.com/v1.0.0-draft.22/schemas';
   const doc = (schema: string, body: string) => `---\n$schema: ${S}/${schema}.json\n${body}`;
   const game = () => {
     const { game, issues } = loadGame([{ path: 'g.yaml', text: [

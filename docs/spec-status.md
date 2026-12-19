@@ -4,22 +4,21 @@ Which `@ugas/spec` version is pinned, what of it the runtime follows, and what i
 
 ## Spec status
 
-The pin is `@ugas/spec` `1.0.0-draft.21`. Nothing is vendored: the conformance corpora and the arena example come from the installed package. `games/arena/entities/` is a copy of the package's arena example files, unchanged, with its `DamageByLevel` curve.
+The pin is `@ugas/spec` `1.0.0-draft.22`. Nothing is vendored: the conformance corpora and the arena example come from the installed package. `games/arena/entities/` is a copy of the package's arena example files, unchanged, with its `DamageByLevel` curve.
 
 ## Released and not implemented yet
 
 - `Executions` and `Area` on an effect are still refused. So the controller stream of a GC (§9.5 rule 5, §18.6), activation streams drawn from it when there is no `PredictionKey`, and the effect stream drawn by the applier before the §9.1 tests are not implemented. `PredictionClient` hands each node its activation stream, and an effect's seed is `deriveSeed()` on it.
-- Offline progression of a save (§14, "gap"): a record that starts or expires in the gap.
-- Destroying a GC (§4.3, §4.5, §8.6). A supplied target that no longer exists (§10): the runtime never destroys a GC, and an ability in progress on a GC kept outside the world still targets an instance a world load replaced ([persistence.md](persistence.md#world-save-146)).
 
 ## Followed and released
 
 - Abilities granted by an effect (§8.1, §8.3, §8.6, §9.8, §14): grants while an instance runs, grant handles and grant order, `removeAbility`, `tryActivateAbilityByName`, `GrantHandles` in saves. See [runtime-notes.md](runtime-notes.md#effect-grants).
 - A request names the grant it activates by its handle (§8.8.1): `grant` on `startAsyncActivation` and on a prediction `RequestNode`. Naming only the ability is a convenience resolved to a handle before the request exists.
 - [jbltx/ugas#246](https://github.com/jbltx/ugas/pull/246) (§9.8 rule 1, §8.8.1), followed, unreleased: notifications of an application come after the whole application; a request always carries a grant handle, and a by-name activation with no grant fails Granted locally and sends nothing.
+- Destroying a GC (§4.3, §4.5, §8.6), a supplied target that no longer exists (§10), and the offline advance of a save (§14.5), with records that start or expire in the gap and the kept `SourceLastValues` a load and an advance require (§14.3.2, §14.4.1). See [runtime-notes.md](runtime-notes.md#destruction) and [persistence.md](persistence.md).
 - Effect grants under prediction (§13.7, §13.8): a predicted application makes no grant, a predicted removal removes grants and cancels their attempts inside the speculation, and an installed State brings the grants each instance holds.
 
-These were followed on spec `main` before draft.18 to draft.21 shipped them.
+These were followed on spec `main` before draft.18 to draft.22 shipped them.
 
 - [jbltx/ugas#175](https://github.com/jbltx/ugas/pull/175) (§8.3, §8.4, §8.6, §10.7, §10.8): block and cancel tags act on other grants only, a cancel reaches every attempt in activation order, a bad cost or cooldown is refused at grant, a `WaitAny` child can wait and the first to complete at once stops the rest, `WaitDelay` 0 is no wait.
 - [jbltx/ugas#177](https://github.com/jbltx/ugas/pull/177) (§17.2): the GC identifier is creation order.
