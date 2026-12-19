@@ -19,6 +19,6 @@ test('a broken reference yields an issue with its path', () => {
 });
 
 test('a schema error yields an issue with its path', () => {
-  const { issues } = loadGame([{ path: 'bad.yaml', text: '$schema: https://ugas.jbltx.com/v1.0.0-draft.21/schemas/scene.json\nName: 3\n' }]);
+  const { issues } = loadGame([{ path: 'bad.yaml', text: '$schema: https://ugas.jbltx.com/v1.0.0-draft.22/schemas/scene.json\nName: 3\n' }]);
   expect(issues.some((i) => i.path === 'bad.yaml')).toBe(true);
 });
