@@ -288,10 +288,12 @@ export function playCoreScenario(s: CoreScenario, options: PlayOptions = {}): Pl
     // The harness owns the instants: one evaluation at load (in createWorld, §18.3 step 4), one per
     // `evaluate` entry, none else. Load does not flush the group: the t = 0 timeline comes first.
     const ids = placementIds(sceneSpec.scene);
+    // The placements' controllers by position, fixed once loaded: a destroyed one leaves the group.
+    let placed: GameplayController[] | undefined;
     try {
       world = createWorld(sceneSpec.game, undefined, {
         scene: sceneSpec.scene, group,
-        onRegion: (r) => recorder?.region(group.controllers[ids.indexOf(r.instance)]!, r.event, r.region),
+        onRegion: (r) => recorder?.region((placed ?? group.controllers)[ids.indexOf(r.instance)]!, r.event, r.region),
       });
     } catch (e) {
       if (refusalChecked && e instanceof SceneRefusedError)
@@ -299,6 +301,7 @@ export function playCoreScenario(s: CoreScenario, options: PlayOptions = {}): Pl
       throw e;
     }
     const w = world;
+    placed = [...group.controllers];
     gcs = new Map(w.instanceIds.map((id) => [id, w.controller(id)]));
   } else gcs = controllersFor(s, group, options.game, positions);
   const grantsOk = !sceneSpec && gcs.size === 1;
@@ -360,7 +363,24 @@ export function playCoreScenario(s: CoreScenario, options: PlayOptions = {}): Pl
       throw new ScenarioError('scenario-missing', `${s.id}: no ability named ${JSON.stringify(name)}`);
   };
   for (const n of worldAbilities(s)) knownAbility(n);
+  // A destroyed controller's id stays usable afterwards, but not by a move or a trigger (README,
+  // "Destroying a controller"); a destruction needs several controllers or a scene.
+  const destroyedAt = new Map<string, number>();
   for (const e of s.timeline) {
+    if (e.destroy === undefined) continue;
+    gcOf(e.destroy);
+    if (gcs.size < 2 && !sceneSpec)
+      throw new ScenarioError('scenario-invalid', `${s.id}: a destroy entry needs several controllers or a scene`);
+    if (!destroyedAt.has(e.destroy)) destroyedAt.set(e.destroy, e.at);
+  }
+  const gone = (id: string | undefined, at: number) => {
+    const d = destroyedAt.get(id ?? ONLY);
+    return d !== undefined && (at > d || sameInstant(at, d));
+  };
+  for (const e of s.timeline) {
+    if (e.destroy !== undefined) continue;
+    if ((e.move !== undefined && gone(e.move, e.at)) || (e.trigger !== undefined && gone(e.controller, e.at)))
+      throw new ScenarioError('scenario-invalid', `${s.id}: a move or a trigger names a destroyed controller`);
     for (const id of [e.controller, e.target, e.source]) if (id !== undefined) gcOf(id);
     if (e.trigger !== undefined) {
       gcOf(e.controller);
@@ -534,6 +554,18 @@ export function playCoreScenario(s: CoreScenario, options: PlayOptions = {}): Pl
         if (wantAfter.has(i)) after.set(i, snapAll());
         return;
       }
+      if (e.destroy !== undefined) {
+        // The title's destruction, from outside any operation: carried out at once (§4.3). A second
+        // one of the same controller does nothing and has no event.
+        const gc = gcOf(e.destroy);
+        if (!gc.destroyed) {
+          if (world) world.destroy(e.destroy); else gc.destroy();
+          recorder?.markAll(i, mark);
+          recorder?.destroyed(gc, t, i);
+        }
+        if (wantAfter.has(i)) after.set(i, snapAll());
+        return;
+      }
       if (e.evaluate !== undefined) {
         world!.evaluateRegions();
         recorder?.markAll(i, mark);
@@ -592,6 +624,11 @@ export function playCoreScenario(s: CoreScenario, options: PlayOptions = {}): Pl
         const target = gcOf(e.target);
         results.set(i, target.applyEffect(e.apply!, { source: e.source === undefined ? target : gcOf(e.source), ...(e.level !== undefined && { level: e.level }) }));
       }
+      // A failed entry is one `rejected` step of the run (README, "Run traces"), whatever the reason:
+      // written here when the runtime logged none (a destroyed controller, no grant of the ability).
+      if (e.activate !== undefined) {
+        if (!activations.get(i)!.activated) recorder?.rejected(gcOf(e.controller), t, mark, { ability: e.activate });
+      } else if (results.get(i)!.outcome === 'rejected') recorder?.rejected(gcOf(e.target), t, mark, { effect: e.apply! });
       recorder?.markTimeline(i, mark, e.activate !== undefined ? 'ability' : 'effect');
       if (wantAfter.has(i)) after.set(i, snapAll());
     });
@@ -772,6 +809,8 @@ function traceRecorder(group: ControllerGroup, scene: SceneSpec | undefined, wit
   const events: Recorded[] = [];
   const declared: string[] = ((scene?.scene.Regions ?? []) as Entity[]).map((r) => r.Name);
   const members = new Map<GameplayController, Set<string>>();
+  /** Every controller in creation order: a destroyed one leaves the group, and stays in the trace with its final state. */
+  const everyone: GameplayController[] = [];
   const traceState = (gc: GameplayController): TraceState => {
     const { current, base, tags } = controllerState(gc);
     const a = gc.anchor;
@@ -783,9 +822,9 @@ function traceRecorder(group: ControllerGroup, scene: SceneSpec | undefined, wit
     return out;
   };
   const push = (gc: GameplayController, event: TraceEvent) =>
-    events.push({ gc, event, states: new Map(group.controllers.map((c) => [c, traceState(c)])) });
+    events.push({ gc, event, states: new Map(everyone.map((c) => [c, traceState(c)])) });
   group.observer = {
-    created: (gc) => { initial.set(gc, traceState(gc)); },
+    created: (gc) => { if (!initial.has(gc)) everyone.push(gc); initial.set(gc, traceState(gc)); },
     effect: (gc, e) => { if (!generated(e.effect)) push(gc, { at: e.at, event: e.event, effect: e.effect }); },
     ability: (gc, e) => push(gc, { at: e.at, event: e.event, ability: e.ability }),
   };
@@ -815,6 +854,17 @@ function traceRecorder(group: ControllerGroup, scene: SceneSpec | undefined, wit
     /** A `load` entry's one event: `loaded`, or `refused` with its reason and the state before it. */
     loaded(gc: GameplayController, at: number, load: string, i: number, reason?: SaveRefusalReason) {
       push(gc, { at, event: reason === undefined ? 'loaded' : 'refused', load, timeline: i, ...(reason !== undefined && { reason }) });
+    },
+    /** One `rejected` event on `gc` for a failed entry, unless one was recorded since `from`. */
+    rejected(gc: GameplayController, at: number, from: number, what: { ability: string } | { effect: string }) {
+      const kind = 'ability' in what ? 'ability' : 'effect';
+      if (events.slice(from).some((r) => r.event.event === 'rejected' && r.event[kind] !== undefined)) return;
+      push(gc, { at, event: 'rejected', ...what });
+    },
+    /** A `destroy` entry's last event, after its cleanup's: the controller is in no region now. */
+    destroyed(gc: GameplayController, at: number, i: number) {
+      members.delete(gc);
+      push(gc, { at, event: 'destroyed', timeline: i });
     },
     /** A `move` entry's event, with the new position in its state. */
     moved(gc: GameplayController, at: number, i: number) {
@@ -855,14 +905,14 @@ function traceRecorder(group: ControllerGroup, scene: SceneSpec | undefined, wit
       };
       for (const r of events) for (const [c, st] of r.states) r.states.set(c, name(st));
       for (const [c, st] of initial) initial.set(c, name(st));
-      const many = group.controllers.length > 1 || scene !== undefined;
+      const many = everyone.length > 1 || scene !== undefined;
       // A controller created after an event has, in that event's states, the state it is created with.
       const statesOf = (m: Map<GameplayController, TraceState>) =>
-        Object.fromEntries(group.controllers.map((c) => [idOf.get(c)!, m.get(c) ?? initial.get(c)!]));
+        Object.fromEntries(everyone.map((c) => [idOf.get(c)!, m.get(c) ?? initial.get(c)!]));
       const out = events.map(({ gc, event, states }): TraceEvent => many
         ? { ...event, controller: idOf.get(gc)!, states: statesOf(states) }
         : { ...event, state: states.get(gc)! });
-      const only = group.controllers[0]!;
+      const only = everyone[0]!;
       return many
         ? { scenario: s.id, duration: s.duration, initial_states: statesOf(new Map()), events: out }
         : { scenario: s.id, duration: s.duration, initial: initial.get(only)!, events: out };

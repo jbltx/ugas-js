@@ -29,11 +29,17 @@ export interface CoreScenario {
   pack?: { name: string; controller?: string; controllers?: Json[]; scene?: string | { [key: string]: Json }; [key: string]: Json | undefined };
   /**
    * An `activate` entry (series E, ability activation) has no `apply`. A `move` entry sets a
-   * controller's anchor `to`, an `evaluate: "regions"` entry is one region evaluation.
+   * controller's anchor `to`, an `evaluate: "regions"` entry is one region evaluation, a `destroy`
+   * entry destroys a controller.
    */
   timeline: { at: number; apply?: string; activate?: string; id?: string; remove_at?: number; cancel_at?: number;
     comment?: string; source?: string; target?: string; controller?: string;
     move?: string; to?: [number, number, number]; evaluate?: 'regions';
+    /**
+     * The title destroys this controller now (§4.3), from outside any operation. Its id may still be
+     * named afterwards: checks read its final state, and an `apply` or `activate` naming it is rejected.
+     */
+    destroy?: string;
     /** With `apply`: the application's `Level` (§9.9), 1 when absent. */
     level?: number;
     /**
