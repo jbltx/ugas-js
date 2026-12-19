@@ -8,7 +8,7 @@ import own from '../package.json' with { type: 'json' };
 import { errorCode } from './errors.ts';
 import type { Game, Issue } from './game.ts';
 import { expectedValue, judgeCoreExpectation, TOL } from './scenario/compare.ts';
-import { playCoreScenario, unsupportedPart, type ControllerState, type RunTrace } from './scenario/driver.ts';
+import { playCoreScenario, snapshotSets, unsupportedPart, type ControllerState, type RunTrace } from './scenario/driver.ts';
 import { duplicateNames } from './scenario/pack.ts';
 import { ScenarioError, UNSUPPORTED, type CoreExpectation, type CoreScenario } from './scenario/types.ts';
 
@@ -176,9 +176,11 @@ export function gradeWith(game: Game, scenario: unknown, options: GradeOptions, 
   }
   if (play === UNSUPPORTED) return stop('unsupported', { stage: 'scenario', code: 'not-implemented', message: 'the scenario driver does not run this scenario' });
 
+  // A `saved` check compares the snapshot's Attribute Sets with the ones the scenario registers.
+  const sets = s.expect.some((e) => e.check === 'saved') ? snapshotSets(s, game) : undefined;
   const checks = s.expect.map((e, index): GradeCheck => {
     const observed = play.observations[index]!;
-    const { diffs } = judgeCoreExpectation(e, observed, { relTol, absTol });
+    const { diffs } = judgeCoreExpectation(e, observed, { relTol, absTol }, sets);
     return { index, check: e.check, pass: diffs.length === 0, expected: expectedValue(e), observed, diffs };
   });
   return {

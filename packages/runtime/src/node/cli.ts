@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { createHeadlessHost, createWorld, parseScript, runScript, type Snapshot } from '../index.ts';
+import { createHeadlessHost, createWorld, errorCode, parseScript, runScript, type Snapshot } from '../index.ts';
 import { loadGameDir } from './index.ts';
 
-const USAGE = 'usage: cli.ts validate <gameDir> | play <gameDir> [script.json | -] [--scene <name>]';
+const USAGE = 'usage: cli.ts validate <gameDir> | play <gameDir> [script.json | -] [--scene <name>] [--load <save.json>] [--save <save.json>]';
 
 function print(value: unknown): void {
   process.stdout.write(JSON.stringify(value, null, 2) + '\n');
@@ -26,9 +26,13 @@ async function main(argv: string[]): Promise<void> {
   if (command !== 'play') fail(USAGE);
 
   let scene: string | undefined;
+  let loadPath: string | undefined;
+  let savePath: string | undefined;
   const pos: string[] = [];
   for (let i = 0; i < rest.length; i++) {
     if (rest[i] === '--scene') scene = rest[++i] ?? fail('--scene needs a name');
+    else if (rest[i] === '--load') loadPath = rest[++i] ?? fail('--load needs a file');
+    else if (rest[i] === '--save') savePath = rest[++i] ?? fail('--save needs a file');
     else pos.push(rest[i]!);
   }
   const [gameDir, scriptArg] = pos;
@@ -50,9 +54,14 @@ async function main(argv: string[]): Promise<void> {
   let observations: Record<string, Snapshot>;
   try {
     const host = createHeadlessHost(createWorld(game, scene));
+    // --load: start from a save of the same scene (a world save, docs/persistence.md).
+    if (loadPath !== undefined) host.load(JSON.parse(readFileSync(resolve(loadPath), 'utf8')));
     observations = script ? await runScript(script, host) : { initial: host.snapshot() };
+    // --save: the state at the end of the run.
+    if (savePath !== undefined) writeFileSync(resolve(savePath), JSON.stringify(host.save(), null, 2) + '\n');
   } catch (e) {
-    fail((e as Error).message);
+    const code = errorCode(e);
+    fail((e as Error).message, code ? { code } : {});
   }
   print({
     host: 'headless',

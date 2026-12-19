@@ -12,10 +12,24 @@
  * - `time-backwards`: the monotonic clock asked to move backwards (or by a non-finite amount).
  * - `checkpoint-unresolved`: a controller checkpoint (§13.8.3) that cannot be captured or restored
  *   as it is: a reference to a controller outside the group, or a name or attribute the controller lacks.
+ * - The `SaveRefusalReason`s: a save (§14) refused on load (§14.4.1), thrown as an
+ *   `InvalidSavedStateError`. A refused load changes nothing.
+ * - `capture-refused`: a capture requested while an operation is open (§14.2); it changes nothing.
+ * - `capture-unsupported`: state a save cannot name (an effect or ability given as an inline
+ *   definition); it changes nothing.
+ * - `instigator-without-identity`: a capture with a record whose instigator exists and has no
+ *   stable identity (§14.2, §14.3.2); it changes nothing.
  * - The `PredictionErrorCode`s: a request or an authoritative update the prediction client
  *   (§13.4, §13.5) refuses; see `src/gc/prediction.ts`.
  */
-export type RuntimeErrorCode = DataErrorCode | 'invalid-timeout' | 'request-identity-reused' | 'request-budget-exhausted' | 'time-backwards' | 'checkpoint-unresolved' | PredictionErrorCode;
+export type RuntimeErrorCode = DataErrorCode | 'invalid-timeout' | 'request-identity-reused' | 'request-budget-exhausted' | 'time-backwards' | 'checkpoint-unresolved' | SaveRefusalReason | 'capture-refused' | 'capture-unsupported' | 'instigator-without-identity' | PredictionErrorCode;
+/**
+ * Why a load is refused (§14.4.1), in the order the checks run: a `Version` this runtime does not
+ * read; a document that breaks a rule of its form; a name the data does not have; a record that
+ * disagrees with its definition; restored dependencies that form a cycle; a recomputed Current
+ * Value that differs from the save's copy.
+ */
+export type SaveRefusalReason = 'unsupported-version' | 'malformed' | 'unknown-reference' | 'content-mismatch' | 'dependency-cycle' | 'value-mismatch';
 /**
  * The prediction client's refusals: a Base out of sequence (`invalid-base`), a Sub or parent out of
  * order (`invalid-sub`, `invalid-parent`), an update whose watermark goes back or past what was
@@ -37,6 +51,15 @@ export class UgasError extends Error {
   constructor(code: RuntimeErrorCode, message: string, options?: { cause?: unknown }) {
     super(message, options);
     this.code = code;
+  }
+}
+
+/** An invalid saved state (§14.4.1): the load was refused and the target is unchanged. `code` is the reason. */
+export class InvalidSavedStateError extends UgasError {
+  readonly reason: SaveRefusalReason;
+  constructor(reason: SaveRefusalReason, message: string, options?: { cause?: unknown }) {
+    super(reason, message, options);
+    this.reason = reason;
   }
 }
 

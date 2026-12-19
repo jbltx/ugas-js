@@ -70,6 +70,8 @@ function coreObservations(s: CoreScenario): CoreObservation[] {
       case 'activation': return { outcome: e.outcome };
       case 'active': return { active: e.active };
       case 'scene': return { loaded: e.loaded };
+      case 'saved': throw new Error('the pinned corpus has no saved check');
+      case 'load': return { outcome: e.outcome, ...(e.reason && { reason: e.reason }) };
     }
   });
 }

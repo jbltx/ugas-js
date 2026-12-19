@@ -55,7 +55,7 @@ describe('captureState', () => {
     gc.tryActivateAbility(gc.grantAbility('Delayed'));
     const cp = gc.captureState();
     expect(json(cp)).toEqual(cp);
-    expect(cp).toMatchObject({ time: 0, attributes: { Power: 10, Health: 50 }, nextEffectHandle: 3 });
+    expect(cp).toMatchObject({ time: 0, attributes: { Power: 10, Health: 50 }, nextEffectHandle: 2 });
     // A generated definition is carried whole; a registered one by name.
     expect(cp.effects.map((e) => [typeof e.effect === 'string' ? e.effect : `inline ${e.effect.name}`, e.state])).toEqual([['inline <OwnedTags>', 'active'], ['Burn', 'active']]);
     expect(cp.abilities.active).toEqual([{ id: 1, grant: 1, cursor: 0, ownedTags: null, wait: { began: expect.any(Number), due: 2, tagAdded: [], tagRemoved: [], events: [], inputs: [] } }]);
@@ -190,7 +190,7 @@ describe('restoreState', () => {
     const cp = json(dummy.captureState());
     const aura = cp.effects.find((e) => e.effect === 'Aura')!;
     expect(aura.modifiers[0]).toMatchObject({ from: group.idOf(mage) });
-    expect(cp.effects.find((e) => e.effect === 'Frozen')!.modifiers[0]).toEqual({ attribute: 'Health', operation: 'Add', magnitude: 30 });
+    expect(cp.effects.find((e) => e.effect === 'Frozen')!.modifiers[0]).toEqual({ attribute: 'Health', operation: 'Add', magnitude: 30, captured: 30 });
 
     const g2 = new ControllerGroup();
     const mage2 = make(g2, 7);

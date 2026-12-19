@@ -14,8 +14,9 @@ Milestone 3. Implemented:
 - Effects applied from one controller to another, and one order of events for all controllers at one instant (§9.3).
 - Spatial queries and the default team model (§17.1 to §17.3, `src/gc/spatial.ts`). Teams come from the data: the controller configuration's `Team`, replaced by the placement's.
 - Input routing (§11, `src/input.ts`): mappings, action sets, `OnPressed`, `OnReleased` and `WhileHeld`, routing to grants by `InputID`.
+- State persistence (§14, `src/persistence.ts`, `src/world-save.ts`): a controller's `GCSnapshot` and a world save, see [persistence.md](persistence.md).
 
-Not implemented: asynchronous validation, prediction, persistence, networking, and the §9.5.1 random generator.
+Not implemented: the prediction authority side and the network wire format.
 
 ## Rules
 

@@ -58,9 +58,15 @@ export {
   DEFAULT_INT_BUDGET, DeterministicRng, RNG_PROFILE, RngError,
   type RngErrorCode, type RngState,
 } from './gc/rng.ts';
-export { errorCode, isDataErrorCode, SceneRefusedError, UgasError, type DataErrorCode, type PredictionErrorCode, type RuntimeErrorCode } from './errors.ts';
+export { errorCode, InvalidSavedStateError, isDataErrorCode, SceneRefusedError, UgasError, type DataErrorCode, type PredictionErrorCode, type RuntimeErrorCode, type SaveRefusalReason } from './errors.ts';
 export {
   PredictionClient, predictedAttemptId,
   type ActivationRequest, type PredictionEvent, type PredictionOptions, type PredictionUpdate, type RequestNode, type UpdateResult,
 } from './gc/prediction.ts';
 export type { ControllerState, RunTrace, TraceEvent, TraceState } from './scenario/driver.ts';
+export {
+  attributeSetsOf, captureController, checkSnapshot, restoreController, SAVE_VERSION,
+  type ActiveEffectRecord, type AttributeSetLayout, type CaptureOptions, type GCSnapshot, type RestoreOptions as SnapshotRestoreOptions,
+  type RegionMembership, type SerializedAbilityGrant, type SerializedAttribute, type SerializedAttributeSet,
+} from './persistence.ts';
+export { WORLD_SAVE_EXTENSION, type SavedInstance, type WorldSave } from './world-save.ts';

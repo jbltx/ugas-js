@@ -35,6 +35,10 @@ export interface PipelineModifier extends ResolvedModifier {
 export interface BoundModifier extends Omit<EffectModifier, 'magnitude'> {
   magnitude: number | AttributeBasedMagnitude;
   from?: Attributes;
+  /** A captured `Snapshot` magnitude: the backing attribute's value it was captured from. */
+  captured?: number;
+  /** A live `Source` magnitude whose instigator is gone: the last value it read, now its value (§14.3.2 `SourceLastValues`). */
+  last?: number;
 }
 
 /** A Current-Value modifier of an active instance; an `AttributeBased` magnitude here is live (§9.4.2). */
@@ -216,6 +220,17 @@ export class Attributes {
       throw e;
     } finally {
       for (const [s, modifiers, held] of saved) { s.modifiers = modifiers; s.held = held; }
+    }
+  }
+
+  /** Whether the standing dependencies (bounds, live and held magnitudes, on every controller) form a cycle (§9.4.2). Changes nothing. */
+  hasCycle(): boolean {
+    try {
+      for (const n of this.names) this.checkCycle(n);
+      return false;
+    } catch (e) {
+      if (e instanceof UgasError) return true;
+      throw e;
     }
   }
 

@@ -98,6 +98,8 @@ export interface ApplyOptions {
    * Instant application and a merge. Absent: the instance holds no stream and runs no calculation.
    */
   stream?: DeterministicRng;
+  /** `SourceAbility` (§14.3.2): the `Name` of the ability whose Commit or task makes the application. */
+  sourceAbility?: string;
 }
 
 /** An application's level (§9.9): 1 when none is given; anything but an integer >= 1 throws. */
@@ -294,6 +296,46 @@ export class ControllerGroup {
     this.members.push(gc);
   }
 
+  /**
+   * @internal A world load (§14.6): the members become `list`, in that order. A controller left out
+   * is no longer a member; the order is the creation order, so the identifiers.
+   */
+  setMembers(list: readonly GameplayController[]): void {
+    this.members.splice(0, this.members.length, ...list);
+  }
+
+  /** Operations open now (§14.2): an application, execution, removal or expiry, a task run, and the callbacks inside them. */
+  private open = 0;
+
+  /**
+   * Whether an operation is open (§14.2): the runtime is inside an application, an execution, a
+   * removal or an expiry, a wait's continuation, or a callback it makes from one of them. A capture
+   * is refused then.
+   */
+  get operationOpen(): boolean {
+    return this.open > 0;
+  }
+
+  /** @internal Runs `fn` as one operation (see `operationOpen`). */
+  operate<T>(fn: () => T): T {
+    this.open++;
+    try {
+      return fn();
+    } finally {
+      this.open--;
+    }
+  }
+
+  /** @internal A world load (§14.6): the group's clock reads `t`; the members are restored to it. */
+  resetClock(t: number): void {
+    this.now = t;
+    // The monotonic clock is real time and never goes back: it keeps its reading, coupled from `t` on.
+    if (this.monotonicClock === 'advance' && this.coupledAt > t) {
+      this.monotonic += (this.coupledAt - t) * 1000;
+      this.coupledAt = t;
+    }
+  }
+
   /** The group's one ordering sequence: the next key, also for an outside wait (see `advanceUntil`). */
   nextOrder(): number {
     return this.sequence++;
@@ -327,6 +369,16 @@ export class ControllerGroup {
   /** Every member's effect events, in the one order they were processed in across the group. */
   get events(): readonly { controller: GameplayController; event: EffectEvent }[] {
     return this.log;
+  }
+
+  /** @internal The length of the event log, to unwind back to (see `unwindEvents`). */
+  eventMark(): number {
+    return this.log.length;
+  }
+
+  /** @internal Forgets the events logged since `mark` (a world load's created controllers). */
+  unwindEvents(mark: number): void {
+    this.log.length = Math.min(mark, this.log.length);
   }
 
   /** @internal Called by a member for each event it logs. */
@@ -376,6 +428,8 @@ interface Instance {
   level: number;
   /** The instigator of its application (§9.9), replaced by a `RunInMerge` re-application; null when none. */
   source: GameplayController | null;
+  /** `SourceAbility` of its application (§14.3.2), replaced by a `RunInMerge` re-application. */
+  ability?: string;
   expireAt?: number;
   /** A HasDuration instance's duration, evaluated when it was applied; its clock starts when it starts. */
   duration?: number;
@@ -409,6 +463,8 @@ export class GameplayController {
   private readonly queues = new Map<string, Instance[]>();
   private readonly log: EffectEvent[] = [];
   private nextHandle = 1;
+  /** Runtime-generated effects (a name in angle brackets) take handles below zero: the sequence counts only addressable effects. */
+  private nextGenerated = -1;
   private now = 0;
   private readonly resolveEffect?: (name: string) => unknown;
   private readonly abilityRegistry = new Map<string, AbilityDefinition>();
@@ -525,7 +581,8 @@ export class GameplayController {
         if (step && (!best || step.rank < best.rank || (step.rank === best.rank && step.key < best.key))) best = { gc, ...step };
       }
       if (accept && !accept(first, best!)) return;
-      best!.gc.processInstantStep(first);
+      const step = best!.gc;
+      step.group.operate(() => step.processInstantStep(first));
     }
   }
 
@@ -566,12 +623,12 @@ export class GameplayController {
    * unless the controller is speculating and `target` is another controller, when it is handed to
    * `speculation.overlay` and nothing is applied (§13.8.4).
    */
-  applyToOther(target: GameplayController, def: EffectDefinition, level: number, attempt: number): void {
+  applyToOther(target: GameplayController, def: EffectDefinition, level: number, attempt: number, sourceAbility?: string): void {
     if (this.speculation && target !== this) {
       this.speculation.overlay(attempt, target, def);
       return;
     }
-    target.applyEffect(def, { source: this, level });
+    target.applyEffect(def, { source: this, level, ...(sourceAbility !== undefined && { sourceAbility }) });
   }
 
   // ----------------------------------------------------------- checkpoint
@@ -596,10 +653,13 @@ export class GameplayController {
       order: i.order,
       // An instigator outside the group is gone: the instance has none (§12.4).
       ...(i.source && { source: members.includes(i.source) ? members.indexOf(i.source) : null }),
+      ...(i.ability !== undefined && { ability: i.ability }),
       modifiers: i.modifiers.map((m) => ({
         attribute: m.attribute, operation: m.operation, magnitude: m.magnitude,
         ...(m.channel !== undefined && { channel: m.channel }),
         ...(m.from && { from: id(members.find((c) => c.attributes === m.from), `effect ${JSON.stringify(i.def.name)}`) }),
+        ...(m.captured !== undefined && { captured: m.captured }),
+        ...(m.last !== undefined && { last: m.last }),
       })),
       ...(i.stream && { stream: i.stream.save() }),
     });
@@ -609,6 +669,7 @@ export class GameplayController {
       attributes: Object.fromEntries(this.attributes.names.map((n) => [n, this.attributes.base(n)])),
       effects: [...this.active.map(encode), ...[...this.queues.values()].flat().map(encode)],
       nextEffectHandle: this.nextHandle,
+      nextGeneratedHandle: this.nextGenerated,
       abilities: this.abilities.captureState({
         ability: (def) => (this.abilityRegistry.get(def.name) === def ? def.name : def),
         id: (gc) => id(gc, 'an ability target'),
@@ -654,6 +715,7 @@ export class GameplayController {
         handle: e.handle, def, state: e.state, start: e.start, order: e.order, level: e.level, ticks: e.ticks, modifiers, ...(stream && { stream }),
         // A checkpoint without `source` (none, or one older than the field) restores no instigator.
         source: typeof e.source === 'number' ? member(e.source) : null,
+        ...(e.ability !== undefined && { ability: e.ability }),
         ...(e.duration !== undefined && { duration: e.duration }), ...(e.expireAt !== undefined && { expireAt: e.expireAt }),
       };
     });
@@ -673,6 +735,7 @@ export class GameplayController {
     this.active = [];
     this.queues.clear();
     this.nextHandle = cp.nextEffectHandle;
+    this.nextGenerated = cp.nextGeneratedHandle ?? Math.min(0, ...cp.effects.map((e) => e.handle)) - 1;
     // Handle order is application order, which removeEffectsNamed follows.
     for (const inst of [...restored].sort((x, y) => x.handle - y.handle)) this.instances.set(inst.handle, inst);
     for (const inst of restored) {
@@ -700,6 +763,10 @@ export class GameplayController {
    * time (§9.1, §9.6). `options.source` is the instigator; without it the effect is self-applied.
    */
   applyEffect(effect: string | EffectDefinition, options: ApplyOptions = {}): ApplyResult {
+    return this.group.operate(() => this.applyNow(effect, options));
+  }
+
+  private applyNow(effect: string | EffectDefinition, options: ApplyOptions): ApplyResult {
     const def = this.definition(effect);
     const now = this.now;
     const instigator = options.source === undefined ? this : options.source;
@@ -749,6 +816,8 @@ export class GameplayController {
       // source), in place: the merge does not make the instance the last applied (§9.6, §9.4.2).
       inst.level = level;
       inst.source = instigator;
+      if (options.sourceAbility !== undefined) inst.ability = options.sourceAbility;
+      else delete inst.ability;
       inst.modifiers = modifiers;
       this.attributes.replaceMagnitudes(inst.handle, def.period ? modifiers.filter((m) => m.operation === 'Multiply') : modifiers);
       this.emit('merged', def.name, now, inst.handle);
@@ -757,8 +826,9 @@ export class GameplayController {
     if (def.maxInstances !== undefined && running.length + queue.length >= def.maxInstances)
       return this.reject(def, now);
 
-    const inst: Instance = { handle: this.nextHandle++, def, state: 'queued', start: now, order: -1, level, source: instigator, ticks: 0, duration, modifiers };
+    const inst: Instance = { handle: def.name.startsWith('<') ? this.nextGenerated-- : this.nextHandle++, def, state: 'queued', start: now, order: -1, level, source: instigator, ticks: 0, duration, modifiers };
     if (options.stream) inst.stream = options.stream;
+    if (options.sourceAbility !== undefined) inst.ability = options.sourceAbility;
     this.instances.set(inst.handle, inst);
     if (def.executionPolicy === 'RunInSequence' && running.length) {
       queue.push(inst);
@@ -783,9 +853,44 @@ export class GameplayController {
 
   /**
    * Removes an instance explicitly (§9.3 rule 6). Returns false when there is nothing to remove:
-   * a handle never issued, one an Instant application took, or one already ended.
+   * a handle never issued, one an Instant application took, or one already ended. Also false for
+   * a handle below 1: a generated effect restored by a load is not addressable (§14.4).
    */
   removeEffect(handle: EffectHandle): boolean {
+    if (!(handle >= 1)) return false;
+    return this.group.operate(() => this.removeNow(handle));
+  }
+
+  /**
+   * @internal A world load replaced the controllers of `gone` (§14.6 "Load"): an instance they
+   * instigated has an instigator that no longer exists (§9.9), and a live `Source` magnitude that
+   * reads one of them keeps the value it reads now (§9.4.2), as after a load whose instigator is gone.
+   * Emits nothing; no value changes.
+   */
+  detachFrom(gone: ReadonlySet<GameplayController>): void {
+    const goneAttributes = new Map([...gone].map((gc) => [gc.attributes, gc]));
+    for (const inst of [...this.active, ...[...this.queues.values()].flat()]) {
+      if (inst.source && gone.has(inst.source)) inst.source = null;
+      if (!inst.modifiers.some((m) => m.from && goneAttributes.has(m.from))) continue;
+      inst.modifiers = inst.modifiers.map((m) => {
+        if (!m.from || !goneAttributes.has(m.from) || typeof m.magnitude === 'number') return m;
+        const last = m.from.current(m.magnitude.backingAttribute);
+        const { from: _from, ...rest } = m;
+        return { ...rest, magnitude: evaluateAttributeBased(m.magnitude, last), last };
+      });
+      if (inst.state === 'queued') {
+        this.attributes.removeModifiers(inst.handle);
+        this.attributes.hold(inst.handle, this.currentValueModifiers(inst));
+      } else this.attributes.replaceMagnitudes(inst.handle, this.currentValueModifiers(inst));
+    }
+  }
+
+  /** @internal Removes any instance, a generated one restored by a load included (a world's region exit). */
+  removeAnyEffect(handle: EffectHandle): boolean {
+    return this.group.operate(() => this.removeNow(handle));
+  }
+
+  private removeNow(handle: EffectHandle): boolean {
     const inst = this.instances.get(handle);
     if (!inst || inst.state === 'ended') return false;
     if (inst.state === 'active') {
@@ -806,7 +911,7 @@ export class GameplayController {
    */
   removeEffectsNamed(effect: string): number {
     const handles = [...this.instances.values()].filter((i) => i.def.name === effect && i.state !== 'ended').map((i) => i.handle);
-    for (const h of handles) this.removeEffect(h);
+    this.group.operate(() => { for (const h of handles) this.removeNow(h); });
     return handles.length;
   }
 
@@ -876,7 +981,7 @@ export class GameplayController {
 
   /** Removes a grant, cancelling its active attempts and retiring its pending ones (§8.6 case 5, §8.8.1). */
   ungrantAbility(handle: AbilityHandle): boolean {
-    return this.abilities.ungrant(handle);
+    return this.group.operate(() => this.abilities.ungrant(handle));
   }
 
   /**
@@ -889,12 +994,12 @@ export class GameplayController {
   tryActivateAbility(handle: AbilityHandle | null, target?: GameplayController, options: { attemptId?: string; stream?: DeterministicRng } = {}): ActivationResult {
     // The invalid handle of a refused grant fails the Granted check (§4.3, §8.3 check 1).
     if (handle === null) return { activated: false, failed: 'Granted' };
-    return this.abilities.tryActivate(handle, target, options.attemptId, options.stream);
+    return this.group.operate(() => this.abilities.tryActivate(handle, target, options.attemptId, options.stream));
   }
 
   /** `CancelAbility` (§8.6): cancels the grant's active attempts. */
   cancelAbility(handle: AbilityHandle): void {
-    this.abilities.cancel(handle);
+    this.group.operate(() => this.abilities.cancel(handle));
   }
 
   isAbilityActive(handle: AbilityHandle): boolean {
@@ -908,7 +1013,7 @@ export class GameplayController {
 
   /** Removes several grants at once; their attempts, active or pending, are retired in start order (§8.6, §8.8.1). */
   ungrantAbilities(handles: readonly AbilityHandle[]): number {
-    return this.abilities.ungrantAll(handles);
+    return this.group.operate(() => this.abilities.ungrantAll(handles));
   }
 
   /**
@@ -919,17 +1024,17 @@ export class GameplayController {
    * `invalid-timeout`, `request-identity-reused` or `request-budget-exhausted`, changing nothing.
    */
   startAsyncActivation(request: AsyncActivationRequest): AttemptStatus {
-    return this.abilities.startAsync(request);
+    return this.group.operate(() => this.abilities.startAsync(request));
   }
 
   /** Delivers the validation result of a pending attempt (§8.8.3); ignored for any other. */
   resolveAsyncValidation(attemptId: string, ok: boolean): void {
-    this.abilities.resolveAsync(attemptId, ok);
+    this.group.operate(() => this.abilities.resolveAsync(attemptId, ok));
   }
 
   /** Cancels an attempt by ID: pending (§8.8.5) or active (§8.6), also an active one a synchronous activation was given that ID. Ignored for an unknown or ended one. */
   cancelAttempt(attemptId: string): void {
-    this.abilities.cancelAttempt(attemptId);
+    this.group.operate(() => this.abilities.cancelAttempt(attemptId));
   }
 
   /** @internal For `ControllerGroup.deliverTimeouts`. */
@@ -939,7 +1044,7 @@ export class GameplayController {
 
   /** @internal For `ControllerGroup.deliverTimeouts`. */
   expireTimeout(attemptId: string): void {
-    this.abilities.expireTimeout(attemptId);
+    this.group.operate(() => this.abilities.expireTimeout(attemptId));
   }
 
   /** Every asynchronous attempt this controller knows, in start order. */
@@ -954,12 +1059,12 @@ export class GameplayController {
 
   /** Delivers a gameplay event to this controller (§10.8 `WaitGameplayEvent`). */
   sendGameplayEvent(tag: string): void {
-    this.abilities.sendEvent(tag);
+    this.group.operate(() => this.abilities.sendEvent(tag));
   }
 
   /** Host-driven input state for `WaitInputRelease` (§10.8). Inputs start released. */
   setInputHeld(inputId: string, held: boolean): void {
-    this.abilities.setInputHeld(inputId, held);
+    this.group.operate(() => this.abilities.setInputHeld(inputId, held));
   }
 
   // ---------------------------------------------------------------- reads
@@ -1135,7 +1240,7 @@ export class GameplayController {
   /** §9.1 test 4: whether the application's live magnitudes would close a dependency cycle; `merging` is the instance a RunInMerge re-application merges into. */
   private closesCycle(def: EffectDefinition, modifiers: readonly BoundModifier[], merging: Instance | undefined): boolean {
     const cv = this.currentValueModifiers({ def, modifiers });
-    return this.attributes.closesCycle(merging?.handle ?? this.nextHandle, cv, merging !== undefined);
+    return this.attributes.closesCycle(merging?.handle ?? (def.name.startsWith('<') ? this.nextGenerated : this.nextHandle), cv, merging !== undefined);
   }
 
   private reject(def: EffectDefinition, now: number): ApplyResult {
@@ -1246,7 +1351,8 @@ export class GameplayController {
       const from = readFrom(m.magnitude);
       if (!from.has(m.magnitude.backingAttribute)) return null;
       const bound: BoundModifier = from === this.attributes ? m as BoundModifier : { ...m, magnitude: m.magnitude, from };
-      modifiers.push(m.magnitude.snapshot && def.durationPolicy !== 'Instant' ? this.resolve(bound) : bound);
+      modifiers.push(m.magnitude.snapshot && def.durationPolicy !== 'Instant'
+        ? { ...this.resolve(bound), captured: from.current(m.magnitude.backingAttribute) } : bound);
     }
     if (def.durationPolicy !== 'HasDuration') return { modifiers };
     const d = def.duration!;
@@ -1259,6 +1365,31 @@ export class GameplayController {
     if (!from.has(d.backingAttribute)) return null;
     const duration = evaluateAttributeBased(d, from.current(d.backingAttribute));
     return Number.isFinite(duration) && duration > 0 ? { modifiers, duration } : null;
+  }
+
+  /** @internal Whether the standing dependencies (bounds, live and held magnitudes) form a cycle (§9.4.2); changes nothing. */
+  hasDependencyCycle(): boolean {
+    return this.attributes.hasCycle();
+  }
+
+  /** @internal The definition of an ability by `Name` (§14.2: a capture reads an active attempt's cleanup tasks). */
+  abilityDefinitionOf(name: string): AbilityDefinition {
+    return this.abilityDefinition(name);
+  }
+
+  /** @internal Whether the data names an ability `name` this controller can read (§14.4.1 `unknown-reference`). */
+  knowsAbility(name: string): boolean {
+    try {
+      this.abilityDefinition(name);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** @internal A curve magnitude at a level (§9.4.2) for a restore (§14.4); undefined when the curve is unknown or refused. */
+  curveMagnitude(m: { curve: string; value?: number }, level: number): number | undefined {
+    return this.curveAt(m, level);
   }
 
   /** A curve magnitude at a level (§9.4.2), or undefined when the curve is unknown or refused. */

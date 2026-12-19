@@ -56,3 +56,21 @@ test('play with a bad script fails with JSON', () => {
   expect(r.out.ok).toBe(false);
   expect(r.out.error).toMatch(/bad script/);
 });
+
+test('play --save writes the end state; play --load starts from it, and a refused save fails with its code', () => {
+  const lava = join(arena, 'playtests/walk-into-lava.json');
+  const file = join(tmp, 'save.json');
+  const first = run(['play', arena, '-', '--save', file], JSON.stringify({ steps: [{ set: { 'Key.S': 1 } }, { advance: 1.6 }, { set: { 'Key.S': 0 } }] }));
+  expect(first.code).toBe(0);
+  const saved = JSON.parse(readFileSync(file, 'utf8'));
+  expect(saved).toMatchObject({ Version: 1, Scene: 'Arena' });
+  const resumed = run(['play', arena, '-', '--load', file], JSON.stringify({ steps: [{ advance: 3 }, { observe: 'inside' }] }));
+  const whole = run(['play', arena, lava]);
+  expect(resumed.code).toBe(0);
+  expect(resumed.out.observations.inside.instances[0].attributes).toEqual(whole.out.observations.inside.instances[0].attributes);
+
+  writeFileSync(file, JSON.stringify({ ...saved, Version: 99 }));
+  const bad = run(['play', arena, '--load', file]);
+  expect(bad.code).toBe(1);
+  expect(bad.out).toMatchObject({ ok: false, code: 'unsupported-version' });
+});

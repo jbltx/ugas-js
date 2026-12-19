@@ -16,6 +16,13 @@ Run a script headless. Prints `{ host, physics, note, observations: { <label>: s
 pnpm -s play games/arena games/arena/playtests/move-right.json
 ```
 
+Save and load across a run with `--save` and `--load` (a world save, [docs/persistence.md](persistence.md)): `--load` starts the script from a save of the same scene, `--save` writes the state at the end of the script. A save the runtime refuses prints `{ ok: false, error, code }`, with a `save-*` code, and exits 1.
+
+```sh
+pnpm -s play games/arena first-half.json --save /tmp/arena.json
+pnpm -s play games/arena second-half.json --load /tmp/arena.json
+```
+
 The script can also come from stdin. pnpm echoes the `$ node ...` line on stderr, with or without `-s`; stdout is pure JSON. So `pnpm -s play ... 2>/dev/null | jq` is safe.
 
 Script format, shared by both hosts:
@@ -33,6 +40,18 @@ Script format, shared by both hosts:
 A `set` step may add `"player": n` to feed local player n (§11.9), as in `{ "set": { "Key.D": 1 }, "player": 1 }`. Without it, the step feeds player 0.
 
 A `set` value is any finite number, so a script can drive an analog input too, such as `{ "Gamepad.LeftStick.X": 0.5 }`. A stick bound as one input (`Gamepad.LeftStick`) is read from its `.X` and `.Y` inputs. A value of 2 or 3 numbers sets a vector input in one call, as in `{ "Gamepad.LeftStick": [0.7, 0.7] }`: a diagonal move gives one edge (§11.10 "Vector inputs"). Naming `.X` alone changes that component only. The value goes through the binding's modifiers; `actions.Move` in the snapshot shows the result.
+
+Two more steps test a game across a save. `{ "save": "label" }` keeps the world save (§14.6) in memory under the label, as its JSON text would give it back; `{ "load": "label" }` loads the latest save of that label into the world. A `load` needs an earlier `save` of its label in the script. A save holds an ability in progress as if it were cancelled at the save: after the load it is inactive, and its cost and cooldown stay. Input is not saved ([docs/persistence.md](persistence.md)). The headless host keeps the inputs it holds, but a load is a change of GC for every player (§11.9): a key held across it stays off until released. The browser hook does not save or load: a script with these steps fails there with `This host cannot save`.
+
+```json
+{ "steps": [
+  { "set": { "Key.S": 1 } }, { "advance": 1.6 }, { "set": { "Key.S": 0 } },
+  { "save": "in-lava" },
+  { "advance": 3.0 }, { "observe": "burnt" },
+  { "load": "in-lava" },
+  { "advance": 3.0 }, { "observe": "burnt-again" }
+] }
+```
 
 A snapshot has `tick`, `time`, `scene`, `instances[]`, `regions[]`, `spawnPoints[]`, `actions`, `actionSets` (player 0's controlled instance's active action sets, in declaration order), `players` (only when a player other than 0 controls an instance: each player `{ index, instance, actions, actionSets }`, by index), `refusedBindings` (bindings the runtime left out, each `{ set, action?, input?, code, reason }`; an entry with no `action` is a repeated `ActionSet` and `Platform` pair, whose mappings all are left out; `code` is `not-implemented` or `data-refused`; empty with none) and `cues`. In an observation, `cues` lists every Gameplay Cue (§12) since the previous observation, or since the script started, in processing order; each is `{ tag, type, instance, source, effect, level, at }`, the §12.3 `CueContext`: `tag` is `CueTag`; `type` is `NotifyType`, `Execute` (a burst), `Add` or `Remove` (a looping cue starts or stops); `instance` is `Target`, the one it is on; `source` is `EffectContext.InstigatorGC`, the instigator of the effect instance that caused it (for `Remove`, the instance whose end took the count to 0), or null when it has none (a region's application) or no longer exists; `effect` is `EffectName`; `level` is `Level`; `at` is `Time`, the gameplay time. In `window.ugas.snapshot()` it lists the last tick's cues; `window.ugas.drainCues()` returns those since its last call. To check that a hit produced its cue, assert that the observation after it lists the tag on the instance that was hit. Each instance has:
 

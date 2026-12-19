@@ -21,6 +21,7 @@ import {
 import { ControllerGroup, GameplayController, type EffectHandle } from './gc/controller.ts';
 import type { EffectDefinition } from './gc/effects.ts';
 import { controllerFromConfig } from './gc/from-config.ts';
+import { loadWorld, saveWorld, type WorldInstance, type WorldSave, type WorldState } from './world-save.ts';
 
 export const DEFAULT_MOVE_SPEED = 5;
 const IDENTITY: Quat = [0, 0, 0, 1];
@@ -30,10 +31,7 @@ export const STARTUP_TAGS_EFFECT = '<StartupTags>';
 /** Name of the generated effect holding a region's `GrantedTags` (§17.4); not a legal entity name. */
 export const regionTagsEffect = (region: string) => `<Region ${region} GrantedTags>`;
 
-interface Instance {
-  id: string;
-  controller: string;
-  gc: GameplayController;
+interface Instance extends WorldInstance {
   position: Vec3 | null;
   rotation: Quat;
   /** The local player that controls it (§11.9 rule 2), from its placement's `PlayerIndex`. */
@@ -66,7 +64,7 @@ export interface World extends ViewerPort {
   readonly sceneName: string;
   /** The Gameplay Controller of a placed instance, by instance id. Throws on an unknown id. */
   controller(id: string): GameplayController;
-  /** The placed instances' ids, in placement (creation) order. */
+  /** The instances' ids, in creation order: placement order, or the order of the last loaded save. */
   readonly instanceIds: readonly string[];
   /**
    * One region membership evaluation (§17.4) at the group's current time, outside `advance`: every
@@ -112,6 +110,22 @@ export interface World extends ViewerPort {
    * instance, or an instance another player controls.
    */
   setPlayerInstance(player: number, id: string | null): void;
+  /**
+   * The world save (§14.6; docs/persistence.md). `captureTimestamp`: the host's clock reading,
+   * written only when given. Input is not saved; an active ability is saved as if cancelled now,
+   * and the world goes on unchanged. Throws `capture-refused` while an operation is open.
+   */
+  save(options?: { captureTimestamp?: number }): WorldSave;
+  /**
+   * Replaces the world's state with a save of the same scene (§14.6). Throws an
+   * `InvalidSavedStateError` (one of the §14.4.1 reasons) and changes nothing when it is refused.
+   * A load is a change of GC for every player (§11.9): it clears the router, pending input and
+   * buffer, and an input held now stays off until released; raw input and binding remaps are the
+   * host's and stay. It drops the cues not drained yet and emits none.
+   * After it, each placement left in the world with a `PlayerIndex` is the GC that player controls;
+   * any other instance has no player. A host gives a reassigned player its GC again.
+   */
+  load(data: unknown): void;
 }
 
 /** A region entry or exit, reported after its applications or its removals (§17.4). */
@@ -288,6 +302,7 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
       rotation: p.Rotation ?? IDENTITY,
       player,
       controlled: player !== undefined,
+      placement: true,
     };
     instances.push(inst);
     byId.set(id, inst);
@@ -521,7 +536,7 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
     }
     for (const [region, inst] of exits) {
       // Exactly the instances this region applied; one that already expired is simply gone.
-      for (const h of region.members.get(inst.id)!) inst.gc.removeEffect(h);
+      for (const h of region.members.get(inst.id)!) inst.gc.removeAnyEffect(h);
       region.members.delete(inst.id);
       options.onRegion?.({ event: 'left', region: region.name, instance: inst.id });
     }
@@ -611,15 +626,99 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
     });
   }
 
+  const placements = new Map<string, Entity>();
+  (scene.Placements ?? []).forEach((p: Entity, index: number) => {
+    if (p.Enabled !== false) placements.set(p.InstanceId ?? `${p.Controller}#${index}`, p);
+  });
+  let ids = freeze(instances.map((i) => i.id));
+
+  const state: WorldState = {
+    game, scene: name, group, anchors, instances, regions: regionList,
+    isPlacement: (id) => placements.has(id),
+    create(id, controller, team) {
+      const p = placements.get(id);
+      const position: Vec3 | null = p?.Position ?? null;
+      // Creating emits nothing a load would show: no trace line, no event in the group's log.
+      const observer = group.observer;
+      const mark = group.eventMark();
+      const cues = group.cueMark();
+      group.observer = undefined;
+      try {
+        const gc = controllerFromConfig(game, p ? p.Controller : controller!, {
+          group, startupEffects: false, team: p ? placementTeam(p) : team,
+          ...(p?.AttributeOverrides && { baseValues: p.AttributeOverrides }),
+          anchor: () => anchors.get(id)?.position ?? position,
+        });
+        // A placement's StartupTags effect is generated from its placement (§14.4 step 4).
+        if (p?.StartupTags?.length) gc.applyEffect(tagsEffect(STARTUP_TAGS_EFFECT, p.StartupTags));
+        const inst: Instance = {
+          id, controller: p ? p.Controller : controller!, gc, position, rotation: p?.Rotation ?? IDENTITY,
+          player: p?.PlayerIndex, controlled: p?.PlayerIndex !== undefined, placement: !!p,
+        };
+        return inst;
+      } finally {
+        group.observer = observer;
+        group.unwindEvents(mark);
+        group.unwindCues(cues);
+      }
+    },
+    setInstances(list) {
+      const next = list as readonly Instance[];
+      const kept = new Set(next.filter((i) => byId.get(i.id) === i));
+      instances.splice(0, instances.length, ...next);
+      byId.clear();
+      for (const inst of instances) {
+        byId.set(inst.id, inst);
+        idOf.set(inst.gc, inst.id);
+      }
+      // Control after a load comes from the scene alone (§14.6, §11.9): each placement the load leaves
+      // in the world is controlled by its PlayerIndex; any other instance by no player. What players
+      // controlled before, and a host's setPlayerInstance, play no part.
+      for (const pl of players.values()) pl.inst = undefined;
+      for (const inst of instances) {
+        inst.player = placements.get(inst.id)?.PlayerIndex;
+        inst.controlled = inst.player !== undefined;
+        if (inst.player !== undefined) playerOf(inst.player).inst = inst;
+      }
+      ids = freeze(instances.map((i) => i.id));
+      snapshot = null;
+    },
+    clock: () => ({ tick, time }),
+    install(clock) {
+      ({ tick, time } = clock);
+      // Input is not saved: every player's buffer, pending input and GC changes go; raw input and
+      // pending remaps stay (they are the host's). A load is a change of GC for every player
+      // (§11.9): held actions turn off, and an input held now stays off until released.
+      // The raw input is the host's as of the load: raw changes not routed yet are recorded first, so
+      // an input released before the load is not left held and waiting for a release.
+      for (const c of pending) if ('input' in c) router.setRaw(c.input, c.value, c.player);
+      pending = pending.filter((c) => 'table' in c);
+      plannedOwner.clear();
+      for (const inst of instances) if (inst.player !== undefined) plannedOwner.set(inst, inst.player);
+      for (const pl of players.values()) pl.buffered = [];
+      router.reset(time);
+      // A load is not an application (§14.4): it emits no cue, and cues not drained yet are of the replaced state.
+      group.drainCues();
+      pendingCues = [];
+      tickCues = [];
+      snapshot = null;
+      for (const l of [...listeners]) l();
+    },
+  };
+
   return {
     game,
     sceneName: name,
+    save: (options) => saveWorld(state, options),
+    load: (data) => loadWorld(state, data),
     controller(id) {
       const inst = byId.get(id);
       if (!inst) throw new Error(`controller: unknown instance "${id}"`);
       return inst.gc;
     },
-    instanceIds: freeze(instances.map((i) => i.id)),
+    get instanceIds() {
+      return ids;
+    },
     evaluateRegions() {
       evaluateRegions();
       snapshot = null;
