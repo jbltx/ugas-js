@@ -38,6 +38,8 @@ interface Instance extends WorldInstance {
   /** The local player that controls it (§11.9 rule 2), from its placement's `PlayerIndex`. */
   player: number | undefined;
   controlled: boolean;
+  /** Detached from its placement by the host (§18.3): a scene unload does not destroy it. Not saved. */
+  detached?: boolean;
 }
 
 /** A local player (§11.9): its raw input, its controlled instance and its input buffer (§11.7). */
@@ -124,32 +126,54 @@ export interface World extends ViewerPort {
    */
   destroy(id: string): void;
   /**
-   * Unloads the scene (§18.3, §4.3): its spawn points go, every instance of one of its placements
-   * is destroyed in creation order, one whole cleanup after another (each with its events, step 5
-   * included, before the next starts), then its regions are torn down: a GC still a member of one
-   * leaves it as by an exit (its region effects and granted tags are removed, `onRegion` reports
-   * `left`). An instance that is no placement (one a world load created from a `Controller`) is not
-   * destroyed: it keeps its anchor and stays in `instanceIds`. The unload is one request: requested
-   * inside an operation (a handler, a task, an observer), it returns at once and is carried out
-   * whole when the outermost operation completes, in order with the destructions requested before
-   * and after it; a destruction requested after it for an instance it destroys does nothing. The
-   * `subscribe` listeners are told once when it is complete. A second call, while one is queued or
-   * on an unloaded world, does nothing. A controller the host keeps in the world's group but outside
+   * Unloads the scene (§18.3, §4.3). Until it is carried out the scene is unchanged. Carried out, its
+   * spawn points go, every instance of one of its placements not detached (`detach`; read when the
+   * unload starts) is destroyed in creation order, one whole cleanup after another (each with its
+   * events, step 5 included, before the next starts), then its regions are torn down: a GC still a
+   * member of one leaves it as by an exit (its region effects and granted tags are removed,
+   * `onRegion` reports `left`). Any other instance (a detached one, one a world load created from a
+   * `Controller`) is not destroyed: it keeps its anchor and stays in `instanceIds`. From its first
+   * cleanup to its last exit it counts as an open operation: `save()` throws `capture-refused`, a
+   * restore and `load()` throw `load-too-early`.
+   *
+   * Requested between operations with nothing in progress, it is carried out inside the call. The
+   * unload is one request: requested inside an operation (a handler, a task, an observer), or while
+   * earlier destructions are being carried out (a `subscribe` listener), it returns at once and is
+   * carried out whole after the requests before it; a destruction requested after it for an
+   * instance it destroys does nothing. Such a deferred unload tells `subscribeUnload` once when
+   * complete. A world load accepted while it is queued drops it. The `subscribe` listeners are told
+   * once when any unload is complete. A call while one is queued or being carried out, or on a world
+   * that holds no scene, does nothing. A controller the host keeps in the world's group but outside
    * the world is not destroyed; it loses its references to the destroyed ones as §4.3 step 2 says.
    *
-   * Afterwards the snapshot has no region or spawn point, and lists only the instances that stayed.
-   * `advance`, `evaluateRegions` (no region), the input and binding calls work, and the calls that
-   * name an instance work on those that stayed. `save()` throws `capture-refused` and changes
-   * nothing (§14.2). `load()` is an ordinary world load: it brings the scene back inside the call
-   * (regions and spawn points from the scene, the save's instances), ends the GCs the world held,
-   * and when refused leaves the world unloaded, with nothing rebuilt.
+   * Afterwards the world holds no scene: the snapshot has no region or spawn point, and lists only
+   * the instances that stayed. `advance`, `evaluateRegions` (no region), the input and binding calls
+   * work, and the calls that name an instance work on those that stayed. `save()` throws
+   * `capture-refused` and changes nothing (§14.2). `load()` is an ordinary world load: it brings the
+   * scene back inside the call (regions and spawn points from the scene, the save's instances), ends
+   * the GCs the world held, and when refused leaves the world holding no scene, with nothing rebuilt.
    */
   unload(): void;
+  /**
+   * Called once each time a deferred unload completes (§18.3): one requested inside an operation,
+   * or while earlier destructions were being carried out. Never for an unload carried out inside its
+   * call, nor for a queued one a world load dropped. Returns an unsubscribe function.
+   */
+  subscribeUnload(listener: () => void): () => void;
+  /**
+   * Detaches a placed instance from its scene (§18.3): a later unload does not destroy it, and when
+   * it removes a region the instance is a member of, the instance leaves it as by an exit. It keeps
+   * its id and is still its placement's instance; a world save writes it as a placement entry.
+   * Detachment is not saved. An unload reads which instances it destroys when it starts. Throws
+   * `unknown-reference` for an unknown id. On an instance that is no placement's it does nothing (no
+   * unload destroys it); twice is harmless.
+   */
+  detach(instanceId: string): void;
   /**
    * The world save (§14.6; docs/persistence.md). `captureTimestamp`: the host's clock reading,
    * written only when given. Input is not saved; an active ability is saved as if cancelled now,
    * and the world goes on unchanged. Throws `capture-refused` while an operation is open, and while
-   * the scene is unloaded (§14.2, §18.3).
+   * the world holds no scene or an unload is being carried out (§14.2, §18.3).
    */
   save(options?: { captureTimestamp?: number }): WorldSave;
   /**
@@ -157,7 +181,7 @@ export interface World extends ViewerPort {
    * controller (`controller(id)` gives it); every controller the world held ends, as a destroyed one
    * (§4.3), with no event. Throws an `InvalidSavedStateError` (one of the §14.4.1 reasons) and
    * leaves nothing of the load when it is refused; throws `load-too-early` and changes nothing while
-   * an operation is open, or for a save of another scene of the data. Listeners of `subscribeLoad`
+   * an operation or an unload is open; accepted, it drops a queued unload (§18.3); or for a save of another scene of the data. Listeners of `subscribeLoad`
    * are told once when it completes. A load is a change of GC for every player (§11.9): it clears
    * the router, pending input and buffer, and an input held now stays off until released; raw input
    * and binding remaps are the host's and stay. It keeps the cues not drained yet, ahead of later
@@ -746,7 +770,9 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
     game, scene: name, group, anchors, instances, regions: regionList, actorId: options.actorId, attemptIds: new Map(),
     isPlacement: (id) => placements.has(id),
     create(id, controller, team) {
-      const p = placements.get(id);
+      // An entry with `Controller` is created from it and its `Team`, also when the scene has a
+      // placement of its id: that placement is then not instantiated (§14.6 rule 2).
+      const p = controller === undefined ? placements.get(id) : undefined;
       // Creating emits nothing a load would show: no trace line, no event in the group's log.
       const observer = group.observer;
       const mark = group.eventMark();
@@ -790,7 +816,7 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
       // controlled before, and a host's setPlayerInstance, play no part.
       for (const pl of players.values()) pl.inst = undefined;
       for (const inst of instances) {
-        inst.player = placements.get(inst.id)?.PlayerIndex;
+        inst.player = inst.placement ? placements.get(inst.id)?.PlayerIndex : undefined;
         inst.controlled = inst.player !== undefined;
         if (inst.player !== undefined) playerOf(inst.player).inst = inst;
       }
@@ -822,33 +848,49 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
     },
   };
 
-  /** Set when an unload is requested (§18.3): from then on a second one does nothing, and a save is refused. */
-  let unloaded = false;
+  /** Whether the world holds its scene (§18.3): from its load until the unload of it completes, then again from an accepted world load. */
+  let holdsScene = true;
+  /** The unload queued and not carried out yet (§18.3, §4.3); an accepted world load drops it. */
+  let queuedUnload: { dropped: boolean } | null = null;
+  /** Set while an unload is being carried out. */
+  let unloading = false;
+  const unloadListeners = new Set<() => void>();
 
   /**
-   * §18.3 "Unloading a Scene", one request carried out whole between operations (§4.3): the
-   * instances of the scene's placements are destroyed in creation order, one whole cleanup after
-   * another, inside this request, so no destruction requested meanwhile comes between two of them;
-   * one requested for such an instance then does nothing. Then the spawn points go, and the regions
-   * are torn down: a GC still a member of one leaves it as by an exit (§17.4), regions in declared
-   * order, members in creation order. Any other GC stays in the world with its anchor.
+   * §18.3 "Unloading a Scene", one request carried out whole between operations (§4.3): the spawn
+   * points go, then the instances of the scene's placements not detached, read now, are destroyed in
+   * creation order, one whole cleanup after another, inside this request, so no destruction requested
+   * meanwhile comes between two of them; one requested for such an instance then does nothing. Then
+   * the regions are torn down: a GC still a member of one leaves it as by an exit (§17.4), regions in
+   * declared order, members in creation order. Any other GC stays in the world with its anchor. From
+   * the first cleanup to the last exit it is one open operation for a capture, a restore and a load.
    */
-  function unloadNow(): void {
-    spawnPoints = freeze([]);
-    for (const inst of instances.filter((i) => i.placement)) inst.gc.destroyWithin();
-    for (const region of regionList) {
-      for (const inst of instances.filter((i) => region.members.has(i.id))) {
-        // Exactly the instances this region applied; one that already expired is simply gone.
-        for (const h of region.members.get(inst.id)!) inst.gc.removeAnyEffect(h);
-        region.members.delete(inst.id);
-        options.onRegion?.({ event: 'left', region: region.name, instance: inst.id });
-      }
+  function unloadNow(deferred: boolean): void {
+    unloading = true;
+    try {
+      group.holdOpen(() => {
+        spawnPoints = freeze([]);
+        for (const inst of instances.filter((i) => i.placement && !i.detached)) inst.gc.destroyWithin();
+        for (const region of regionList) {
+          for (const inst of instances.filter((i) => region.members.has(i.id))) {
+            // Exactly the instances this region applied; one that already expired is simply gone.
+            for (const h of region.members.get(inst.id)!) inst.gc.removeAnyEffect(h);
+            region.members.delete(inst.id);
+            options.onRegion?.({ event: 'left', region: region.name, instance: inst.id });
+          }
+        }
+        regionList.length = 0;
+        regionSnapshots = freeze([]);
+        snapshot = null;
+      });
+    } finally {
+      unloading = false;
     }
-    regionList.length = 0;
-    regionSnapshots = freeze([]);
-    snapshot = null;
+    holdsScene = false;
     // The host is told once, when the unload is complete.
     for (const l of [...listeners]) l();
+    // A deferred unload tells its completion once (§18.3); one carried out inside the call does not.
+    if (deferred) for (const l of [...unloadListeners]) l();
   }
 
   return {
@@ -856,7 +898,7 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
     sceneName: name,
     save: (options) => {
       // A world save names its scene: with none loaded the capture is refused and changes nothing (§14.2, §18.3).
-      if (unloaded) throw new UgasError('capture-refused', `save: the world holds no scene (§18.3); capture its GCs one by one (§14.2)`);
+      if (!holdsScene) throw new UgasError('capture-refused', `save: the world holds no scene (§18.3); capture its GCs one by one (§14.2)`);
       return saveWorld(state, options);
     },
     // Offline time (§14.5) is advanced first; a refused save changes nothing.
@@ -864,10 +906,19 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
       // Too early is decided before anything, the offline advance included (§14.4).
       checkLoadAllowed(group);
       const save = options === undefined ? data : advanceWorldSave(game, data, options.elapsed).save;
-      if (!unloaded) return loadWorld(state, save);
+      // An accepted load drops a queued unload: it is never carried out and tells nothing (§18.3).
+      // A refused one drops nothing.
+      const accepted = () => {
+        if (queuedUnload) queuedUnload.dropped = true;
+        queuedUnload = null;
+      };
+      if (holdsScene) {
+        loadWorld(state, save);
+        return accepted();
+      }
       // A world load into a world that holds no scene is an ordinary world load: the scene comes back
       // inside the call, its regions and spawn points rebuilt, and the GCs the world held end (§14.6
-      // rule 5). A refused load leaves the world unloaded, with nothing rebuilt.
+      // rule 5). A refused load leaves the world holding no scene, with nothing rebuilt.
       buildRegions();
       spawnPoints = sceneSpawnPoints();
       try {
@@ -878,15 +929,33 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
         spawnPoints = freeze([]);
         throw e;
       }
-      unloaded = false;
+      holdsScene = true;
+      accepted();
     },
     unload() {
-      // A second unload, requested while one is queued or after it, does nothing (§18.3).
-      if (unloaded) return;
-      unloaded = true;
-      // §4.3, §18.3: requested inside an operation, the whole unload is one request, carried out when
-      // the outermost one completes, in order with the destructions requested before and after it.
-      group.requestDestruction(unloadNow);
+      // An unload of a world that holds no scene, or one requested while another is queued or being
+      // carried out, does nothing and tells nothing (§18.3).
+      if (!holdsScene || queuedUnload || unloading) return;
+      // §4.3, §18.3: requested inside an operation, or while earlier destructions are carried out, the
+      // whole unload is one request, carried out after them; otherwise it is carried out inside the call.
+      const deferred = group.operationOpen || group.carryingDestructions;
+      const request = { dropped: false };
+      queuedUnload = request;
+      group.requestDestruction(() => {
+        if (request.dropped) return;
+        queuedUnload = null;
+        unloadNow(deferred);
+      });
+    },
+    subscribeUnload(listener) {
+      unloadListeners.add(listener);
+      return () => unloadListeners.delete(listener);
+    },
+    detach(id) {
+      const inst = byId.get(id);
+      if (!inst) throw new UgasError('unknown-reference', `detach: unknown instance "${id}"`);
+      // Detaching a GC that is the instance of no placement does nothing: no unload destroys it (§18.3).
+      if (inst.placement) inst.detached = true;
     },
     controller(id) {
       const inst = byId.get(id);

@@ -35,6 +35,6 @@ export interface ViewerPort {
   subscribeLoad(listener: () => void): () => void;
   /** Destroys an instance now (§4.3): it leaves the snapshot. Throws on an unknown id. */
   destroy(id: string): void;
-  /** Unloads the scene (§18.3): every instance is destroyed in creation order, then the regions go; the snapshot holds nothing. */
+  /** Unloads the scene (§18.3): its placements' instances not detached are destroyed in creation order, then the regions go; the snapshot lists only the instances that stayed. */
   unload(): void;
 }

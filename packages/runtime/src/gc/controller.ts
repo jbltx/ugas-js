@@ -411,7 +411,28 @@ export class ControllerGroup {
    * is refused then.
    */
   get operationOpen(): boolean {
-    return this.open > 0;
+    return this.open > 0 || this.held > 0;
+  }
+
+  /** Calls being carried out that count as one open operation for a capture, a restore and a world load (a scene unload, §18.3). */
+  private held = 0;
+
+  /**
+   * @internal Runs `fn` as one open operation for a capture, a restore and a world load only
+   * (`operationOpen`): the destructions it requests are still carried out as between operations.
+   */
+  holdOpen<T>(fn: () => T): T {
+    this.held++;
+    try {
+      return fn();
+    } finally {
+      this.held--;
+    }
+  }
+
+  /** @internal Whether destructions requested earlier are being carried out now (§4.3). */
+  get carryingDestructions(): boolean {
+    return this.carrying;
   }
 
   /**

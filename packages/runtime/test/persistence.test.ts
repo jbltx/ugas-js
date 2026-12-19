@@ -552,12 +552,21 @@ describe('a world save (§14.6)', () => {
     expect(JSON.stringify(target.getSnapshot())).toBe(snap);
     expect(['player-1', 'goblin-1', 'goblin-2'].map((id) => JSON.stringify(target.controller(id).captureState()))).toEqual(cps);
   }
-  test('a placement\'s Controller and Team are ignored (§14.6)', () => {
+  test('an entry with Controller is read from it, also under a placement\'s id (§14.6 rule 2)', () => {
     const s = text(inLava());
     Object.assign(s.Instances[1], { Controller: 'Dragon', Team: 'Nobody' });
+    // Read first: a configuration the game does not have is refused, the placement is not used.
     const fresh = createWorld(game());
+    expect(() => fresh.load(s)).toThrow(/no controller configuration "Dragon"/);
+    Object.assign(s.Instances[1], { Controller: 'Goblin', Team: 'Nobody' });
     fresh.load(s);
     expect(fresh.instanceIds).toEqual(['player-1', 'goblin-1', 'goblin-2']);
+    expect(fresh.controller('goblin-1').team).toBe('Nobody');
+    // It is no placement's instance: a save writes it with its Controller and Team, an unload keeps it.
+    const again = fresh.save().Instances[1]!;
+    expect([again.Controller, again.Team]).toEqual(['Goblin', 'Nobody']);
+    fresh.unload();
+    expect(fresh.instanceIds).toEqual(['goblin-1']);
   });
   test('refuses another Version', () => refusesWorld((s) => { s.Version = 7; }, 'unsupported-version'));
   test('refuses a running record without ActivationOrder', () => refusesWorld((s) => { delete s.Instances[0].Snapshot.ActiveEffects[0].ActivationOrder; }, 'malformed'));
@@ -1069,8 +1078,6 @@ describe('Instances order is creation order (§14.6)', () => {
     w.advance(0.25);
     const s = JSON.parse(JSON.stringify(w.save()));
     s.Instances.reverse();
-    // Controller and Team on a placement's entry are ignored.
-    Object.assign(s.Instances[0], { Controller: 'Nope', Team: 'Nobody' });
     const fresh = createWorld(game());
     fresh.load(s);
     expect(fresh.instanceIds).toEqual(['goblin-2', 'goblin-1', 'player-1']);
