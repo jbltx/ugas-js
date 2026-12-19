@@ -95,6 +95,12 @@ export interface PlayOptions {
   trace?: boolean;
   /** Called once the controllers exist, before anything is checked or played, with them by id. */
   onControllers?: (controllers: ReadonlyMap<string, GameplayController>) => void;
+  /**
+   * Execution Calculations the host registers on the scenario's group, by `CalculatorClass`
+   * (§9.5, §15.5), beside an inline world's `Roll` ones. A name an inline `Roll` already takes is
+   * a `scenario-invalid` ScenarioError.
+   */
+  calculations?: Readonly<Record<string, ExecutionCalculation>>;
 }
 
 export interface Play { observations: CoreObservation[]; states: Frame[]; events: EventRecord[]; trace?: RunTrace }
@@ -519,7 +525,11 @@ function controllerState(gc: GameplayController, withGrants = false): Controller
 export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = {}): Play | typeof UNSUPPORTED {
   checkSeeds(scenario);
   if (unsupportedPart(scenario)) return UNSUPPORTED;
-  const { scenario: s, calculations } = inlineCalculations(scenario);
+  const { scenario: s, calculations: inline } = inlineCalculations(scenario);
+  for (const name of Object.keys(options.calculations ?? {}))
+    if (Object.hasOwn(inline, name))
+      throw new ScenarioError('scenario-invalid', `${s.id}: calculation ${JSON.stringify(name)} is the name of an inline Roll of the scenario`);
+  const calculations = { ...inline, ...options.calculations };
   const step = options.step ?? Infinity;
   const trace = options.trace ?? false;
   // A scene, and whether the scenario asserts that it is refused (a `scene` check stands alone).

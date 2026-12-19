@@ -1,6 +1,6 @@
 import { gameCurves, type Entity, type Game } from './game.ts';
 import { AnchorStore } from './anchors.ts';
-import { SceneRefusedError, UgasError } from './errors.ts';
+import { rethrown, SceneRefusedError, UgasError } from './errors.ts';
 import {
   checkPlayer, checkRawValue, InputRouter, moveKeys, RawInput, type RawValue,
   type ActionEdge, type BindingInfo, type BindingOverride, type DeviceInput, type MoveKeys, type RemapOptions, type RemapResult,
@@ -638,7 +638,7 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
               result = inst.gc.applyEffect(effect, { source: null }); // a region has no instigator (§12.4, §17.4)
             } catch (e) {
               const n = typeof effect === 'string' ? effect : effect.name;
-              throw new Error(`Region "${region.name}" applying ${n} to "${inst.id}": ${e instanceof Error ? e.message : String(e)}`);
+              throw rethrown(`Region "${region.name}" applying ${n} to "${inst.id}": ${e instanceof Error ? e.message : String(e)}`, e);
             }
             // A rejected application is not retried until the next entry. An Instant one leaves no
             // instance, so its handle is not kept: there is nothing to remove on exit.
