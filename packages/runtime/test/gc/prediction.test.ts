@@ -4,6 +4,7 @@ import { errorCode } from '../../src/errors.ts';
 import { ControllerGroup, GameplayController } from '../../src/gc/controller.ts';
 import { PredictionClient, type PredictionOptions, type PredictionUpdate } from '../../src/gc/prediction.ts';
 import type { ControllerCheckpoint } from '../../src/gc/checkpoint.ts';
+import { normalizeAbility } from '../../src/gc/abilities.ts';
 
 const effects: Record<string, unknown> = {
   Cost10: { Name: 'Cost10', DurationPolicy: 'Instant', Modifiers: [{ Attribute: 'Mana', Operation: 'Add', Magnitude: -10 }] },
@@ -734,3 +735,196 @@ test('a predicted dependent with no grant adds no node and no event; the root go
   expect(client.receive({ epoch: 1, owner: 'p', revision: 1, checkpointFrame: 1, resolvedThrough: 1, outcomes: [{ base: 1, accepted: [true, true] }], includedBases: [], completeHistory: true, state: before }))
     .toEqual({ status: 'applied' });
 });
+
+// §9.5 rule 4, §13.4: a non-predictable calculation the check before the speculative commit does not
+// find. The speculation is unwound and the request goes on unpredicted, as if the check had found it.
+describe('PredictionClient: a non-predictable calculation found late (§9.5 rule 4)', () => {
+  const lateEffects: Record<string, unknown> = {
+    ...effects,
+    Secret: { Name: 'Secret', DurationPolicy: 'Instant', Executions: [{ CalculatorClass: 'Secret' }] },
+  };
+  // Not resolvable by name: granted from its definition, so the check cannot read it.
+  const hidden = normalizeAbility({
+    Name: 'Hidden', Cost: 'CostCast',
+    Tasks: [{ Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Shield' } }, { Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Secret' } }, wait],
+  });
+  // Its non-predictable effect comes after a wait: found in a step.
+  const delayed = normalizeAbility({
+    Name: 'Delayed', Tasks: [{ Type: 'WaitDelay', Params: { Duration: 1 } }, { Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Secret' } }, wait],
+  });
+  // Waits for Hold's owned tag to go: found when Hold is cancelled.
+  const watcher = normalizeAbility({
+    Name: 'Watcher', Tasks: [{ Type: 'WaitTagRemoved', Params: { Tag: 'State.Holding' } }, { Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Secret' } }, wait],
+  });
+  const lateAbilities: Record<string, unknown> = { ...abilities, Hold: { Name: 'Hold', Tags: { ActivationOwnedTags: ['State.Holding'] }, Tasks: [wait] } };
+  const secret = { predictable: false, execute: (_s: unknown, _t: unknown, c: { rng: { nextInt(a: number, b: number): number } }) => [{ Attribute: 'Mana', Operation: 'Add', Magnitude: -c.rng.nextInt(1, 7) }] };
+
+  function world(options: Partial<PredictionOptions> = {}, late?: { onReplay: boolean }) {
+    const group = new ControllerGroup({ monotonicClock: 'host', calculations: { Secret: secret as never } });
+    const gc = new GameplayController({
+      group, seed: '7', attributes: [{ Name: 'Mana', BaseValue: 100 }],
+      resolveEffect: (n) => lateEffects[n], resolveAbility: (n) => lateAbilities[n],
+    });
+    gc.grantAbility('Fire');
+    gc.grantAbility(hidden);
+    gc.grantAbility('Hold');
+    gc.grantAbility(delayed);
+    gc.grantAbility(watcher);
+    // A host application during the node's activation, on a replay only: the check never sees it.
+    const onApply = late ? (n: { replay: boolean }) => { if (n.replay && late.onReplay) gc.applyEffect('Secret'); } : undefined;
+    const client = new PredictionClient(gc, { epoch: 1, owner: 'p', ...(onApply && { onApply }), ...options });
+    return { group, gc, client };
+  }
+  // The client that sends the request unpredicted from the start: no prediction allowed this frame.
+  const unpredicted = () => world({ maxActions: 0 });
+  const seen = (w: ReturnType<typeof world>) => ({
+    state: JSON.stringify(w.gc.captureState()), stream: w.gc.controllerStreamState(), cues: w.group.drainCues().map(({ cue: c }) => `${c.type} ${c.cue} ${c.at}`),
+    events: w.client.events, request: w.client.request(1), journal: w.client.journalBases(), overlays: w.client.overlays(), rng: w.client.stream(1, 0),
+  });
+  // The authority's result: the activation run on its own state.
+  function authority(nodes: string[]) {
+    const { gc } = world();
+    for (const a of nodes) gc.tryActivateAbility(gc.grantedAbilities().find((g) => g.ability === a)!.handle);
+    return gc.captureState();
+  }
+  const update = (u: Partial<PredictionUpdate> & { revision: number; state: ControllerCheckpoint }): PredictionUpdate => ({
+    epoch: 1, owner: 'p', checkpointFrame: 0, resolvedThrough: 0, outcomes: [], includedBases: [], completeHistory: true, ...u,
+  });
+
+  test('applied by an ability the check cannot read: no throw, unwound, sent unpredicted, then the authority applies', () => {
+    const a = world();
+    const b = unpredicted();
+    const req = { base: 1, seed: '42', nodes: [{ sub: 0, parent: null, ability: 'Hidden' }] };
+    expect(a.client.submit(structuredClone(req))).toBeUndefined();
+    b.client.submit(structuredClone(req));
+    expect(a.client.events).toEqual([{ type: 'authority', base: 1 }, { type: 'send', base: 1 }]);
+    expect(a.gc.currentValue('Mana')).toBe(100);
+    expect(seen(a)).toEqual(seen(b));
+    const state = authority(['Hidden']);
+    for (const w of [a, b]) {
+      w.client.step(16, 16);
+      expect(w.client.receive(update({ revision: 1, checkpointFrame: 1, resolvedThrough: 1, outcomes: [{ base: 1, accepted: [true] }], state }))).toEqual({ status: 'applied' });
+    }
+    expect(a.gc.currentValue('Mana')).toBeLessThan(90);
+    expect(seen(a)).toEqual(seen(b));
+    // The next request is predicted as usual: the frame's action count was given back.
+    const c = world();
+    c.client.submit({ base: 1, seed: '42', nodes: [{ sub: 0, parent: null, ability: 'Hidden' }] });
+    c.client.submit({ base: 2, seed: '43', nodes: [{ sub: 0, parent: null, ability: 'Fire' }] });
+    expect(c.client.events.at(-2)).toEqual({ type: 'predict', base: 2 });
+  });
+
+  test('found in a dependent node: the whole request, root included, is unwound and sent unpredicted', () => {
+    const a = world();
+    const b = world({ maxActions: 0 });
+    const req = { base: 1, seed: '42', nodes: [{ sub: 0, parent: null, ability: 'Fire' }, { sub: 1, parent: 0, ability: 'Hidden' }] };
+    expect(() => a.client.submit(structuredClone(req))).not.toThrow();
+    b.client.submit(structuredClone(req));
+    expect(a.client.events).toEqual([{ type: 'authority', base: 1 }, { type: 'send', base: 1 }]);
+    expect(a.gc.currentValue('Mana')).toBe(100);
+    expect(a.client.stream(1, 1)).toBeUndefined();
+    expect(seen(a)).toEqual(seen(b));
+    const state = authority(['Fire', 'Hidden']);
+    for (const w of [a, b])
+      expect(w.client.receive(update({ revision: 1, resolvedThrough: 1, outcomes: [{ base: 1, accepted: [true, true] }], state }))).toEqual({ status: 'applied' });
+    expect(seen(a)).toEqual(seen(b));
+    expect(a.gc.currentValue('Mana')).toBeLessThan(80);
+  });
+
+  test('found on a replay: the replay of the request is unwound, it leaves the journal, nothing is sent again', () => {
+    const late = { onReplay: false };
+    const a = world({}, late);
+    const before = a.gc.captureState();
+    a.client.submit({ base: 1, seed: '42', nodes: [{ sub: 0, parent: null, ability: 'Fire' }] });
+    expect(a.client.events).toEqual([{ type: 'predict', base: 1 }, { type: 'send', base: 1 }]);
+    a.client.step(16, 16);
+    late.onReplay = true;
+    expect(a.client.receive(update({ revision: 1, state: before }))).toEqual({ status: 'applied' });
+    // As a client that never predicted it: the checkpoint and the replayed step only.
+    expect(a.client.journalBases()).toEqual([]);
+    expect(a.client.events.filter((e) => e.type === 'send')).toEqual([{ type: 'send', base: 1 }]);
+    expect(a.client.events.slice(-2)).toEqual([{ type: 'replay-step', frame: 1 }, { type: 'update', revision: 1 }]);
+    expect(a.client.stream(1, 0)).toBeUndefined();
+    const b = unpredicted();
+    b.client.submit({ base: 1, seed: '42', nodes: [{ sub: 0, parent: null, ability: 'Fire' }] });
+    b.client.step(16, 16);
+    b.client.receive(update({ revision: 1, state: before }));
+    const cues = (w: ReturnType<typeof world>) => w.group.drainCues().map(({ cue: c }) => `${c.type} ${c.cue} ${c.at}`);
+    expect(cues(a)).toEqual(cues(b));
+    // The ordering keys the first prediction took (it stood until the update) stay taken: only the
+    // keys differ, not the order.
+    const keyless = (w: ReturnType<typeof world>) => JSON.stringify(w.gc.captureState()).replace(/"(order|began)":\d+/g, '"$1":0');
+    expect(keyless(a)).toBe(keyless(b));
+    expect(a.gc.controllerStreamState()).toEqual(b.gc.controllerStreamState());
+    // The authoritative result then applies normally.
+    const state = authority(['Fire']);
+    for (const w of [a, b]) w.client.receive(update({ revision: 2, checkpointFrame: 1, resolvedThrough: 1, outcomes: [{ base: 1, accepted: [true] }], state }));
+    expect(a.gc.currentValue('Mana')).toBe(90);
+    expect(keyless(a)).toBe(keyless(b));
+  });
+
+  const keyless = (w: ReturnType<typeof world>) => JSON.stringify(w.gc.captureState()).replace(/"(order|began)":\d+/g, '"$1":0');
+  const node = (base: number, ability: string, seed: string | null) => ({ base, ...(seed !== null && { seed }), nodes: [{ sub: 0, parent: null, ability }] });
+
+  test('found in a step: that request leaves the journal and the speculation is rebuilt; the other stays predicted', () => {
+    const a = world();
+    const b = world();
+    a.client.submit(node(1, 'Fire', '42'));
+    a.client.submit(node(2, 'Delayed', '43'));
+    // The reference sends Delayed unpredicted from the start.
+    b.client.submit(node(1, 'Fire', '42'));
+    b.client.submit(node(2, 'Delayed', null));
+    expect(a.client.journalBases()).toEqual([1, 2]);
+    for (let i = 0; i < 3; i++) for (const w of [a, b]) expect(() => w.client.step(16, 0.5)).not.toThrow();
+    expect(a.client.journalBases()).toEqual([1]);
+    expect(b.client.journalBases()).toEqual([1]);
+    expect(a.gc.currentValue('Mana')).toBe(90);
+    expect(keyless(a)).toBe(keyless(b));
+    expect(a.gc.controllerStreamState()).toEqual(b.gc.controllerStreamState());
+    expect(a.client.stream(1, 0)!.save()).toEqual(b.client.stream(1, 0)!.save());
+    expect(a.client.stream(2, 0)).toBeUndefined();
+    expect(a.client.overlays()).toEqual(b.client.overlays());
+    expect(a.client.events.filter((e) => e.type === 'send')).toEqual([{ type: 'send', base: 1 }, { type: 'send', base: 2 }]);
+    // The authoritative result then applies normally.
+    const { gc: auth } = world();
+    for (const ab of ['Fire', 'Delayed']) auth.tryActivateAbility(auth.grantedAbilities().find((g) => g.ability === ab)!.handle);
+    auth.advance(1.5);
+    const state = auth.captureState();
+    for (const w of [a, b]) expect(w.client.receive(update({ revision: 1, checkpointFrame: 3, resolvedThrough: 2, outcomes: [{ base: 1, accepted: [true] }, { base: 2, accepted: [true] }], state }))).toEqual({ status: 'applied' });
+    expect(a.gc.currentValue('Mana')).toBeLessThan(90);
+    expect(keyless(a)).toBe(keyless(b));
+  });
+
+  test('found in a cancel: the request whose task it set off leaves the journal; the others stay predicted', () => {
+    const a = world();
+    const b = world();
+    for (const [w, seed] of [[a, '43'], [b, null]] as const) {
+      w.client.submit(node(1, 'Hold', '42'));
+      w.client.submit(node(2, 'Watcher', seed));
+      w.client.submit(node(3, 'Fire', '44'));
+      w.client.step(16, 0.5);
+    }
+    expect(a.client.journalBases()).toEqual([1, 2, 3]);
+    for (const w of [a, b]) expect(() => w.client.cancel(1)).not.toThrow();
+    expect(a.client.journalBases()).toEqual([1, 3]);
+    expect(b.client.journalBases()).toEqual([1, 3]);
+    expect(a.gc.currentValue('Mana')).toBe(90);
+    expect(a.gc.allTagCount('State.Holding')).toBe(0);
+    expect(keyless(a)).toBe(keyless(b));
+    expect(a.gc.controllerStreamState()).toEqual(b.gc.controllerStreamState());
+    expect(a.client.stream(3, 0)!.save()).toEqual(b.client.stream(3, 0)!.save());
+    expect(a.client.events.at(-1)).toEqual({ type: 'cancel', base: 1 });
+    for (const w of [a, b]) w.client.step(16, 0.5);
+    expect(keyless(a)).toBe(keyless(b));
+  });
+
+  test('applied by an attempt no request predicted (one the authority started) in a step: still not-implemented', () => {
+    const a = world();
+    a.gc.tryActivateAbility(a.gc.grantedAbilities().find((g) => g.ability === 'Delayed')!.handle);
+    a.client.submit(node(1, 'Fire', '42'));
+    let code: string | undefined;
+    for (let i = 0; i < 3 && !code; i++) try { a.client.step(16, 0.5); } catch (e) { code = errorCode(e); }
+    expect(code).toBe('not-implemented');
+  });
+});
+
