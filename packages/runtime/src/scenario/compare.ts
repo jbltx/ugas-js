@@ -77,7 +77,9 @@ export function judgeCoreExpectation(exp: CoreExpectation, obs: unknown, tol: To
       }
       break;
     case 'executions':
-      if (!intEqual(obs.count, exp.count)) diff('count', exp.count, obs.count);
+      // A reported count asserts nothing: the advance pass compares it with the run's other observations.
+      if (exp.report) { if (!isNum(obs.count) || !Number.isInteger(obs.count)) diff('count', 'an integer', obs.count); }
+      else if (exp.count === undefined || !intEqual(obs.count, exp.count)) diff('count', exp.count ?? null, obs.count);
       break;
     case 'application':
     case 'activation':
@@ -132,12 +134,19 @@ export function judgeCoreExpectation(exp: CoreExpectation, obs: unknown, tol: To
     case 'missed': {
       // In order; `first_at` and `period` within the tolerance, the rest exactly (README, "missed").
       const got = obs.list;
-      const ok = Array.isArray(got) && got.length === exp.list.length && exp.list.every((w, i) => {
+      if (exp.report || exp.list === undefined) {
+        // A reported list: each entry needs its `effect` and a positive `count` (README, "report").
+        const ok = Array.isArray(got) && got.every((g) => isObj(g) && typeof g.effect === 'string' && isNum(g.count) && Number.isInteger(g.count) && g.count > 0);
+        if (!ok) diff('list', 'entries with an effect and a positive count', got);
+        break;
+      }
+      const want = exp.list;
+      const ok = Array.isArray(got) && got.length === want.length && want.every((w, i) => {
         const g: unknown = got[i];
         return isObj(g) && g.effect === w.effect && g.apply === w.apply && numbersEqual(g.first_at, w.first_at, tol) &&
           numbersEqual(g.period, w.period, tol) && intEqual(g.count, w.count) && g.on_application === w.on_application;
       });
-      if (!ok) diff('list', exp.list, got);
+      if (!ok) diff('list', want, got);
       break;
     }
   }
