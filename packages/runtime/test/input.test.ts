@@ -1603,18 +1603,25 @@ describe('local players (§11.9)', () => {
 });
 
 describe('remapping (§11.8)', () => {
-  test('a remap takes effect at the next update, for every player; the old input does nothing', () => {
+  const ref = (bindingIndex: number, slot: number | string = 0) => ({ actionSet: 'Main', platform: 'PC', bindingIndex, slot });
+  const kb = (input: string) => ({ device: 'Keyboard', input });
+  const released = '  - Type: WaitInputRelease\n    Params: { InputID: Act }\n  - Type: ApplyEffectToOwner\n    Params: { EffectClass: Tick }\n';
+
+  test('a remap takes effect at the next update, for its player only; the old input does nothing', () => {
     const w = basic('OnPressed', { placements: ['    PlayerIndex: 0\n', '    PlayerIndex: 1\n'] });
-    expect(w.remapBinding('Act', 'Key.Space', 'Key.Q')).toEqual([]);
+    expect(w.remapBinding('Act', 'Key.Space', 'Key.Q')).toEqual({ applied: true, changed: [ref(0)], conflicts: [] });
     expect(w.bindingsForAction('Act').map((b) => b.inputs.map((i) => i.input))).toEqual([['Key.Q'], ['Key.E']]);
+    expect(w.bindingsForAction('Act', { player: 1 }).map((b) => b.inputs.map((i) => i.input))).toEqual([['Key.Space'], ['Key.E']]);
     w.setRawInput('Key.Space', 1);
-    w.advance(0.1);
-    expect(hits(w, 'p')).toBe(0);
-    w.setRawInput('Key.Q', 1);
     w.setRawInput('Key.Q', 1, 1);
     w.advance(0.1);
+    expect([hits(w, 'p'), hits(w, 'q')]).toEqual([0, 0]);
+    w.setRawInput('Key.Q', 1);
+    w.setRawInput('Key.Space', 1, 1);
+    w.advance(0.1);
     expect([hits(w, 'p'), hits(w, 'q')]).toEqual([1, 1]);
-    expect(w.getBindingOverrides()).toEqual([{ set: 'Main', platform: 'PC', binding: 0, slot: 0, input: 'Key.Q' }]);
+    expect(w.getBindingOverrides()).toEqual([{ actionSet: 'Main', platform: 'PC', action: 'Act', from: kb('Key.Space'), to: kb('Key.Q') }]);
+    expect(w.getBindingOverrides(1)).toEqual([]);
   });
 
   test('a remap is processed in call order with input calls', () => {
@@ -1630,50 +1637,194 @@ describe('remapping (§11.8)', () => {
     expect(hits(w)).toBe(1);
   });
 
-  const twoActions = (other = '') => world({
-    actions: action('Act', 'OnPressed') + '\n' + action('Other', 'OnPressed'),
+  test('a remap changes every rebindable binding of the action that uses the input, in any slot and every set', () => {
+    const w = world({
+      actions: action('Act', 'OnPressed'),
+      sets: set('Main', ['Act']) + '\n' + set('Alt', ['Act']),
+      mappings: rawMapping('Main', [['Act', 'Key.Space'], ['Act', 'Key.LeftShift+Key.Space'], ['Act', 'Key.Space', '    bIsRebindable: false\n']])
+        + '\n' + rawMapping('Alt', [['Act', 'Key.Space']]),
+    });
+    expect(w.remapBinding('Act', 'Key.Space', 'Key.Q').changed).toEqual([ref(0), ref(1, 1), { ...ref(0), actionSet: 'Alt' }]);
+    expect(w.bindingsForAction('Act', { set: 'Main' }).map((b) => b.inputs.map((i) => i.input))).toEqual([['Key.Q'], ['Key.LeftShift', 'Key.Q'], ['Key.Space']]);
+    // Only in one set when given.
+    expect(w.remapBinding('Act', 'Key.Q', 'Key.R', { set: 'Alt' }).changed).toEqual([{ ...ref(0), actionSet: 'Alt' }]);
+    expect(w.bindingsForAction('Act', { set: 'Main' })[0]!.inputs[0]!.input).toBe('Key.Q');
+  });
+
+  const twoActions = (other = '', otherInputs = 'Key.E') => world({
+    actions: action('Act', 'OnPressed') + '\n' + action('Other', 'OnReleased'),
     sets: set('Main', ['Act', 'Other']),
-    mappings: rawMapping('Main', [['Act', 'Key.Space'], ['Other', 'Key.E', other]]),
-    grants: '  - AbilityClass: Count\n    InputID: Act\n',
+    mappings: rawMapping('Main', [['Act', 'Key.Space'], ['Other', otherInputs, other]]),
+    grants: '  - AbilityClass: Count\n    InputID: Act\n  - AbilityClass: Count\n    InputID: Other\n',
   });
 
-  test('a conflict in the same set is reported (warn) and both bindings use the input', () => {
-    const w = twoActions();
-    expect(w.remapBinding('Act', 'Key.Space', 'Key.E')).toEqual([{ set: 'Main', platform: 'PC', binding: 1, action: 'Other', slot: 0, input: 'Key.E' }]);
-    expect(w.bindingsForAction('Other')[0]!.inputs[0]!.input).toBe('Key.E');
-  });
-
-  test('swap: the conflicting binding takes the old input', () => {
-    const w = twoActions();
-    w.remapBinding('Act', 'Key.Space', 'Key.E', { conflict: 'swap' });
-    expect(w.bindingsForAction('Other')[0]!.inputs[0]!.input).toBe('Key.Space');
+  test('report (the default): the remap applies and lists the conflicts; a chord using the input in one slot counts', () => {
+    const w = twoActions('', 'Key.LeftShift+Key.E');
+    expect(w.remapBinding('Act', 'Key.Space', 'Key.E')).toEqual({ applied: true, changed: [ref(0)], conflicts: [ref(1, 1)] });
+    expect(w.bindingsForAction('Other')[0]!.inputs.map((i) => i.input)).toEqual(['Key.LeftShift', 'Key.E']);
     expect(w.bindingsForAction('Act')[0]!.inputs[0]!.input).toBe('Key.E');
   });
 
-  test('bIsRebindable: false is refused, and so is a swap with it; nothing changes', () => {
-    const w = twoActions('    bIsRebindable: false\n');
-    expect(() => w.remapBinding('Other', 'Key.E', 'Key.Q')).toThrow(/not rebindable/);
-    expect(() => w.remapBinding('Act', 'Key.Space', 'Key.E', { conflict: 'swap' })).toThrow(/cannot swap with action "Other"/);
-    expect(() => w.remapBinding('Act', 'Key.Z', 'Key.Q')).toThrow(/no binding of the action uses "Key.Z"/);
-    expect(() => w.remapBinding('Act', 'Key.Space', '')).toThrow(/non-empty/);
-    expect(w.getBindingOverrides()).toEqual([]);
-    expect(w.bindingsForAction('Other')[0]!.rebindable).toBe(false);
+  test('a conflict is a binding of another action: another binding of the same action is not one', () => {
+    const w = world({ actions: action('Act', 'OnPressed'), sets: set('Main', ['Act']), mappings: rawMapping('Main', [['Act', 'Key.Space'], ['Act', 'Key.E']]) });
+    expect(w.remapBinding('Act', 'Key.Space', 'Key.E', { mode: 'swap' })).toEqual({ applied: true, changed: [ref(0)], conflicts: [] });
   });
 
-  test('a remap that would make the binding refused is refused', () => {
-    const w = world({
-      actions: doc('input_action', 'Name: Move\nValueType: Axis2D\n'), sets: set('Main', ['Move']),
-      mappings: doc('input_mapping', 'ActionSet: Main\nPlatform: PC\nBindings:\n  - Action: Move\n    Inputs:\n      - { Device: Gamepad, Input: Gamepad.LeftStick }\n'),
-      grants: '  - AbilityClass: Count\n    InputID: Move\n',
-    });
-    expect(() => w.remapBinding('Move', 'Gamepad.LeftStick', 'Key.W')).toThrow(/would be refused/);
-    w.remapBinding('Move', 'Gamepad.LeftStick', 'Gamepad.RightStick');
-    w.setRawInput('Gamepad.RightStick.X', 1);
+  test('swap: each conflicting slot takes the old input; conflicts are the swapped slots, also in changed', () => {
+    const w = twoActions();
+    expect(w.remapBinding('Act', 'Key.Space', 'Key.E', { mode: 'swap' })).toEqual({ applied: true, changed: [ref(0), ref(1)], conflicts: [ref(1)] });
+    expect(w.bindingsForAction('Other')[0]!.inputs[0]!.input).toBe('Key.Space');
+    expect(w.bindingsForAction('Act')[0]!.inputs[0]!.input).toBe('Key.E');
+    expect(w.getBindingOverrides()).toEqual([
+      { actionSet: 'Main', platform: 'PC', action: 'Act', from: kb('Key.Space'), to: kb('Key.E') },
+      { actionSet: 'Main', platform: 'PC', action: 'Other', from: kb('Key.E'), to: kb('Key.Space') },
+    ]);
+  });
+
+  test('every reason: a refused call changes nothing and says why', () => {
+    const refused = (reason: string) => ({ applied: false, reason, changed: [], conflicts: [] });
+    const fixed = twoActions('    bIsRebindable: false\n');
+    expect(fixed.remapBinding('Other', 'Key.E', 'Key.Q')).toEqual(refused('NoMatch')); // not rebindable
+    expect(fixed.remapBinding('Act', 'Key.Z', 'Key.Q')).toEqual(refused('NoMatch'));
+    expect(fixed.remapBinding('Nope', 'Key.Space', 'Key.Q')).toEqual(refused('NoMatch'));
+    expect(fixed.remapBinding('Act', 'Key.Space', 'Key.Q', { set: 'Nope' })).toEqual(refused('NoMatch'));
+    expect(fixed.remapBinding('Act', 'Key.Space', 'Key.E', { mode: 'swap' })).toEqual(refused('SwapNotRebindable'));
+    expect(fixed.remapBinding('Act', 'Key.Space', '')).toEqual(refused('InvalidInput'));
+    expect(fixed.remapBinding('Act', 'Key.Space', 'Key.Nope')).toEqual(refused('InvalidInput'));
+    expect(fixed.remapBinding('Act', 'Key.Space', { device: 'Keyboard', input: 'Gamepad.FaceBottom' })).toEqual(refused('InvalidInput'));
+    expect(fixed.remapBinding('Act', 'Key.Space', { device: 'Joystick', input: 'Button1' })).toEqual(refused('InvalidInput'));
+    expect(fixed.remapBinding('Act', 'Key.Space', 'Gamepad.LeftStick')).toEqual(refused('ComponentMismatch'));
+    // Raw input is read by name: a custom input named like a stick reports two components too.
+    expect(fixed.remapBinding('Act', 'Key.Space', { device: 'Custom', customDeviceName: 'W', input: 'Mouse.Axis' })).toEqual(refused('ComponentMismatch'));
+    // Report mode still lists a conflict that is not rebindable.
+    expect(fixed.remapBinding('Act', 'Key.Space', 'Key.E').conflicts).toEqual([ref(1)]);
+    expect(fixed.getBindingOverrides()).toHaveLength(1);
+
+    const chord = world({ actions: action('Act', 'OnPressed'), sets: set('Main', ['Act']), mappings: rawMapping('Main', [['Act', 'Key.LeftShift+Key.1']]) });
+    expect(chord.remapBinding('Act', 'Key.1', 'Key.LeftShift')).toEqual(refused('DuplicateInput'));
+    expect(chord.getBindingOverrides()).toEqual([]);
+    // A swap into a chord that already holds the old input.
+    const swapInto = twoActions('', 'Key.Space+Key.E');
+    expect(swapInto.remapBinding('Act', 'Key.Space', 'Key.E', { mode: 'swap' })).toEqual(refused('DuplicateInput'));
+    expect(swapInto.getBindingOverrides()).toEqual([]);
+    // A bad mode or player is a programming error.
+    expect(() => fixed.remapBinding('Act', 'Key.Space', 'Key.Q', { mode: 'warn' as 'report' })).toThrow(/mode must be/);
+    expect(() => fixed.remapBinding('Act', 'Key.Space', 'Key.Q', { player: -1 })).toThrow(/player must be an integer from 0/);
+  });
+
+  const stick = () => world({
+    actions: doc('input_action', 'Name: Move\nValueType: Axis2D\n'), sets: set('Main', ['Move']),
+    mappings: doc('input_mapping', 'ActionSet: Main\nPlatform: PC\nBindings:\n  - Action: Move\n    Inputs:\n      - { Device: Gamepad, Input: Gamepad.LeftStick }\n'),
+    grants: '  - AbilityClass: Count\n    InputID: Move\n',
+  });
+
+  test('a remap may change the device when the component counts match', () => {
+    const w = stick();
+    expect(w.remapBinding('Move', 'Gamepad.LeftStick', 'Key.W').reason).toBe('ComponentMismatch');
+    expect(w.remapBinding('Move', 'Gamepad.LeftStick', 'Gamepad.RightStick.X').reason).toBe('ComponentMismatch');
+    expect(w.remapBinding('Move', 'Gamepad.LeftStick', 'Mouse.Axis').applied).toBe(true);
+    w.setRawInput('Mouse.Axis', [1, 0]);
     w.advance(0.1);
     expect(w.getSnapshot().actions.Move).toEqual([1, 0]);
+
+    const key = basic('OnPressed');
+    expect(key.remapBinding('Act', { device: 'Keyboard', input: 'Key.Space' }, { device: 'Gamepad', input: 'Gamepad.FaceBottom' }).applied).toBe(true);
+    expect(key.bindingsForAction('Act')[0]!.inputs).toEqual([{ slot: 0, device: 'Gamepad', input: 'Gamepad.FaceBottom' }]);
+    const horn = { device: 'Custom', customDeviceName: 'Wheel', input: 'Horn' };
+    expect(key.remapBinding('Act', 'Key.E', horn).applied).toBe(true);
+    expect(key.bindingsForAction('Act')[1]!.inputs).toEqual([{ slot: 0, ...horn }]);
+    key.setRawInput('Gamepad.FaceBottom', 1);
+    key.advance(0.1);
+    key.setRawInput('Gamepad.FaceBottom', 0);
+    key.setRawInput('Horn', 1);
+    key.advance(0.1);
+    expect(hits(key)).toBe(2);
+    // The custom input is named whole: another custom device does not match it.
+    expect(key.remapBinding('Act', { ...horn, customDeviceName: 'Stick' }, 'Key.Q').reason).toBe('NoMatch');
+    expect(key.remapBinding('Act', horn, 'Key.Q').applied).toBe(true);
+    // A string that follows the Touch notation names a Touch input (§11.4).
+    expect(key.remapBinding('Act', 'Key.Q', 'Touch.Button.Hint').applied).toBe(true);
+    expect(key.bindingsForAction('Act')[1]!.inputs).toEqual([{ slot: 0, device: 'Touch', input: 'Touch.Button.Hint' }]);
   });
 
-  test('reset to defaults restores the set\'s authored inputs', () => {
+  test('remaps are per player: reset and load act on one player\'s remaps', () => {
+    const w = basic('OnPressed', { placements: ['    PlayerIndex: 0\n', '    PlayerIndex: 1\n'] });
+    w.remapBinding('Act', 'Key.Space', 'Key.Q', { player: 1 });
+    w.remapBinding('Act', 'Key.E', 'Key.R');
+    expect(w.getBindingOverrides(1)).toEqual([{ actionSet: 'Main', platform: 'PC', action: 'Act', from: kb('Key.Space'), to: kb('Key.Q') }]);
+    w.resetBindings('Main');
+    expect(w.getBindingOverrides()).toEqual([]);
+    expect(w.getBindingOverrides(1)).toHaveLength(1);
+    w.setRawInput('Key.Q', 1, 1);
+    w.setRawInput('Key.Q', 1, 0);
+    w.advance(0.1);
+    expect([hits(w, 'p'), hits(w, 'q')]).toEqual([0, 1]);
+    w.setBindingOverrides([], 1);
+    expect(w.getBindingOverrides(1)).toEqual([]);
+    expect(() => w.resetBindings('Nope')).toThrow(/unknown Action Set/);
+  });
+
+  test('a saved remap names its slot by content: it finds the slot at another position', () => {
+    const a = twoActions();
+    a.remapBinding('Act', 'Key.Space', 'Key.E', { mode: 'swap' });
+    const saved = JSON.parse(JSON.stringify(a.getBindingOverrides()));
+    // The same game with its bindings in the other order.
+    const b = world({
+      actions: action('Act', 'OnPressed') + '\n' + action('Other', 'OnReleased'),
+      sets: set('Main', ['Act', 'Other']),
+      mappings: rawMapping('Main', [['Other', 'Key.E'], ['Act', 'Key.Space']]),
+    });
+    b.setBindingOverrides(saved);
+    expect(b.getBindingOverrides()).toEqual([saved[1], saved[0]]); // in b's binding order
+    expect(b.bindingsForAction('Act')).toEqual([{ actionSet: 'Main', platform: 'PC', bindingIndex: 1, action: 'Act', rebindable: true, inputs: [{ slot: 0, ...kb('Key.E') }] }]);
+    b.setRawInput('Key.E', 1);
+    b.advance(0.1);
+    expect(hits(b)).toBe(1);
+  });
+
+  test('a load drops the entries that no longer match, silently, and keeps the others', () => {
+    const w = twoActions('    bIsRebindable: false\n');
+    const entry = (action: string, from: string, to: unknown, extra = {}) => ({ actionSet: 'Main', platform: 'PC', action, from: kb(from), to, ...extra });
+    const good = entry('Act', 'Key.Space', kb('Key.Q'));
+    w.setBindingOverrides([
+      entry('Act', 'Key.Z', kb('Key.R')), // no slot with that authored input
+      entry('Gone', 'Key.Space', kb('Key.R')), // no such action
+      entry('Act', 'Key.Space', kb('Key.R'), { actionSet: 'Gone' }), // no such set
+      entry('Act', 'Key.Space', kb('Key.R'), { platform: 'Console' }), // no Console mapping
+      entry('Other', 'Key.E', kb('Key.R')), // not rebindable
+      entry('Act', 'Key.Space', kb('Key.Nope')), // not a valid input
+      entry('Act', 'Key.Space', 'Gamepad.LeftStick'), // not a device input object
+      entry('Act', 'Key.Space', { device: 'Gamepad', input: 'Gamepad.LeftStick' }), // two components for one
+      entry('Act', 'Key.Space', { device: 'Custom', customDeviceName: 'W', input: 'Mouse.Axis' }), // read as two components
+      null,
+      good,
+    ] as never);
+    expect(w.getBindingOverrides()).toEqual([good]);
+    expect(() => w.setBindingOverrides({} as never)).toThrow(/expected an array/);
+    expect(w.getBindingOverrides()).toEqual([good]);
+    // An entry that would put one input in two slots of a binding is dropped too.
+    const chord = world({ actions: action('Act', 'OnPressed'), sets: set('Main', ['Act']), mappings: rawMapping('Main', [['Act', 'Key.LeftShift+Key.1']]) });
+    chord.setBindingOverrides([{ actionSet: 'Main', platform: 'PC', action: 'Act', from: kb('Key.1'), to: kb('Key.LeftShift') }]);
+    expect(chord.getBindingOverrides()).toEqual([]);
+  });
+
+  test('a load keeps an entry for another platform\'s mapping when it matches; it changes nothing here; reset drops it', () => {
+    const w = world({
+      actions: action('Act', 'OnPressed'), sets: set('Main', ['Act']),
+      mappings: mapping('Main', { Act: ['Key.Space'] }) + '\n'
+        + doc('input_mapping', 'ActionSet: Main\nPlatform: Console\nBindings:\n  - Action: Act\n    Inputs:\n      - { Device: Gamepad, Input: Gamepad.FaceBottom }\n'),
+    });
+    const pad = (input: string) => ({ device: 'Gamepad', input });
+    const pc = { actionSet: 'Main', platform: 'PC', action: 'Act', from: kb('Key.Space'), to: kb('Key.Q') };
+    const sw = { actionSet: 'Main', platform: 'Console', action: 'Act', from: pad('Gamepad.FaceBottom'), to: pad('Gamepad.FaceRight') };
+    w.setBindingOverrides([sw, { ...sw, from: pad('Gamepad.FaceTop') }, pc]);
+    expect(w.getBindingOverrides()).toEqual([pc, sw]);
+    expect(w.bindingsForAction('Act').map((b) => [b.platform, b.inputs.map((i) => i.input)])).toEqual([['PC', ['Key.Q']]]);
+    w.resetBindings('Main');
+    expect(w.getBindingOverrides()).toEqual([]);
+  });
+
+  test('reset restores the set\'s authored inputs', () => {
     const w = basic('OnPressed');
     w.remapBinding('Act', 'Key.Space', 'Key.Q');
     w.resetBindings('Main');
@@ -1681,26 +1832,12 @@ describe('remapping (§11.8)', () => {
     w.setRawInput('Key.Space', 1);
     w.advance(0.1);
     expect(hits(w)).toBe(1);
-    expect(() => w.resetBindings('Nope')).toThrow(/unknown Action Set/);
   });
 
-  test('overrides are plain data: saved from one world and given back to another', () => {
-    const a = twoActions();
-    a.remapBinding('Act', 'Key.Space', 'Key.E', { conflict: 'swap' });
-    const saved = JSON.parse(JSON.stringify(a.getBindingOverrides()));
-    const b = twoActions();
-    b.setBindingOverrides(saved);
-    expect(b.getBindingOverrides()).toEqual(saved);
-    b.setRawInput('Key.E', 1);
-    b.advance(0.1);
-    expect(hits(b)).toBe(1);
-    expect(() => b.setBindingOverrides([{ set: 'Main', platform: 'PC', binding: 9, slot: 0, input: 'Key.Q' }])).toThrow(/no binding 9/);
-    expect(() => b.setBindingOverrides([{ set: 'Main', platform: 'PC', binding: 0, slot: 1, input: 'Key.Q' }])).toThrow(/no input slot/);
-    expect(b.getBindingOverrides()).toEqual(saved);
-  });
+  // §11.8 "A changed binding is released, then new".
 
   test('a held binding that is rebound turns off with no OnReleased; WaitInputRelease completes', () => {
-    const w = basic('OnReleased', { tasks: '  - Type: WaitInputRelease\n    Params: { InputID: Act }\n  - Type: ApplyEffectToOwner\n    Params: { EffectClass: Tick }\n' });
+    const w = basic('OnReleased', { tasks: released });
     w.setRawInput('Key.Space', 1);
     w.advance(0.1);
     w.controller('p').tryActivateAbility(w.controller('p').grantedAbilities()[0]!.handle);
@@ -1713,6 +1850,298 @@ describe('remapping (§11.8)', () => {
     w.setRawInput('Key.Space', 0);
     w.advance(0.1);
     expect(hits(w)).toBe(1);
+  });
+
+  test('a rebound binding whose new input is held stays off until released, even when the action was on through its old input', () => {
+    const w = basic('OnPressed', { tasks: released });
+    w.setRawInput('Key.Space', 1);
+    w.setRawInput('Key.Q', 1);
+    w.advance(0.1); // on through Space: a press, Count waits for the release
+    expect(hits(w)).toBe(0);
+    w.remapBinding('Act', 'Key.Space', 'Key.Q');
+    w.advance(0.1); // the binding turns off: the wait ends (+1); Q, held, does not press
+    expect(hits(w)).toBe(1);
+    w.setRawInput('Key.Q', 0);
+    w.setRawInput('Key.Q', 1);
+    w.advance(0.1); // the next press turns it on
+    w.setRawInput('Key.Q', 0);
+    w.advance(0.1);
+    expect(hits(w)).toBe(2);
+  });
+
+  test('an action on through a binding the call does not change stays on; the changed one stays off until released', () => {
+    const w = basic('WhileHeld');
+    w.setRawInput('Key.Space', 1);
+    w.setRawInput('Key.E', 1);
+    w.setRawInput('Key.Q', 1);
+    w.advance(0.1);
+    expect(hits(w)).toBe(1);
+    w.remapBinding('Act', 'Key.Space', 'Key.Q');
+    w.advance(0.1); // still on through E
+    expect(hits(w)).toBe(2);
+    w.setRawInput('Key.E', 0);
+    w.advance(0.1); // E released: off, though Q is held
+    w.advance(0.1);
+    expect(hits(w)).toBe(2);
+    w.setRawInput('Key.Q', 0);
+    w.setRawInput('Key.Q', 1);
+    w.advance(0.1);
+    expect(hits(w)).toBe(3);
+  });
+
+  test('a hold in progress on a rebound binding is dropped', () => {
+    const w = world({ actions: action('Act', 'OnPressed'), sets: set('Main', ['Act']), mappings: rawMapping('Main', [['Act', 'Key.Space', '    HoldThreshold: 0.3\n']]) });
+    w.setRawInput('Key.Space', 1);
+    w.advance(0.1);
+    w.remapBinding('Act', 'Key.Space', 'Key.Q');
+    w.advance(0.1);
+    w.advance(0.5);
+    expect(hits(w)).toBe(0);
+    w.setRawInput('Key.Q', 1);
+    w.advance(0.1);
+    w.advance(0.3);
+    expect(hits(w)).toBe(1);
+  });
+
+  test('buffered entries are kept across a remap', () => {
+    const w = world({
+      actions: action('Act', 'OnPressed'),
+      sets: set('Main', ['Act'], 'InputBuffer: { Enabled: true, BufferWindow: 0.5, MaxBufferSize: 2 }\n'),
+      mappings: mapping('Main', { Act: ['Key.Space'] }),
+      tasks: '  - Type: ApplyEffectToOwner\n    Params: { EffectClass: Tick }\nTags:\n  ActivationBlockedTags: [State.Busy]\n',
+    });
+    const h = w.controller('p').applyEffect('Busy').handle!;
+    w.setRawInput('Key.Space', 1);
+    w.advance(0.1); // blocked: buffered
+    w.remapBinding('Act', 'Key.Space', 'Key.Q');
+    w.advance(0.1);
+    w.controller('p').removeEffect(h);
+    w.advance(0.1);
+    expect(hits(w)).toBe(1);
+  });
+
+  test('a swapped binding of another action is released, then new: no OnReleased', () => {
+    const w = twoActions();
+    w.setRawInput('Key.E', 1);
+    w.advance(0.1); // Other on
+    w.remapBinding('Act', 'Key.Space', 'Key.E', { mode: 'swap' });
+    w.advance(0.1); // Other's binding is now Space: off, no OnReleased; Act's is E, held: off until released
+    w.setRawInput('Key.E', 0);
+    w.advance(0.1);
+    expect(hits(w)).toBe(0);
+    w.setRawInput('Key.E', 1);
+    w.advance(0.1);
+    expect(hits(w)).toBe(1);
+  });
+
+  for (const how of ['reset', 'load'] as const) {
+    test(`a binding changed by ${how} is released, then new`, () => {
+      const w = basic('OnReleased', { tasks: released });
+      w.remapBinding('Act', 'Key.Space', 'Key.Q');
+      w.setRawInput('Key.Q', 1);
+      w.setRawInput('Key.Space', 1);
+      w.advance(0.1); // on through Q; Count waits for the release
+      w.controller('p').tryActivateAbility(w.controller('p').grantedAbilities()[0]!.handle);
+      if (how === 'reset') w.resetBindings('Main');
+      else w.setBindingOverrides([]);
+      w.advance(0.1); // off without OnReleased: the wait ends; Space, held, stays off
+      expect(hits(w)).toBe(1);
+      w.setRawInput('Key.Q', 0);
+      w.setRawInput('Key.Space', 0);
+      w.advance(0.1); // nothing was on: no OnReleased
+      expect(hits(w)).toBe(1);
+    });
+  }
+});
+
+describe('a player changes GC (§11.9)', () => {
+  const free = (trigger: string, extra: Partial<Parameters<typeof world>[0]> = {}) => basic(trigger, extra);
+  const controlled = (w: World) => w.getSnapshot().instances.map((i) => i.controlled);
+
+  test('control moves to another instance at the next update; input then goes to it', () => {
+    const w = free('WhileHeld');
+    w.setPlayerInstance(0, 'q');
+    expect(controlled(w)).toEqual([true, false]);
+    w.advance(0.1);
+    expect(controlled(w)).toEqual([false, true]);
+    w.setRawInput('Key.Space', 1);
+    w.advance(0.1);
+    expect([hits(w, 'p'), hits(w, 'q')]).toEqual([0, 1]);
+    w.setRawInput('Key.D', 1);
+    w.advance(0.1);
+    expect(w.getSnapshot().instances.map((i) => i.intent?.velocity[0] ?? null)).toEqual([null, 5]);
+  });
+
+  test('a held action turns off with no OnReleased, and a WaitInputRelease on the old GC completes', () => {
+    const w = free('OnReleased', { tasks: '  - Type: WaitInputRelease\n    Params: { InputID: Act }\n  - Type: ApplyEffectToOwner\n    Params: { EffectClass: Tick }\n' });
+    w.setRawInput('Key.Space', 1);
+    w.advance(0.1);
+    w.controller('p').tryActivateAbility(w.controller('p').grantedAbilities()[0]!.handle);
+    w.setPlayerInstance(0, 'q');
+    w.advance(0.1);
+    expect([hits(w, 'p'), hits(w, 'q')]).toEqual([1, 0]);
+    w.setRawInput('Key.Space', 0);
+    w.advance(0.1); // released on q, where it never turned on: no OnReleased anywhere
+    expect([hits(w, 'p'), hits(w, 'q')]).toEqual([1, 0]);
+  });
+
+  test('an input already held stays off on the new GC until released', () => {
+    const w = free('OnPressed');
+    w.setRawInput('Key.Space', 1);
+    w.advance(0.1);
+    w.setPlayerInstance(0, 'q');
+    w.advance(0.1);
+    expect([hits(w, 'p'), hits(w, 'q')]).toEqual([1, 0]);
+    w.setRawInput('Key.Space', 0);
+    w.setRawInput('Key.Space', 1);
+    w.advance(0.1);
+    expect([hits(w, 'p'), hits(w, 'q')]).toEqual([1, 1]);
+  });
+
+  test('a hold in progress is dropped', () => {
+    const w = free('OnPressed', { mappings: rawMapping('Main', [['Act', 'Key.Space', '    HoldThreshold: 0.3\n']]) });
+    w.setRawInput('Key.Space', 1);
+    w.advance(0.1);
+    w.setPlayerInstance(0, 'q');
+    w.advance(0.1);
+    w.advance(0.5);
+    expect([hits(w, 'p'), hits(w, 'q')]).toEqual([0, 0]);
+  });
+
+  test('the player\'s buffer is cleared: its entries were for the old GC', () => {
+    const w = free('OnPressed', {
+      sets: set('Main', ['Act'], 'InputBuffer: { Enabled: true, BufferWindow: 0.5, MaxBufferSize: 2 }\n'),
+      tasks: '  - Type: ApplyEffectToOwner\n    Params: { EffectClass: Tick }\nTags:\n  ActivationBlockedTags: [State.Busy]\n',
+    });
+    w.controller('p').applyEffect('Busy');
+    w.setRawInput('Key.Space', 1);
+    w.advance(0.1); // blocked on p: buffered
+    w.setPlayerInstance(0, 'q');
+    w.advance(0.1);
+    w.advance(0.1);
+    expect([hits(w, 'p'), hits(w, 'q')]).toEqual([0, 0]);
+  });
+
+  test('abilities active on the old GC are not cancelled', () => {
+    const w = free('OnPressed', { tasks: '  - Type: WaitDelay\n    Params: { Duration: 0.25 }\n  - Type: ApplyEffectToOwner\n    Params: { EffectClass: Tick }\n' });
+    w.setRawInput('Key.Space', 1);
+    w.advance(0.1);
+    w.setPlayerInstance(0, 'q');
+    w.advance(0.1);
+    w.advance(0.5);
+    expect([hits(w, 'p'), hits(w, 'q')]).toEqual([1, 0]);
+  });
+
+  test('the new GC\'s tags choose the player\'s sets', () => {
+    const w = free('OnPressed', {
+      sets: set('Main', ['Act'], 'ActivationTags: { BlockedTags: [State.Busy] }\n') + '\n' + set('Vehicle', ['Act'], 'ActivationTags: { RequiredTags: [State.Busy] }\n'),
+      mappings: mapping('Main', { Act: ['Key.Space'] }) + '\n' + mapping('Vehicle', { Act: ['Key.E'] }),
+    });
+    w.controller('q').applyEffect('Busy');
+    w.setPlayerInstance(0, 'q');
+    w.advance(0.1);
+    expect(w.getSnapshot().actionSets).toEqual(['Vehicle']);
+    w.setRawInput('Key.E', 1);
+    w.advance(0.1);
+    expect([hits(w, 'p'), hits(w, 'q')]).toEqual([0, 1]);
+  });
+
+  test('control is taken away and given to a player that had none', () => {
+    const w = free('WhileHeld');
+    w.setRawInput('Key.Space', 1, 1); // player 1 controls nothing yet; its input is held
+    w.setPlayerInstance(0, null);
+    w.setPlayerInstance(1, 'p');
+    w.advance(0.1);
+    expect(controlled(w)).toEqual([true, false]);
+    expect(w.getSnapshot().players?.map((p) => [p.index, p.instance])).toEqual([[0, null], [1, 'p']]);
+    expect(hits(w, 'p')).toBe(0); // held before control: off until released
+    w.setRawInput('Key.Space', 1, 0);
+    w.setRawInput('Key.Space', 0, 1);
+    w.setRawInput('Key.Space', 1, 1);
+    w.advance(0.1);
+    expect(hits(w, 'p')).toBe(1);
+    w.setPlayerInstance(1, null);
+    w.advance(0.1);
+    w.advance(0.1);
+    expect(hits(w, 'p')).toBe(1);
+    expect(controlled(w)).toEqual([false, false]);
+    // Released while controlling nothing, then pressed once in control again: a press.
+    w.setRawInput('Key.Space', 0, 1);
+    w.advance(0.1);
+    w.setPlayerInstance(1, 'p');
+    w.advance(0.1);
+    w.setRawInput('Key.Space', 1, 1);
+    w.advance(0.1);
+    expect(hits(w, 'p')).toBe(2);
+  });
+
+  test('bad calls are refused at the call', () => {
+    const w = free('OnPressed', { placements: ['    PlayerIndex: 0\n', '    PlayerIndex: 1\n'] });
+    expect(() => w.setPlayerInstance(0, 'nope')).toThrow(/unknown instance "nope"/);
+    expect(() => w.setPlayerInstance(0, 'q')).toThrow(/controlled by player 1/);
+    expect(() => w.setPlayerInstance(-1, 'q')).toThrow(/player must be an integer from 0/);
+    // Once player 1 lets go of q (in call order), player 0 may take it.
+    w.setPlayerInstance(1, null);
+    w.setPlayerInstance(0, 'q');
+    w.advance(0.1);
+    expect(controlled(w)).toEqual([false, true]);
+  });
+});
+
+describe('several local players (§11.10 "Several local players")', () => {
+  const extra = [
+    doc('gameplay_tag', 'Tags:\n  - Tag: GameplayCue.Ping\n'),
+    doc('gameplay_effect', 'Name: Ping\nDurationPolicy: Instant\nGameplayCues: [GameplayCue.Ping]\n'),
+    doc('gameplay_ability', 'Name: Pinger\nInstancing: Multiple\nTasks:\n  - Type: ApplyEffectToOwner\n    Params: { EffectClass: Ping }\n'),
+  ].join('\n');
+
+  test('holds of all players due at one instant complete in the order they began, not by player', () => {
+    for (const first of [1, 0]) {
+      const w = world({
+        actions: action('Act', 'OnPressed') + '\n' + extra, sets: set('Main', ['Act']),
+        mappings: rawMapping('Main', [['Act', 'Key.Space', '    HoldThreshold: 0.25\n']]),
+        grants: '  - AbilityClass: Pinger\n    InputID: Act\n',
+        placements: ['    PlayerIndex: 0\n', '    PlayerIndex: 1\n'],
+      });
+      w.drainCues();
+      w.setRawInput('Key.Space', 1, first);
+      w.setRawInput('Key.Space', 1, 1 - first);
+      w.advance(0.1);
+      w.advance(0.5);
+      expect(w.drainCues().map((c) => c.instance)).toEqual(first === 1 ? ['q', 'p'] : ['p', 'q']);
+    }
+  });
+
+  const pinger = (sets: string, tasks = '') => world({
+    actions: action('Act', 'WhileHeld') + '\n' + extra.replace('Params: { EffectClass: Ping }\n', `Params: { EffectClass: Ping }\n${tasks}`),
+    sets, mappings: mapping('Main', { Act: ['Key.Space'] }),
+    grants: '  - AbilityClass: Pinger\n    InputID: Act\n',
+    placements: ['    PlayerIndex: 0\n', '    PlayerIndex: 1\n'],
+  });
+
+  test('input calls of all players keep call order; WhileHeld repeats go by ascending player', () => {
+    const w = pinger(set('Main', ['Act']));
+    w.drainCues();
+    w.setRawInput('Key.Space', 1, 1);
+    w.setRawInput('Key.Space', 1, 0);
+    w.advance(0.1);
+    expect(w.drainCues().map((c) => c.instance)).toEqual(['q', 'p']);
+    w.advance(0.1);
+    expect(w.drainCues().map((c) => c.instance)).toEqual(['p', 'q']);
+  });
+
+  test('every player\'s buffer is drained before any player\'s WhileHeld repeat', () => {
+    const w = pinger(set('Main', ['Act'], 'InputBuffer: { Enabled: true, BufferWindow: 0.5, MaxBufferSize: 2 }\n'), 'Tags:\n  ActivationBlockedTags: [State.Busy]\n');
+    const h = w.controller('q').applyEffect('Busy').handle!;
+    w.drainCues();
+    w.setRawInput('Key.Space', 1, 0);
+    w.setRawInput('Key.Space', 1, 1); // blocked on q: buffered
+    w.advance(0.1);
+    expect(w.drainCues().map((c) => c.instance)).toEqual(['p']);
+    w.controller('q').removeEffect(h);
+    w.advance(0.1);
+    // q's buffered entry, then the repeats: p, q. Player by player would give p, q, q.
+    expect(w.drainCues().map((c) => c.instance)).toEqual(['q', 'p', 'q']);
   });
 });
 

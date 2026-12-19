@@ -47,8 +47,8 @@ export type { SpatialFilter } from './gc/spatial.ts';
 export type { AbilitySnapshot, PlayerSnapshot, RefusedAbilitySnapshot } from './snapshot.ts';
 export {
   InputRouter, vectorModifierStep,
-  type ActionDefinition, type ActionEdge, type ActionSetDefinition, type BindingConflict, type BindingInfo, type BindingOverride,
-  type RefusedBinding, type RemapOptions, type TriggerBehavior,
+  type ActionDefinition, type ActionEdge, type ActionSetDefinition, type BindingInfo, type BindingOverride, type BindingRef,
+  type CompositeSlot, type DeviceInput, type RefusedBinding, type RemapOptions, type RemapReason, type RemapResult, type TriggerBehavior,
 } from './input.ts';
 export {
   gradeScenario, gradeWith, runtimeInfo,
