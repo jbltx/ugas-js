@@ -66,7 +66,13 @@ export interface CoreScenario {
      */
     trigger?: string;
     /** `RemoveAbility` (§4.5) on the grant of this ability that `handle` names. */
-    ungrant?: string }[];
+    ungrant?: string;
+    /**
+     * An offline advance (§14.5) of a document: a save's name, an earlier advance's `as`, or a
+     * `GCSnapshot` written in the scenario. `by` is the elapsed tick time, `as` names the result,
+     * `timestamp` is the clock reading written as `CaptureTimestamp`. Nothing in the controller changes.
+     */
+    advance?: string | Json; by?: number; as?: string; timestamp?: number }[];
   duration: number;
   expect: CoreExpectation[];
 }
@@ -112,13 +118,26 @@ export type CoreExpectation =
    */
   | { check: 'saved'; save: string; base?: Record<string, number>; effects?: { [key: string]: Json }[];
       /** The document's `GrantedAbilities`, compared without `Handle`. */
-      grants?: { [key: string]: Json }[] }
+      grants?: { [key: string]: Json }[];
+      /** What an advance changes (§14.5): any `CurrentValue` copy present, `ActivationOrder` on every running record (`false`: none), the `CaptureTimestamp` (null: none), the last handles written. */
+      copies?: boolean; activation_order?: boolean; capture_timestamp?: number | null;
+      /** The `LastEffectHandle` / `LastGrantHandle` written, as numbers; null: absent; a key left out asserts nothing. */
+      last_handles?: { effect?: number | null; grant?: number | null } }
   /** Every grant of the controller in grant order (§8.1), at one moment. */
   | { check: 'grants'; controller?: string; at?: number; after?: string; before?: string; grants: ObservedGrant[] }
   /** What an `ungrant` entry's `RemoveAbility` call returned (§4.5, §9.8 rule 5). */
   | { check: 'ungrant'; id: string; removed: boolean }
   /** What a `load` entry did (§14.4, §14.4.1; series S): `reason` when refused. */
-  | { check: 'load'; id: string; outcome: LoadOutcome; reason?: LoadRefusalReason };
+  | { check: 'load'; id: string; outcome: LoadOutcome; reason?: LoadRefusalReason }
+  /** What an `advance` entry did (§14.5): `reason` when the document check refused it. */
+  | { check: 'advance'; as: string; outcome: AdvanceOutcome; reason?: LoadRefusalReason; issues_grant_handles?: boolean }
+  /** The `MissedExecutions` list an advance returned, in order. */
+  | { check: 'missed'; as: string; list: MissedEntry[] };
+
+export type AdvanceOutcome = 'advanced' | 'refused';
+
+/** One `MissedExecutions` entry as a `missed` check lists it: `apply` is the id of the applying entry, null for none. */
+export interface MissedEntry { effect: string; apply: string | null; first_at: number; period: number; count: number; on_application: boolean }
 
 export type LoadOutcome = 'loaded' | 'refused';
 
@@ -136,7 +155,11 @@ export interface CoreObservation {
   tags?: Record<string, number>;
   all_tags?: Record<string, number>;
   count?: number;
-  outcome?: Outcome | ActivationOutcome | LoadOutcome;
+  outcome?: Outcome | ActivationOutcome | LoadOutcome | AdvanceOutcome;
+  /** `advance`: whether the advanced document's `LastGrantHandle` is above its source's. */
+  issues_grant_handles?: boolean;
+  /** `missed`: the list an advance returned. */
+  list?: MissedEntry[];
   /** `load`: the §14.4.1 reason of a refusal. */
   reason?: LoadRefusalReason;
   active?: boolean;

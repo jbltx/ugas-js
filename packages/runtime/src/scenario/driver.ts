@@ -11,6 +11,7 @@ import {
   ControllerGroup, GameplayController, OWNED_TAGS_EFFECT, sameInstant, type ApplyResult, type Vec3,
 } from '../gc/controller.ts';
 import { tagAndParents } from '../gc/tags.ts';
+import { advanceSnapshot, type MissedExecutions } from '../offline.ts';
 import { attributeSetsOf, captureController, restoreController, type AttributeSetLayout, type GCSnapshot } from '../persistence.ts';
 import { packController, type PackSpec } from './pack.ts';
 import { ScenarioError, UNSUPPORTED, type CoreObservation, type CoreScenario, type GrantRef, type Json, type ObservedGrant } from './types.ts';
@@ -63,6 +64,8 @@ export interface TraceEvent {
   save?: string;
   /** `loaded` and `refused`: the `id` of the `load` entry. */
   load?: string;
+  /** `advanced` and `refused` of an `advance` entry: the entry's `as`. */
+  advance?: string;
   /** `refused`: the §14.4.1 reason. */
   reason?: SaveRefusalReason;
   timeline?: number;
@@ -96,9 +99,9 @@ export interface Play { observations: CoreObservation[]; states: Frame[]; events
 /** The `OwnerActorID` of a scenario's snapshot, and every record's `InstigatorGC` (README, "Saves and restores"). */
 const SNAPSHOT_OWNER = 'controller';
 
-/** A save, a restore or a load: an entry that closes its instant. */
+/** A save, a restore, a load or an advance: an entry processed at the end of its instant. */
 const isCall = (e: CoreScenario['timeline'][number]): boolean =>
-  e.save !== undefined || e.restore !== undefined || e.load !== undefined;
+  e.save !== undefined || e.restore !== undefined || e.load !== undefined || e.advance !== undefined;
 
 /**
  * The Attribute Sets a snapshot of the scenario's one controller holds, in order (README, "Saves
@@ -423,11 +426,21 @@ export function playCoreScenario(s: CoreScenario, options: PlayOptions = {}): Pl
   // earlier save, a load with an id.
   const saveAt = new Map<string, number>();
   const loadIds = new Set<string>();
+  /** The `as` of each advance entry. */
+  const advanceIds = new Set<string>();
   for (const e of s.timeline) {
     if (!isCall(e)) continue;
     if (gcs.size !== 1 || sceneSpec)
-      throw new ScenarioError('scenario-invalid', `${s.id}: a save, a restore or a load needs one controller and no scene`);
-    if (e.load !== undefined) {
+      throw new ScenarioError('scenario-invalid', `${s.id}: a save, a restore, a load or an advance needs one controller and no scene`);
+    if (e.advance !== undefined) {
+      if (typeof e.as !== 'string' || typeof e.by !== 'number' || saveAt.has(e.as))
+        throw new ScenarioError('scenario-invalid', `${s.id}: an advance needs a number by and a new name as`);
+      if (typeof e.advance === 'string' && !saveAt.has(e.advance))
+        throw new ScenarioError('scenario-invalid', `${s.id}: advances ${JSON.stringify(e.advance)}, which no earlier entry saves or advances`);
+      // A later restore, advance or saved check names it as a save (README, "An advance names a document").
+      saveAt.set(e.as, e.at);
+      advanceIds.add(e.as);
+    } else if (e.load !== undefined) {
       if (e.id === undefined) throw new ScenarioError('scenario-invalid', `${s.id}: a load needs an id`);
       loadIds.add(e.id);
     } else if (e.save !== undefined) saveAt.set(e.save, e.at);
@@ -438,6 +451,10 @@ export function playCoreScenario(s: CoreScenario, options: PlayOptions = {}): Pl
     if (e.check === 'scene') continue;
     if (e.check === 'saved') {
       if (!saveAt.has(e.save)) throw new ScenarioError('scenario-invalid', `${s.id}: no save named ${JSON.stringify(e.save)}`);
+      continue;
+    }
+    if (e.check === 'advance' || e.check === 'missed') {
+      if (!advanceIds.has(e.as)) throw new ScenarioError('scenario-invalid', `${s.id}: no advance named ${JSON.stringify(e.as)}`);
       continue;
     }
     if (e.check === 'load') {
@@ -509,6 +526,13 @@ export function playCoreScenario(s: CoreScenario, options: PlayOptions = {}): Pl
   const saved = new Map<string, string>();
   /** `load`: the outcome of each `load` entry, by id. */
   const loads = new Map<string, { outcome: 'loaded' | 'refused'; reason?: SaveRefusalReason }>();
+  /**
+   * `advance` and `missed`: each advance by `as`. `written`: the document descends from one written in
+   * the scenario, so its records were applied by no timeline entry. `issues`: the advanced document's
+   * `LastGrantHandle` is above its source's.
+   */
+  const advances = new Map<string, { outcome: 'advanced' | 'refused'; reason?: SaveRefusalReason; written: boolean;
+    issues?: boolean; missed?: MissedExecutions[] }>();
   const snapshotOptions = (): { ownerActorId: string; attributeSets: AttributeSetLayout[] } =>
     ({ ownerActorId: SNAPSHOT_OWNER, attributeSets: snapshotSets(s, options.game, all[0]!.attributeNames) });
   const nextDue = (): number => {
@@ -669,11 +693,33 @@ export function playCoreScenario(s: CoreScenario, options: PlayOptions = {}): Pl
           loads.set(e.id!, { outcome: 'refused', reason: err.reason });
           recorder?.loaded(gc, t, e.id!, i, err.reason);
         }
+      } else if (e.advance !== undefined) {
+        // §14.5 on the named or written document; the controller and the source are not touched.
+        const named = typeof e.advance === 'string';
+        const source = named ? JSON.parse(saved.get(e.advance as string)!) as GCSnapshot : JSON.parse(JSON.stringify(e.advance)) as GCSnapshot;
+        const written = !named || advances.get(e.advance as string)?.written === true;
+        try {
+          const r = advanceSnapshot(gc, source, e.by!, { ...(s.pack && options.game && { game: options.game }), ...(e.timestamp !== undefined && { captureTimestamp: e.timestamp }) });
+          saved.set(e.as!, JSON.stringify(r.snapshot));
+          advances.set(e.as!, { outcome: 'advanced', written, issues: lastGrantHandle(r.snapshot) > lastGrantHandle(source), missed: r.missed });
+          recorder?.advanced(gc, t, e.as!, i);
+        } catch (err) {
+          // A negative `by` is refused with no reason; a document the load check refuses, with its reason.
+          if (err instanceof InvalidSavedStateError) {
+            advances.set(e.as!, { outcome: 'refused', reason: err.reason, written });
+            recorder?.advanced(gc, t, e.as!, i, true, err.reason);
+          } else if (e.by! < 0) {
+            advances.set(e.as!, { outcome: 'refused', written });
+            recorder?.advanced(gc, t, e.as!, i, true);
+          } else throw err;
+        }
       } else if (e.save !== undefined) {
         saved.set(e.save, JSON.stringify(captureController(gc, snapshotOptions())));
         recorder?.call(gc, t, 'saved', e.save, i);
       } else {
-        restoreController(gc, JSON.parse(saved.get(e.restore!)!) as GCSnapshot, snapshotOptions());
+        const doc = saved.get(e.restore!);
+        if (doc === undefined) throw new ScenarioError('scenario-invalid', `${s.id}: restores ${JSON.stringify(e.restore)}, which a refused advance named`);
+        restoreController(gc, JSON.parse(doc) as GCSnapshot, snapshotOptions());
         recorder?.call(gc, t, 'restored', e.restore!, i);
       }
       if (wantAfter.has(i)) after.set(i, snapAll());
@@ -757,7 +803,29 @@ export function playCoreScenario(s: CoreScenario, options: PlayOptions = {}): Pl
       case 'active': return { active: active.get(j)! };
       case 'ungrant': return { removed: ungrants.get(indexOf(e.id))! };
       case 'scene': return { loaded: true };
-      case 'saved': return { document: JSON.parse(saved.get(e.save)!) as Json };
+      case 'saved': {
+        const doc = saved.get(e.save);
+        if (doc === undefined) throw new ScenarioError('scenario-invalid', `${s.id}: saved names ${JSON.stringify(e.save)}, which a refused advance named`);
+        return { document: JSON.parse(doc) as Json };
+      }
+      case 'advance': {
+        const r = advances.get(e.as);
+        if (!r) throw new Error(`${s.id}: advance ${JSON.stringify(e.as)} was never reached`);
+        return r.outcome === 'advanced' ? { outcome: 'advanced', issues_grant_handles: r.issues! }
+          : { outcome: 'refused', ...(r.reason !== undefined && { reason: r.reason }) };
+      }
+      case 'missed': {
+        const r = advances.get(e.as);
+        if (!r) throw new Error(`${s.id}: advance ${JSON.stringify(e.as)} was never reached`);
+        // `apply`: the entry whose application returned the record's handle, as for `held_by`; null
+        // for a record of a written document or one no entry applied.
+        return { list: (r.missed ?? []).map((m) => {
+          const p = r.written ? undefined : holderOf(Number(m.Record.Handle));
+          const id = p === undefined ? null : s.timeline[p]!.id;
+          if (id === undefined) throw new ScenarioError('scenario-invalid', `${s.id}: timeline[${p}] made an instance a missed check lists, and has no id`);
+          return { effect: m.Record.EffectClass, apply: id, first_at: m.FirstAt, period: m.Period, count: m.Count, on_application: m.OnApplication };
+        }) };
+      }
       case 'load': {
         const r = loads.get(e.id);
         if (!r) throw new Error(`${s.id}: load ${JSON.stringify(e.id)} was never reached`);
@@ -770,6 +838,12 @@ export function playCoreScenario(s: CoreScenario, options: PlayOptions = {}): Pl
   const events = group.events.map(({ controller, event }) =>
     ({ at: event.at, controller: idOf.get(controller)!, effect: event.effect, event: event.event }));
   return { observations, states: frames, events, ...(recorder && { trace: recorder.finish(s, idOf, holderOf) }) };
+}
+
+/** A document's grant handle sequence (§14.2 `LastGrantHandle`, or its default: the greatest grant handle, 0 for none). */
+function lastGrantHandle(d: GCSnapshot): number {
+  if (d.LastGrantHandle !== undefined) return Number(d.LastGrantHandle);
+  return Math.max(0, ...d.GrantedAbilities.map((g) => Number(g.Handle)), ...d.ActiveEffects.flatMap((r) => r.GrantHandles ?? []).map(Number));
 }
 
 /** One grant as a `grants` check (`held_by` an id) or a trace (`held_by` a position) lists it. */
@@ -854,6 +928,10 @@ function traceRecorder(group: ControllerGroup, scene: SceneSpec | undefined, wit
     /** A `load` entry's one event: `loaded`, or `refused` with its reason and the state before it. */
     loaded(gc: GameplayController, at: number, load: string, i: number, reason?: SaveRefusalReason) {
       push(gc, { at, event: reason === undefined ? 'loaded' : 'refused', load, timeline: i, ...(reason !== undefined && { reason }) });
+    },
+    /** An `advance` entry's one event: `advanced`, or `refused` (with its reason when the document was refused); the state is unchanged. */
+    advanced(gc: GameplayController, at: number, as: string, i: number, refused = false, reason?: SaveRefusalReason) {
+      push(gc, { at, event: refused ? 'refused' : 'advanced', advance: as, timeline: i, ...(reason !== undefined && { reason }) });
     },
     /** One `rejected` event on `gc` for a failed entry, unless one was recorded since `from`. */
     rejected(gc: GameplayController, at: number, from: number, what: { ability: string } | { effect: string }) {
