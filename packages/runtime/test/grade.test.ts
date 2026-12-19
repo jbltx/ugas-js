@@ -177,12 +177,21 @@ describe('errors never throw', () => {
   test('a feature the runtime does not implement is unsupported, not a data mistake', () => {
     const { game } = loadGameDir(packDir('casual'));
     const copy = structuredClone(game);
-    copy.byType.gameplay_effect!.GE_DoubleIncome!.Executions = [{ CalculationClass: 'X' }];
+    copy.byType.gameplay_effect!.GE_DoubleIncome!.Executions = [{ CalculatorClass: 'X' }];
     const r = gradeScenario(copy, byId('G09'));
     expect(r.status).toBe('unsupported');
-    expect(r.error).toMatchObject({ code: 'not-implemented' });
+    expect(r.error).toMatchObject({ stage: 'data', code: 'not-implemented' });
     expect(r.error!.message).toContain('Executions');
     failing(r, 4);
+  });
+
+  test('an Executions entry other than { CalculatorClass } is a data error', () => {
+    const { game } = loadGameDir(packDir('casual'));
+    const copy = structuredClone(game);
+    copy.byType.gameplay_effect!.GE_DoubleIncome!.Executions = [{ CalculationClass: 'X' }];
+    const r = gradeScenario(copy, byId('G09'));
+    expect(r.status).toBe('error');
+    expect(r.error).toMatchObject({ stage: 'data', code: 'data-refused' });
   });
 
   test('data the specification refuses is a data error', () => {
@@ -223,7 +232,7 @@ describe('determinism', () => {
     expect(ats).toEqual([...ats].sort((a, b) => a - b));
     expect(new Set(ats).size).toBe(ats.length);
     for (const e of traced.events.filter((e) => e.at <= s.duration)) expect(ats.some((a) => Math.abs(a - e.at) < 1e-9)).toBe(true);
-    expect(traced.replay.options).toEqual({ step: null, relTol: 1e-9, absTol: 1e-9, trace: true });
+    expect(traced.replay.options).toEqual({ step: null, relTol: 1e-9, absTol: 1e-9, trace: true, calculations: [] });
   });
 
   test('tolerances cannot go below 1e-9', () => {

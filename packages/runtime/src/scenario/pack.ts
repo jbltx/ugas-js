@@ -21,7 +21,9 @@ export interface PackSpec {
  * target (README, "Several controllers"); the reference adapter's refusal is its own limit.
  */
 const CONVERTED = new Set(['Name', 'DurationPolicy', 'Duration', 'Period', 'Modifiers', 'GrantedTags',
-  'ApplicationRequiredTags', 'ApplicationBlockedTags', 'ExecutionPolicy', 'MaxInstances', 'Priority', 'GrantedAbilities', 'Area']);
+  'ApplicationRequiredTags', 'ApplicationBlockedTags', 'ExecutionPolicy', 'MaxInstances', 'Priority', 'GrantedAbilities', 'Area',
+  // `Executions` names host code (§9.5); one nobody registered is refused when it runs (`unknown-calculation`).
+  'Executions']);
 const INERT = new Set(['$schema', 'EffectTags', 'GameplayCues', 'Metadata']);
 const ATTRIBUTE_BASED = new Set(['Type', 'BackingAttribute', 'Source', 'Coefficient',
   'PreMultiplyAdditive', 'PostMultiplyAdditive', 'Snapshot']);

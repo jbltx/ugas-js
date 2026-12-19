@@ -7,6 +7,7 @@ import spec from '@ugas/spec/package.json' with { type: 'json' };
 import own from '../package.json' with { type: 'json' };
 import { errorCode } from './errors.ts';
 import type { Game, Issue } from './game.ts';
+import type { ExecutionCalculation } from './gc/executions.ts';
 import { expectedValue, judgeCoreExpectation, TOL } from './scenario/compare.ts';
 import { playCoreScenario, snapshotSets, unsupportedPart, type ControllerState, type RunTrace } from './scenario/driver.ts';
 import { duplicateNames } from './scenario/pack.ts';
@@ -24,6 +25,12 @@ export interface GradeOptions {
    * event is due. Default false.
    */
   trace?: boolean;
+  /**
+   * Execution Calculations by `CalculatorClass` (§9.5, §15.5), registered on the scenario's group.
+   * An effect naming one not given grades as `unsupported`. Only the names are recorded
+   * (`replay.options.calculations`). A name an inline `Roll` takes is `scenario-invalid`.
+   */
+  calculations?: Readonly<Record<string, ExecutionCalculation>>;
 }
 
 export type GradeErrorCode =
@@ -79,7 +86,7 @@ export interface GradeResult {
     format: 'ugas-js/grade@1';
     scenario: unknown;
     files: { path: string; sha256: string }[];
-    options: { step: number | null; relTol: number; absTol: number; trace: boolean };
+    options: { step: number | null; relTol: number; absTol: number; trace: boolean; calculations: string[] };
   };
   runtime: RuntimeInfo;
 }
@@ -129,7 +136,7 @@ export function gradeWith(game: Game, scenario: unknown, options: GradeOptions, 
   const base = {
     replay: {
       format: 'ugas-js/grade@1' as const, scenario, files: [...(source.files ?? [])],
-      options: { step: step ?? null, relTol, absTol, trace },
+      options: { step: step ?? null, relTol, absTol, trace, calculations: Object.keys(options.calculations ?? {}).sort() },
     },
     runtime: runtimeInfo(),
   };
@@ -163,6 +170,7 @@ export function gradeWith(game: Game, scenario: unknown, options: GradeOptions, 
   try {
     play = playCoreScenario(s, {
       game, ...(step !== undefined && { step }), trace,
+      ...(options.calculations && { calculations: options.calculations }),
       onControllers: (gcs) => {
         refusedGrants = [...gcs].flatMap(([controller, gc]) => gc.refusedGrants().map((r) => ({ controller, ...r })));
       },
