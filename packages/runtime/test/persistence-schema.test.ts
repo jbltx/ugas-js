@@ -131,8 +131,8 @@ const shape = (name: string, doc: unknown): string | null => {
 const schemaOf = (name: string) => (name.startsWith('world_save') ? worldSchema : gcSchema);
 
 describe("the package's save fixtures: the schemas and the loader's shape check agree", () => {
-  test('there are 5 valid and 36 invalid fixtures', () => {
-    expect([fixtures('valid').length, fixtures('invalid').length]).toEqual([5, 36]);
+  test('there are 5 valid and 37 invalid fixtures', () => {
+    expect([fixtures('valid').length, fixtures('invalid').length]).toEqual([5, 37]);
   });
   test.each(fixtures('valid').filter(([n]) => n.startsWith('world_save')))('valid %s names scene SchemaFixture: the arena refuses it as unknown-reference', (_name, doc) => {
     const w = createWorld(loadGame(arenaFiles()).game);
@@ -279,7 +279,7 @@ describe('series S: every document a save entry writes validates, and so does th
 });
 
 describe('a world save with grants held by effect instances (§9.8, §14.2, §14.6)', () => {
-  const S = 'https://ugas.jbltx.com/v1.0.0-draft.23/schemas';
+  const S = 'https://ugas.jbltx.com/v1.0.0-draft.24/schemas';
   const doc = (schema: string, body: string) => `---\n$schema: ${S}/${schema}.json\n${body}`;
   const game = () => {
     const { game, issues } = loadGame([{ path: 'g.yaml', text: [

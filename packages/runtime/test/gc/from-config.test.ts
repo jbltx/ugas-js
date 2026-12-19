@@ -100,7 +100,7 @@ describe('controllerFromConfig: genre packs', () => {
 });
 
 describe('controllerFromConfig: Team (§4.6, §17.2)', () => {
-  const S = 'https://ugas.jbltx.com/v1.0.0-draft.23/schemas';
+  const S = 'https://ugas.jbltx.com/v1.0.0-draft.24/schemas';
   const withTeam = (team: string) =>
     load([
       { path: 'a.yaml', text: `$schema: ${S}/attribute_set.json\nName: Stats\nAttributes:\n  - Name: Hits\n    DefaultBaseValue: 0\n` },
@@ -142,7 +142,7 @@ describe('controllerFromConfig: a refused grant (§4.3)', () => {
 });
 
 describe('controllerFromConfig: effect grants (§9.8 rule 7)', () => {
-  const S = 'https://ugas.jbltx.com/v1.0.0-draft.23/schemas';
+  const S = 'https://ugas.jbltx.com/v1.0.0-draft.24/schemas';
   const doc = (schema: string, body: string) => `---\n$schema: ${S}/${schema}.json\n${body}`;
   test('an effect entry whose ability is refused is reported once at load, with its effect; applications report nothing again', () => {
     const { game, issues } = loadGame([{ path: 'g.yaml', text: [

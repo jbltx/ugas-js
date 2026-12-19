@@ -4,20 +4,15 @@ Which `@ugas/spec` version is pinned, what of it the runtime follows, and what i
 
 ## Spec status
 
-The pin is `@ugas/spec` `1.0.0-draft.23`. Nothing is vendored: the conformance corpora and the arena example come from the installed package. `games/arena/entities/` is a copy of the package's arena example files, unchanged, with its `DamageByLevel` curve.
+The pin is `@ugas/spec` `1.0.0-draft.24`. Nothing is vendored: the conformance corpora and the arena example come from the installed package. `games/arena/entities/` is a copy of the package's arena example files, unchanged, with its `DamageByLevel` curve.
 
 ## Released and not implemented yet
 
 - §9.5 rule 4, two edges: a non-predictable calculation applied under a `PredictionClient` by no predicted request (an attempt the authority started, a host's own application while the client speculates) still throws `not-implemented`, as there is no request to unwind. And the effect event logs keep what an unwound speculation logged. See [runtime-notes.md](runtime-notes.md).
 
-## Followed, unreleased
-
-These follow spec `main` and no spec release carries them yet. They change when the text does.
-
-- World loads and destruction ([jbltx/ugas#275](https://github.com/jbltx/ugas/pull/275), §4.3, §8.8.1, §9.7, §12.4, §14.4, §14.6, §17.4), with the corrections raised on it: a world load creates every instance it lists and ends every controller the world held, quietly, as a destroyed one (§4.3); a snapshot without `Stream` leaves the stream of the instance's Seed; a refused load leaves nothing of what it created; the loaded instances come after the GCs outside the world in creation order; the host is told once when a load completes (`subscribeLoad`); the instant is closed first for the GCs outside the world; cue notifications sent before a load are kept; pending attempts at a restore or a world load are dropped and their IDs stay used; a restore or a load inside an open operation, or a world load of another scene the data has, is refused as made too early (`load-too-early`); an `InstigatorGC` can name a GC outside the world on its clock (`WorldOptions.actorId`), and then no `CurrentValue` copy of the document is compared (§14.4 step 6); a destruction removes the generated effects last, in a fixed order. See [persistence.md](persistence.md) and [runtime-notes.md](runtime-notes.md#destruction).
-
 ## Followed and released
 
+- World loads and destruction ([jbltx/ugas#275](https://github.com/jbltx/ugas/pull/275), §4.3, §8.8.1, §9.7, §12.4, §14.4, §14.6, §17.4), released in draft.24 with the corrections raised on it: a world load creates every instance it lists and ends every controller the world held, quietly, as a destroyed one (§4.3); a snapshot without `Stream` leaves the stream of the instance's Seed; a refused load leaves nothing of what it created; the loaded instances come after the GCs outside the world in creation order; the instant is closed first for the GCs outside the world; cue notifications sent before a load are kept; pending attempts at a restore or a world load are dropped and their IDs stay used; a restore or a load inside an open operation, or a world load of another scene the data has, is refused as made too early (`load-too-early`); an `InstigatorGC` can name a GC outside the world on its clock (`WorldOptions.actorId`), and then no `CurrentValue` copy of the document is compared (§14.4 step 6); a destruction removes the generated effects last, in a fixed order. The runtime also tells the host once when a load completes (`subscribeLoad`). In the engine format: world saves in scene scenarios (`save`, `restore`, `load`, `advance` of a world, `missed` entries with `owner`), the snapshot of one controller among several, and a `seed` per controller, per configuration and on an `activate` entry (`E62` to `E101`). `gradeScenario` grades all of them. See [persistence.md](persistence.md) and [runtime-notes.md](runtime-notes.md#destruction).
 - Scene unload (§18.3, §4.3): `world.unload()` destroys the instances in creation order, one whole cleanup after another, then tears down the regions. See [runtime-notes.md](runtime-notes.md#destruction).
 - Area application (§17.3): an effect's `Area` is applied to every anchor its one query returns at application, in distance then creation order. See [runtime-notes.md](runtime-notes.md#area-application).
 - Execution Calculations and their streams (§9.5, §9.5.1, §14.3.6, §15.5, §18.6): calculations a host registers by `CalculatorClass`, the controller stream of each GC, activation streams derived at Commit, and the effect stream the applier draws before the §9.1 tests. See [runtime-notes.md](runtime-notes.md).
@@ -28,7 +23,7 @@ These follow spec `main` and no spec release carries them yet. They change when 
 - Destroying a GC (§4.3, §4.5, §8.6), a supplied target that no longer exists (§10), and the offline advance of a save (§14.5), with records that start or expire in the gap and the kept `SourceLastValues` a load and an advance require (§14.3.2, §14.4.1). See [runtime-notes.md](runtime-notes.md#destruction) and [persistence.md](persistence.md).
 - Effect grants under prediction (§13.7, §13.8): a predicted application makes no grant, a predicted removal removes grants and cancels their attempts inside the speculation, and an installed State brings the grants each instance holds.
 
-These were followed on spec `main` before draft.18 to draft.23 shipped them.
+These were followed on spec `main` before draft.18 to draft.24 shipped them.
 
 - [jbltx/ugas#175](https://github.com/jbltx/ugas/pull/175) (§8.3, §8.4, §8.6, §10.7, §10.8): block and cancel tags act on other grants only, a cancel reaches every attempt in activation order, a bad cost or cooldown is refused at grant, a `WaitAny` child can wait and the first to complete at once stops the rest, `WaitDelay` 0 is no wait.
 - [jbltx/ugas#177](https://github.com/jbltx/ugas/pull/177) (§17.2): the GC identifier is creation order.

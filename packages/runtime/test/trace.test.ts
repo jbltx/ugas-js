@@ -40,7 +40,7 @@ describe('run trace', () => {
       if (s.expect.some((e) => e.check === 'scene')) { expect(r).not.toHaveProperty('trace'); continue; }
       expect(validate(r.trace), `${s.id}: ${JSON.stringify(validate.errors)}`).toBe(true);
     }
-    expect(graded).toBe(202 + 61); // every core scenario and every engine scenario
+    expect(graded).toBe(202 + 101); // every core scenario and every engine scenario
   });
 
   test('absent without the option', () => {
