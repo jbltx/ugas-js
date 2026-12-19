@@ -43,6 +43,16 @@ Spec main (unreleased) adds `H01` to `H14` and `S45` to `S53`. The driver plays 
 
 `activate` also takes `handle` (`held_by`, `grant`, `position`). With two grants of the ability and no `handle`, it calls `tryActivateAbilityByName`.
 
+### Abilities written inline (E37 to E52)
+
+Spec main also adds `E37` to `E52`, which write their abilities in `world.abilities`. The driver plays them; with the spec's `run_core_conformance.py --corpus conformance/engine --results`, all 52 engine scenarios pass.
+
+- `world.abilities` are given to the controllers as written, as ability entities (to a scene world, as its game's `gameplay_ability` entities), in place of the stubs. The runtime refuses what it must when it grants: a `Cost` that is not `Instant` makes no grant, and the effect still applies (`E47`). Every ability the scenario names must be one of them (`scenario-missing`). An inline world without `abilities` that activates or triggers is still unsupported.
+- In such a world, `activate` without `handle` calls `tryActivateAbilityByName` unless the controller holds exactly one grant of the ability; with none, the attempt is rejected (Granted). An `active` check is false when the controller holds no grant of the ability.
+- `{"at", "trigger": action}` attempts each grant whose `InputID` is the action, in grant order, with `tryActivateAbility`, every one whether or not an earlier one activated: no device, no binding, no buffer. Each attempt's events up to its `activated` or `rejected` carry the trigger's `timeline`.
+- `{"at", "ungrant": ability, "handle": {"held_by": id}}` calls `removeAbility` on that grant with the applications of its instant, and the `ungrant` check observes `{ "removed": boolean }`. It has an `ungranted` event only when it removed the grant. One controller in an inline world only.
+- A trace has no event for an ability's generated owned-tags effect, and lists a grant held by an instance no timeline entry applied (a region's, a startup effect's) with `"held_by": null`; a free grant has no `held_by`.
+
 On spec main, `run_core_conformance.py --results` and `--traces` pass on all 168 core scenarios (686 checks).
 
 `test/persistence-schema.test.ts` plays series S from the package and validates every saved document against the package's `gc_snapshot.json` and every trace against `trace.schema.json`. The official `run_core_conformance.py` passes `--results` on all 145 core scenarios (616 checks), and `--traces` matches the reference on all 145.

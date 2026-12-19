@@ -19,7 +19,12 @@ export interface CoreScenario {
   world?: { attributes?: Json[]; effects: Json[]; owned_tags?: string[]; controllers?: InlineController[]; curves?: Json[];
     configurations?: InlineConfiguration[]; scene?: { [key: string]: Json };
     /** The configuration's `GrantedAbilities` (§4.6): made at creation, in listed order. */
-    grants?: GrantEntry[] };
+    grants?: GrantEntry[];
+    /**
+     * The abilities, written with the ability entity's field names (`gameplay_ability`, §8.7):
+     * shared by every controller. Without them an inline world activates nothing (README, "Ability activation").
+     */
+    abilities?: Json[] };
   /** `scene`: a scene entity's `Name` in the pack, or a scene written inline. */
   pack?: { name: string; controller?: string; controllers?: Json[]; scene?: string | { [key: string]: Json }; [key: string]: Json | undefined };
   /**
@@ -47,8 +52,15 @@ export interface CoreScenario {
      * bound to `input`; `ungrant_at` removes it with `RemoveAbility` on the handle it returned.
      */
     grant?: string; input?: string; ungrant_at?: number;
-    /** With `activate`: one grant of the ability, named without a handle number. */
-    handle?: GrantRef }[];
+    /** With `activate` or `ungrant`: one grant of the ability, named without a handle number. */
+    handle?: GrantRef;
+    /**
+     * The Input Action that triggers on the controller (§11.9 rule 4): each grant bound to it is
+     * attempted in grant order, with no device and no buffer.
+     */
+    trigger?: string;
+    /** `RemoveAbility` (§4.5) on the grant of this ability that `handle` names. */
+    ungrant?: string }[];
   duration: number;
   expect: CoreExpectation[];
 }
@@ -94,6 +106,8 @@ export type CoreExpectation =
       grants?: { [key: string]: Json }[] }
   /** Every grant of the controller in grant order (§8.1), at one moment. */
   | { check: 'grants'; controller?: string; at?: number; after?: string; before?: string; grants: ObservedGrant[] }
+  /** What an `ungrant` entry's `RemoveAbility` call returned (§4.5, §9.8 rule 5). */
+  | { check: 'ungrant'; id: string; removed: boolean }
   /** What a `load` entry did (§14.4, §14.4.1; series S): `reason` when refused. */
   | { check: 'load'; id: string; outcome: LoadOutcome; reason?: LoadRefusalReason };
 
@@ -117,6 +131,8 @@ export interface CoreObservation {
   /** `load`: the §14.4.1 reason of a refusal. */
   reason?: LoadRefusalReason;
   active?: boolean;
+  /** `ungrant`: what `RemoveAbility` returned. */
+  removed?: boolean;
   sequence?: { event: string; at: number }[];
   affordable?: boolean;
   loaded?: boolean;
