@@ -14,7 +14,7 @@ export {
   type AttributeDefinition, type Bound, type Operation, type ResolvedModifier,
 } from './gc/attributes.ts';
 export { TagContainer, tagAndParents } from './gc/tags.ts';
-export { normalizeEffect, type DurationPolicy, type EffectAbilityGrant, type EffectDefinition, type ExecutionPolicy } from './gc/effects.ts';
+export { normalizeEffect, type AreaDefinition, type DurationPolicy, type EffectAbilityGrant, type EffectDefinition, type ExecutionPolicy } from './gc/effects.ts';
 export {
   GameplayController, OWNED_TAGS_EFFECT, sameInstant, TIME_RESOLUTION,
   type ApplyResult, type ControllerOptions, type ActiveCue, type CueEvent, type CueType, type EffectEvent, type EffectEventKind, type EffectHandle, type Outcome,
@@ -27,7 +27,7 @@ export { CurveTable, curveValue, type CurvePoint, type RefusedCurve } from './gc
 export type { PipelineModifier } from './gc/attributes.ts';
 export { controllerFromConfig, type ControllerFromConfigOptions } from './gc/from-config.ts';
 export { advanceAllUntil, flushAll } from './gc/clock.ts';
-export type { ApplyOptions } from './gc/controller.ts';
+export type { ApplyOptions, AreaTarget } from './gc/controller.ts';
 export type { BoundModifier } from './gc/attributes.ts';
 export {
   activationOwnedTagsEffect, normalizeAbility,
@@ -42,7 +42,7 @@ export { AUTHORITATIVE_ONLY_TAG } from './gc/effects.ts';
 export type {
   AsyncRequestState, AttemptState, ControllerCheckpoint, EffectInstanceState, GrantState, ModifierState, RestoreOptions, WaitState,
 } from './gc/checkpoint.ts';
-export { distance, nearest, overlapSphere, passesFilter, withinRange } from './gc/spatial.ts';
+export { distance, forwardOf, nearest, overlapCone, overlapSphere, passesFilter, withinRange } from './gc/spatial.ts';
 export type { SpatialFilter } from './gc/spatial.ts';
 export type { AbilitySnapshot, PlayerSnapshot, RefusedAbilitySnapshot } from './snapshot.ts';
 export {

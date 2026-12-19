@@ -419,6 +419,11 @@ export class AbilitySystem {
       if (cost.durationPolicy !== 'Instant')
         refuse(`Cost ${JSON.stringify(def.cost)} must be Instant, not ${JSON.stringify(cost.durationPolicy)}`);
     }
+    // Spec gap: Cost and Cooldown are applied to the owner (§8.4), and the spec does not say what an
+    // `Area` (§17.3) on either means. This runtime does not grant such an ability.
+    for (const [role, name] of [['Cost', def.cost], ['Cooldown', def.cooldown]] as const)
+      if (name !== undefined && shape(role, name).area)
+        throw new UgasError('not-implemented', `ability ${JSON.stringify(def.name)} cannot be granted: ${role} ${JSON.stringify(name)} has an Area, which this runtime does not apply as a ${role} (§8.4, §17.3)`);
   }
 
   /**
@@ -976,7 +981,7 @@ export class AbilitySystem {
     const level = a.grant.level;
     switch (task.type) {
       case 'Presentation': return; // completes at once (§10.7, presentation class)
-      case 'ApplyEffectToOwner': gc.applyEffect(task.effect, { level, sourceAbility: a.grant.def.name, activation: { stream: a.stream } }); return; // a rejection does not stop the sequence
+      case 'ApplyEffectToOwner': gc.applyEffect(task.effect, { level, sourceAbility: a.grant.def.name, activation: { stream: a.stream, attempt: a.id } }); return; // a rejection does not stop the sequence
       case 'RemoveEffectFromOwner': gc.removeEffectsNamed(task.effect); return;
       case 'ApplyEffectToTarget': {
         // Range: the task's MaxRange, else the ability's; 0 is unbounded (§10.8).
@@ -1004,6 +1009,8 @@ export class AbilitySystem {
         const at = gc.anchor;
         if (!at) return;
         const def = gc.effectDefinition(task.effect);
+        // Spec gap: an effect with an `Area` is then one area application per actor, each from
+        // that actor's anchor (§17.3 rule 3).
         for (const t of overlapSphere(gc, at, task.radius, { ...task.filter, maxResults: task.maxTargets }))
           gc.applyToOther(t, def, level, a.id, a.grant.def.name, a.stream);
         return;

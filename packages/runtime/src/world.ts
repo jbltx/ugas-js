@@ -309,10 +309,12 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
       baseValues: overrides, group, team: placementTeam(p),
       ...(options.seeds?.(id) !== undefined && { seed: options.seeds(id)! }),
       anchor: () => anchors.get(id)?.position ?? null,
+      orientation: () => anchors.get(id)?.rotation ?? null,
     });
     // StartupTags: one generated Infinite effect, separate from the OwnedTags one.
     if (p.StartupTags?.length) gc.applyEffect(tagsEffect(STARTUP_TAGS_EFFECT, p.StartupTags));
     // StartupEffects, in listed order, each at its entry's Level (1 when absent, §18.2, §9.9).
+    // Spec gap: one with an `Area` queries now (§17.3 rule 1), so it finds only the placements created before it.
     (p.StartupEffects ?? []).forEach((entry: Entity, i: number) => {
       try {
         gc.applyEffect(entry.EffectClass, { level: entry.Level ?? 1 });
@@ -696,6 +698,7 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
           ...(p?.AttributeOverrides && { baseValues: p.AttributeOverrides }),
           // Its anchor is the one the load sets from the save, if any: the placement's Position is not read.
           anchor: () => anchors.get(id)?.position ?? null,
+          orientation: () => anchors.get(id)?.rotation ?? null,
         });
         // A placement's StartupTags effect is generated from its placement (§14.4 step 4).
         if (p?.StartupTags?.length) gc.applyEffect(tagsEffect(STARTUP_TAGS_EFFECT, p.StartupTags));

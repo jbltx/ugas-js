@@ -1,4 +1,4 @@
-// Spatial queries over a group's controllers (§17.1, §17.2): Distance, OverlapSphere, Nearest.
+// Spatial queries over a group's controllers (§17.1, §17.2): Distance, OverlapSphere, OverlapCone, Nearest.
 // A linear scan: the group is small, and §17.6 leaves the index to the engine.
 import type { GameplayController, Vec3 } from './controller.ts';
 
@@ -60,13 +60,44 @@ export function nearest(querying: GameplayController, center: Vec3, count: numbe
   return ordered(querying, center, filter, Infinity).slice(0, count);
 }
 
-function ordered(querying: GameplayController, center: Vec3, filter: SpatialFilter, radius: number): GameplayController[] {
+/**
+ * `OverlapCone` (§17.2): the matching anchors within `range` of `apex` whose direction from it is
+ * within `halfAngleDeg` of `direction`, in the `overlapSphere` order. The apex itself and the
+ * surface belong to the cone (§17.2 Boundary). A zero `direction` finds only the apex.
+ */
+export function overlapCone(querying: GameplayController, apex: Vec3, direction: Vec3, range: number, halfAngleDeg: number, filter: SpatialFilter): GameplayController[] {
+  const len = Math.hypot(direction[0], direction[1], direction[2]);
+  const cos = Math.cos((halfAngleDeg * Math.PI) / 180);
+  return ordered(querying, apex, filter, range, (p, d) => {
+    if (d === 0) return true;
+    if (halfAngleDeg >= 180) return true;
+    if (!(len > 0)) return false;
+    const dot = (p[0] - apex[0]) * direction[0] + (p[1] - apex[1]) * direction[1] + (p[2] - apex[2]) * direction[2];
+    return dot >= cos * d * len;
+  });
+}
+
+/**
+ * The forward direction of an orientation (§17.1): the quaternion [x, y, z, w] applied to +Z.
+ * Spec gap: the spec leaves the frame to the engine and names no forward axis; this runtime takes +Z, the axis §11.5's
+ * `Forward` composite slot drives. An absent orientation is the identity.
+ */
+export function forwardOf(q: readonly [number, number, number, number] | undefined): Vec3 {
+  if (!q) return [0, 0, 1];
+  const n = Math.hypot(q[0], q[1], q[2], q[3]);
+  if (!(n > 0)) return [0, 0, 1];
+  const [x, y, z, w] = [q[0] / n, q[1] / n, q[2] / n, q[3] / n];
+  return [2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y)];
+}
+
+function ordered(querying: GameplayController, center: Vec3, filter: SpatialFilter, radius: number, inShape?: (p: Vec3, d: number) => boolean): GameplayController[] {
   const group = querying.group;
   const hits: { gc: GameplayController; d: number; id: number }[] = [];
   group.controllers.forEach((gc, id) => {
     if (!passesFilter(querying, gc, filter)) return; // filter, then test (rule 1)
     const d = distance(center, gc);
-    if (d <= radius) hits.push({ gc, d, id }); // a non-spatial controller is at Infinity (rule 4)
+    // A non-spatial controller is at Infinity (rule 4).
+    if (d <= radius && (!inShape || inShape(gc.anchor!, d))) hits.push({ gc, d, id });
   });
   hits.sort((a, b) => a.d - b.d || a.id - b.id);
   const max = filter.maxResults ?? 0;
