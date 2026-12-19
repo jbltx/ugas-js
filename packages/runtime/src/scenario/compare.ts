@@ -33,7 +33,7 @@ const intEqual = (actual: unknown, expected: number) =>
 export function expectedValue(exp: CoreExpectation): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   const e = exp as unknown as Record<string, unknown>;
-  for (const k of ['current', 'base', 'tags', 'all_tags', 'count', 'outcome', 'reason', 'sequence', 'affordable', 'active', 'effects', 'grants'])
+  for (const k of ['current', 'base', 'tags', 'all_tags', 'count', 'outcome', 'reason', 'sequence', 'affordable', 'active', 'removed', 'effects', 'grants'])
     if (e[k] !== undefined) out[k] = e[k];
   return out;
 }
@@ -105,6 +105,9 @@ export function judgeCoreExpectation(exp: CoreExpectation, obs: unknown, tol: To
       break;
     case 'active':
       exact('active', exp.active, obs.active);
+      break;
+    case 'ungrant':
+      exact('removed', exp.removed, obs.removed);
       break;
     case 'scene':
       exact('loaded', exp.loaded, obs.loaded);
