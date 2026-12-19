@@ -180,7 +180,7 @@ export function gradeWith(game: Game, scenario: unknown, options: GradeOptions, 
   const sets = s.expect.some((e) => e.check === 'saved') ? snapshotSets(s, game) : undefined;
   const checks = s.expect.map((e, index): GradeCheck => {
     const observed = play.observations[index]!;
-    const { diffs } = judgeCoreExpectation(e, observed, { relTol, absTol }, sets);
+    const { diffs } = judgeCoreExpectation(e, observed, { relTol, absTol }, sets, s);
     return { index, check: e.check, pass: diffs.length === 0, expected: expectedValue(e), observed, diffs };
   });
   return {

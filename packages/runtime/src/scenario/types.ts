@@ -57,7 +57,8 @@ export interface CoreScenario {
     level?: number;
     /**
      * A save of the controller as a §14 snapshot of this name, or a restore of the snapshot of this
-     * name, at the end of the instant (series S).
+     * name, at the end of the instant (series S). In a scene scenario a world save (§14.6); with
+     * several controllers and no scene, with `controller`, a snapshot of that controller alone.
      */
     save?: string; restore?: string;
     /**
@@ -144,7 +145,18 @@ export type CoreExpectation =
        */
       stream?: SavedStream;
       /** The document is observed and checked as any saved document; it asserts no key (the advance pass). */
-      report?: true }
+      report?: true;
+      /**
+       * A world save (README, "World saves"): with `controller`, the snapshot of that instance in it,
+       * read with the keys above and `regions`; without, the world's `time`, `instances`, `order`,
+       * `copies` and `capture_timestamp`. With several controllers and no scene a `saved` check names
+       * no controller: its document is the snapshot its `save` took.
+       */
+      controller?: string; time?: number;
+      instances?: { id: string; position?: [number, number, number] | null; controller?: string; team?: string }[];
+      order?: { controller: string; effect: string }[];
+      /** Each `Regions` membership, its handles read as positions in `ActiveEffects`. */
+      regions?: { Region: string; AppliedEffects: number[] }[] }
   /** Every grant of the controller in grant order (§8.1), at one moment. */
   | { check: 'grants'; controller?: string; at?: number; after?: string; before?: string; grants: ObservedGrant[] }
   /** What an `ungrant` entry's `RemoveAbility` call returned (§4.5, §9.8 rule 5). */
@@ -159,8 +171,11 @@ export type CoreExpectation =
 
 export type AdvanceOutcome = 'advanced' | 'refused';
 
-/** One `MissedExecutions` entry as a `missed` check lists it: `apply` is the id of the applying entry, null for none. */
-export interface MissedEntry { effect: string; apply: string | null; first_at: number; period: number; count: number; on_application: boolean }
+/**
+ * One `MissedExecutions` entry as a `missed` check lists it: `apply` is the id of the applying entry,
+ * null for none. `owner`: in a scene scenario, the id of the controller that holds the instance.
+ */
+export interface MissedEntry { owner?: string; effect: string; apply: string | null; first_at: number; period: number; count: number; on_application: boolean }
 
 export type LoadOutcome = 'loaded' | 'refused';
 

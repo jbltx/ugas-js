@@ -1,6 +1,7 @@
 // Comparing observations with core expectations, after the run (conformance/core/README.md,
 // "Tolerance"). Mirrors the spec's scripts/run_core_conformance.py.
-import { checkSnapshot, isWaiting, type AttributeSetLayout } from '../persistence.ts';
+import { checkSnapshot, isWaiting, type AttributeSetLayout, type GCSnapshot } from '../persistence.ts';
+import { checkWorldSave } from '../world-save.ts';
 import type { CoreExpectation, CoreObservation, CoreScenario } from './types.ts';
 
 /** The corpus's own tolerance, and the floor of any other. */
@@ -46,7 +47,7 @@ export function expectedValue(exp: CoreExpectation): Record<string, unknown> {
  * compares the document's set names and each set's attribute names with them.
  */
 export function judgeCoreExpectation(exp: CoreExpectation, obs: unknown, tol: Tolerance = DEFAULT,
-  sets?: readonly AttributeSetLayout[]): { diffs: Diff[]; problems: string[] } {
+  sets?: readonly AttributeSetLayout[], scenario?: CoreScenario): { diffs: Diff[]; problems: string[] } {
   if (!isObj(obs))
     return { diffs: [{ path: '', expected: expectedValue(exp), observed: seen(obs) }],
       problems: [`observation must be an object, got ${JSON.stringify(obs)}`] };
@@ -119,9 +120,15 @@ export function judgeCoreExpectation(exp: CoreExpectation, obs: unknown, tol: To
       // The whole list in grant order; handle numbers never appear (README, "grants").
       if (!grantsEqual(exp.grants, obs.grants)) diff('grants', exp.grants, obs.grants);
       break;
-    case 'saved':
-      judgeSaved(exp, obs.document, tol, diff, problems, sets);
+    case 'saved': {
+      // What the document is (README, "World saves"): a world save in a scene scenario; with several
+      // controllers and no scene, the snapshot of the controller its save names; else the one controller's.
+      const kind = scenario ? savedKind(scenario, exp.save) : undefined;
+      if (kind?.world) judgeWorldSaved(exp, obs.document, tol, diff, problems, scenario!);
+      else if (kind?.owner !== undefined) judgeSaved(exp, obs.document, tol, diff, problems, kind.sets ?? sets, kind.owner);
+      else judgeSaved(exp, obs.document, tol, diff, problems, sets);
       break;
+    }
     case 'load':
       exact('outcome', exp.outcome, obs.outcome);
       exact('reason', seen(exp.reason), seen(obs.reason));
@@ -143,7 +150,7 @@ export function judgeCoreExpectation(exp: CoreExpectation, obs: unknown, tol: To
       const want = exp.list;
       const ok = Array.isArray(got) && got.length === want.length && want.every((w, i) => {
         const g: unknown = got[i];
-        return isObj(g) && g.effect === w.effect && g.apply === w.apply && numbersEqual(g.first_at, w.first_at, tol) &&
+        return isObj(g) && g.owner === w.owner && g.effect === w.effect && g.apply === w.apply && numbersEqual(g.first_at, w.first_at, tol) &&
           numbersEqual(g.period, w.period, tol) && intEqual(g.count, w.count) && g.on_application === w.on_application;
       });
       if (!ok) diff('list', want, got);
@@ -175,7 +182,7 @@ function valuesEqual(want: unknown, got: unknown, tol: Tolerance, key: string): 
 
 /** A `saved` check: a well-formed snapshot (§14.4.1 rules that need no game data), then `base` and `effects`. */
 function judgeSaved(exp: Extract<CoreExpectation, { check: 'saved' }>, doc: unknown, tol: Tolerance,
-  diff: (path: string, want: unknown, got: unknown) => void, problems: string[], sets?: readonly AttributeSetLayout[]): void {
+  diff: (path: string, want: unknown, got: unknown) => void, problems: string[], sets?: readonly AttributeSetLayout[], owner = 'controller'): void {
   try {
     checkSnapshot(doc, 'document');
   } catch (e) {
@@ -183,7 +190,7 @@ function judgeSaved(exp: Extract<CoreExpectation, { check: 'saved' }>, doc: unkn
     problems.push(`document: ${e instanceof Error ? e.message : String(e)}`);
     return;
   }
-  if (doc.OwnerActorID !== 'controller') diff('document.OwnerActorID', 'controller', doc.OwnerActorID);
+  if (doc.OwnerActorID !== owner) diff('document.OwnerActorID', owner, doc.OwnerActorID);
   if (sets) {
     const names = doc.AttributeSets.map((x) => x.Name);
     const want = sets.map((x) => x.name);
@@ -285,8 +292,106 @@ function grantsEqual(want: readonly unknown[], got: unknown): boolean {
 
 /** Differences between one core expectation and its observation; empty means pass. */
 export function compareCoreExpectation(exp: CoreExpectation, obs: unknown, tol: Tolerance = DEFAULT,
-  sets?: readonly AttributeSetLayout[]): string[] {
-  return judgeCoreExpectation(exp, obs, tol, sets).problems;
+  sets?: readonly AttributeSetLayout[], scenario?: CoreScenario): string[] {
+  return judgeCoreExpectation(exp, obs, tol, sets, scenario).problems;
+}
+
+const hasScene = (s: CoreScenario) => s.world?.scene !== undefined || s.pack?.scene !== undefined;
+
+/**
+ * What the document of save `name` is: a world save in a scene scenario; with several controllers
+ * and no scene, the snapshot of the controller its `save` entry names (`owner`), whose one set in an
+ * inline world is `attributes` with that controller's attributes; undefined for one controller.
+ */
+function savedKind(s: CoreScenario, name: string): { world?: true; owner?: string; sets?: AttributeSetLayout[] } | undefined {
+  if (hasScene(s)) return { world: true };
+  if (!s.world?.controllers && !s.pack?.controllers) return undefined;
+  const owner = s.timeline.find((e) => e.save === name)?.controller;
+  if (owner === undefined) return undefined;
+  const entry = s.world?.controllers?.find((c) => c.id === owner);
+  return { owner, ...(entry && { sets: [{ name: 'attributes', attributes: entry.attributes.map((a) => (a as { Name: string }).Name) }] }) };
+}
+
+/**
+ * The one set of an instance of an inline scene world (README, "World saves"): `attributes`, with
+ * the attributes of its placement's configuration, or of the configuration its entry names.
+ * Undefined for a pack world, whose sets are its configurations'.
+ */
+function inlineInstanceSets(s: CoreScenario, entry: { InstanceId: string; Controller?: string }): AttributeSetLayout[] | undefined {
+  if (!s.world) return undefined;
+  const placement = ((s.world.scene?.Placements ?? []) as { InstanceId?: string; Controller?: string }[]).find((p) => p.InstanceId === entry.InstanceId);
+  const config = (s.world.configurations ?? []).find((c) => c.name === (placement?.Controller ?? entry.Controller));
+  return config && [{ name: 'attributes', attributes: config.attributes.map((a) => (a as { Name: string }).Name) }];
+}
+
+/**
+ * A `saved` check of a world save (README, "World saves"; the spec runner's `saved_problems`): a
+ * well-formed world save of the scenario's scene; without `controller` its `time`, `instances`,
+ * `order`, `copies` and `capture_timestamp`; with `controller` that instance's snapshot, read as one
+ * controller's (its id as owner) with `regions`.
+ */
+function judgeWorldSaved(exp: Extract<CoreExpectation, { check: 'saved' }>, doc: unknown, tol: Tolerance,
+  diff: (path: string, want: unknown, got: unknown) => void, problems: string[], s: CoreScenario): void {
+  try {
+    checkWorldSave(doc);
+  } catch (e) {
+    diff('document', 'a WorldSave', doc);
+    problems.push(`document: ${e instanceof Error ? e.message : String(e)}`);
+    return;
+  }
+  const scene = s.world?.scene ?? s.pack?.scene;
+  const sceneName = typeof scene === 'string' ? scene : (scene as { Name?: string } | undefined)?.Name;
+  if (sceneName !== undefined && doc.Scene !== sceneName) diff('document.Scene', sceneName, doc.Scene);
+  if (exp.controller !== undefined) {
+    const entry = doc.Instances.find((i) => i.InstanceId === exp.controller);
+    if (!entry) { diff('document.Instances', `an instance ${exp.controller}`, doc.Instances.map((i) => i.InstanceId)); return; }
+    judgeSaved(exp, entry.Snapshot, tol, diff, problems, inlineInstanceSets(s, entry), entry.InstanceId);
+    if (exp.regions !== undefined) judgeRegions(exp.regions, entry.Snapshot, diff);
+    return;
+  }
+  if (exp.time !== undefined && !numbersEqual(doc.Time, exp.time, tol)) diff('time', exp.time, doc.Time);
+  if (exp.instances !== undefined) {
+    const got = doc.Instances;
+    if (got.length !== exp.instances.length || got.some((g, i) => g.InstanceId !== exp.instances![i]!.id))
+      diff('instances', exp.instances.map((w) => w.id), got.map((g) => g.InstanceId));
+    else exp.instances.forEach((w, i) => {
+      const g = got[i]!;
+      if (w.position !== undefined) {
+        const have = g.Position ?? null;
+        const ok = w.position === null ? have === null : have !== null && w.position.every((x, d) => numbersEqual(have[d], x, tol));
+        if (!ok) diff(`instances.${w.id}.position`, w.position, have);
+      }
+      if ((g.Controller ?? null) !== (w.controller ?? null)) diff(`instances.${w.id}.controller`, w.controller ?? null, g.Controller ?? null);
+      if ((g.Team ?? null) !== (w.team ?? null)) diff(`instances.${w.id}.team`, w.team ?? null, g.Team ?? null);
+    });
+  }
+  if (exp.order !== undefined) {
+    const got = doc.Instances.flatMap((i) => i.Snapshot.ActiveEffects.filter((r) => !isWaiting(r))
+      .map((r) => ({ rank: r.ActivationOrder ?? -1, controller: i.InstanceId, effect: r.EffectClass })))
+      .sort((a, b) => a.rank - b.rank).map(({ controller, effect }) => ({ controller, effect }));
+    if (got.length !== exp.order.length || got.some((g, i) => g.controller !== exp.order![i]!.controller || g.effect !== exp.order![i]!.effect))
+      diff('order', exp.order, got);
+  }
+  if (exp.copies !== undefined) {
+    const copies = doc.Instances.some((i) => i.Snapshot.AttributeSets.some((set) => set.Attributes.some((a) => a.CurrentValue !== undefined)));
+    if (copies !== exp.copies) diff('copies', exp.copies, copies);
+  }
+  if (exp.capture_timestamp !== undefined) {
+    // The world save and every snapshot in it carry the value, or none has one.
+    const want = exp.capture_timestamp;
+    const held: [string, number | null][] = [['document', doc.CaptureTimestamp ?? null],
+      ...doc.Instances.map((i): [string, number | null] => [`instances.${i.InstanceId}`, i.Snapshot.CaptureTimestamp ?? null])];
+    for (const [where, have] of held)
+      if (want === null ? have !== null : !numbersEqual(have, want, tol)) diff(`capture_timestamp (${where})`, want, have);
+  }
+}
+
+/** The `regions` of a `saved` check against a snapshot's `Regions`: each handle read as a position in `ActiveEffects`. */
+function judgeRegions(want: readonly { Region: string; AppliedEffects: number[] }[], snap: GCSnapshot,
+  diff: (path: string, want: unknown, got: unknown) => void): void {
+  const at = new Map(snap.ActiveEffects.map((r, i) => [r.Handle, i]));
+  const got = (snap.Regions ?? []).map((m) => ({ Region: m.Region, AppliedEffects: m.AppliedEffects.map((h) => at.get(h) ?? null) }));
+  if (JSON.stringify(got) !== JSON.stringify(want)) diff('regions', want, got);
 }
 
 /**
@@ -298,7 +403,7 @@ export function compareCore(scenario: CoreScenario, observations: readonly CoreO
   if (!Array.isArray(observations) || observations.length !== scenario.expect.length)
     return [`expected ${scenario.expect.length} observations, got ${Array.isArray(observations) ? observations.length : 'none'}`];
   return scenario.expect.flatMap((e, i) =>
-    compareCoreExpectation(e, observations[i], tol, sets).map((p) => `expect[${i}] ${e.check}: ${p}`));
+    compareCoreExpectation(e, observations[i], tol, sets, scenario).map((p) => `expect[${i}] ${e.check}: ${p}`));
 }
 
 /** The one Attribute Set of an inline world's snapshot (README, "Saves and restores"), or undefined. */
