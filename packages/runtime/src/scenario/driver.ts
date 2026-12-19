@@ -254,12 +254,14 @@ const isVec3 = (v: unknown): v is Position => Array.isArray(v) && v.length === 3
  * check is `made`, with its `targets`, only for an area entry, and `applied`, `merged` or `queued`
  * only for an entry whose effect has no `Area`. A placement's `Rotation` is a quaternion
  * `[x, y, z, w]` beside a `Position`, in a scenario with no `save`. An `unload` names the
- * scenario's scene and carries only `at`, `id` and `comment`; a second one needs a `restore` or a
- * `load` between the two, and after one, until the next `restore` or `load`, no entry moves or
- * triggers a placement's instance and none saves. `areaEffects`: the names of the effects that
+ * scenario's scene and carries only `at`, `id` and `comment`; a second one does nothing. After one,
+ * until the next `restore` or accepted `load`, no entry moves or triggers a placement's instance,
+ * none saves and no `load` is expected `refused`. A `made` check lists each target once, and no
+ * `handle` is `held_by` an area entry. A region, a Cost or a Cooldown naming an effect with `Area`
+ * is written only to state the runtime's refusal. `areaEffects`: the names of the effects that
  * declare `Area`.
  */
-function checkAreaAndUnload(s: CoreScenario, scene: Entity | undefined, areaEffects: ReadonlySet<string>): void {
+function checkAreaAndUnload(s: CoreScenario, scene: Entity | undefined, areaEffects: ReadonlySet<string>, abilities: readonly Entity[]): void {
   const bad = (why: string): never => { throw new ScenarioError('scenario-invalid', `${s.id}: ${why}`); };
   s.timeline.forEach((e, i) => {
     const area = e.apply !== undefined && areaEffects.has(e.apply);
@@ -269,6 +271,10 @@ function checkAreaAndUnload(s: CoreScenario, scene: Entity | undefined, areaEffe
       if (!area) bad(`timeline[${i}]: an origin needs an effect that declares Area`);
     }
     if (area && e.remove_at !== undefined) bad(`timeline[${i}]: an apply of an effect with Area has no remove_at (there is no one instance to remove)`);
+    const holder = (e.handle as { held_by?: unknown } | undefined)?.held_by;
+    const held = typeof holder === 'string' ? s.timeline.find((x) => x.id === holder) : undefined;
+    if (held?.apply !== undefined && areaEffects.has(held.apply))
+      bad(`timeline[${i}]: handle held_by ${JSON.stringify(holder)} names an area entry: it creates one instance on each target, and none is the entry's`);
   });
   for (const x of s.expect) {
     if (x.check !== 'application') continue;
@@ -278,6 +284,9 @@ function checkAreaAndUnload(s: CoreScenario, scene: Entity | undefined, areaEffe
       if (!area) bad(`application check ${JSON.stringify(x.id)}: made names an apply of an effect with Area`);
       if (!Array.isArray(x.targets) || !x.targets.every((t) => typeof t?.controller === 'string' && OUTCOMES.has(t?.outcome)))
         bad(`application check ${JSON.stringify(x.id)}: made needs targets, each a controller and an outcome`);
+      const names = x.targets!.map((t) => t.controller);
+      const twice = names.find((n, k) => names.indexOf(n) !== k);
+      if (twice !== undefined) bad(`application check ${JSON.stringify(x.id)}: targets lists ${JSON.stringify(twice)} twice`);
     } else {
       if (x.targets !== undefined) bad(`application check ${JSON.stringify(x.id)}: targets are written with made only`);
       if (area && x.outcome !== 'rejected') bad(`application check ${JSON.stringify(x.id)}: an area entry is made or rejected`);
@@ -292,24 +301,77 @@ function checkAreaAndUnload(s: CoreScenario, scene: Entity | undefined, areaEffe
     if (p.Position === undefined) bad(`placement ${JSON.stringify(p.InstanceId)}: a Rotation needs a Position`);
     if (s.timeline.some((e) => e.save !== undefined)) bad('a scenario with a placement Rotation has no save');
   }
-  const placed = new Set(placements.flatMap((p, k) => (p?.Enabled === false ? [] : [p?.InstanceId ?? `${p?.Controller}#${k}`])));
-  let unloaded = false;
   for (const [i, e] of s.timeline.entries()) {
-    if (e.restore !== undefined || e.load !== undefined) unloaded = false;
-    if (e.unload !== undefined) {
-      if (!scene) bad(`timeline[${i}]: an unload entry needs a scene`);
-      if (e.unload !== scene!.Name) bad(`timeline[${i}]: unload names ${JSON.stringify(e.unload)}, not the scenario's scene`);
-      const extra = Object.keys(e).filter((k) => !['at', 'id', 'comment', 'unload'].includes(k));
-      if (extra.length) bad(`timeline[${i}]: an unload entry has only at, id and comment, got ${extra.join(', ')}`);
-      if (unloaded) bad(`timeline[${i}]: a second unload needs a restore or a load between the two`);
-      unloaded = true;
-      continue;
-    }
-    if (!unloaded) continue;
+    if (e.unload === undefined) continue;
+    if (!scene) bad(`timeline[${i}]: an unload entry needs a scene`);
+    if (e.unload !== scene!.Name) bad(`timeline[${i}]: unload names ${JSON.stringify(e.unload)}, not the scenario's scene`);
+    const extra = Object.keys(e).filter((k) => !['at', 'id', 'comment', 'unload'].includes(k));
+    if (extra.length) bad(`timeline[${i}]: an unload entry has only at, id and comment, got ${extra.join(', ')}`);
+  }
+  const refused = refusedLoads(s);
+  for (const { i, e, unloaded, placed } of unloadWalk(s, scene)) {
+    if (!unloaded || e.unload !== undefined) continue;
+    if (e.load !== undefined && refused.has(e.id!))
+      bad(`timeline[${i}]: after an unload, no load expected refused before the next accepted world load`);
     if ((e.move !== undefined && placed.has(e.move)) || (e.trigger !== undefined && placed.has(e.controller!)))
       bad(`timeline[${i}]: after an unload, no move or trigger of a placement's instance`);
     if (e.save !== undefined) bad(`timeline[${i}]: after an unload, no save (a world capture is refused then)`);
   }
+  // A region, a Cost or a Cooldown naming an effect with Area is refused by a runtime: a scenario
+  // writes one only to say so (README, "An area application").
+  if (areaEffects.size === 0) return;
+  const alone = s.expect.length === 1 && s.expect[0]!.check === 'scene' && (s.expect[0] as { loaded?: unknown }).loaded === false;
+  if (alone) return;
+  for (const r of (scene?.Regions ?? []) as Entity[])
+    for (const n of (r?.AppliedEffects ?? []) as string[])
+      if (areaEffects.has(n)) bad(`region ${JSON.stringify(r.Name)} applies ${JSON.stringify(n)}, which declares Area: the scenario expects the scene refused`);
+  const outcomes = new Map<string, Set<string>>();
+  for (const x of s.expect) {
+    if (x.check !== 'activation') continue;
+    const ability = s.timeline.find((e) => e.id === x.id)?.activate;
+    if (ability !== undefined) outcomes.set(ability, (outcomes.get(ability) ?? new Set()).add(x.outcome as string));
+  }
+  const listed = s.expect.filter((x) => x.check === 'grants').map((x) => new Set(((x as { grants?: { ability?: string }[] }).grants ?? []).map((g) => g?.ability)));
+  for (const a of abilities) for (const key of ['Cost', 'Cooldown'] as const) {
+    if (!areaEffects.has(a?.[key] as string)) continue;
+    const o = outcomes.get(a.Name) ?? new Set();
+    if (o.has('activated')) bad(`ability ${JSON.stringify(a.Name)}: its ${key} declares Area, so its grant is refused, and an activation of it is expected activated`);
+    if (!o.has('rejected') && !listed.some((l) => !l.has(a.Name)))
+      bad(`ability ${JSON.stringify(a.Name)}: its ${key} declares Area: the scenario states the refused grant (an activation expected rejected, or a grants check that does not list it)`);
+  }
+}
+
+/** The ids of the `load` entries the scenario expects `refused`. */
+const refusedLoads = (s: CoreScenario): Set<string> =>
+  new Set(s.expect.flatMap((x) => (x.check === 'load' && (x as { outcome?: unknown }).outcome === 'refused' ? [x.id as string] : [])));
+
+/**
+ * Walks the timeline (README, "Unloading a scene"): for each entry, whether the scene is unloaded
+ * when it comes (for an `unload`, before it) and the ids that name a placement's instance then. A
+ * `restore` and an accepted `load` load the scene again; a `load` expected `refused` changes
+ * nothing. An id a loaded document lists with `Controller` is the instance of no placement (§14.6
+ * rule 2); a restore brings back the placements of the save it restores.
+ */
+function unloadWalk(s: CoreScenario, scene: Entity | undefined): { i: number; e: CoreScenario['timeline'][number]; unloaded: boolean; placed: ReadonlySet<string> }[] {
+  const all = new Set(scene ? placementIds(scene) : []);
+  const refused = refusedLoads(s);
+  const displaced = (doc: unknown): Set<string> => new Set(((doc as { Instances?: unknown } | null)?.Instances as Entity[] | undefined ?? [])
+    .flatMap((x) => (typeof x?.Controller === 'string' && typeof x?.InstanceId === 'string' ? [x.InstanceId] : [])));
+  const without = (doc: unknown) => { const d = displaced(doc); return new Set([...all].filter((id) => !d.has(id))); };
+  let placed: ReadonlySet<string> = all;
+  let unloaded = false;
+  const kept = new Map<string, ReadonlySet<string>>();
+  const out = [];
+  for (const [i, e] of s.timeline.entries()) {
+    out.push({ i, e, unloaded, placed });
+    if (e.save !== undefined) kept.set(e.save, placed);
+    if (e.advance !== undefined && e.as !== undefined)
+      kept.set(e.as, typeof e.advance === 'object' ? without(e.advance) : kept.get(e.advance as string) ?? placed);
+    if (e.restore !== undefined) { unloaded = false; placed = kept.get(e.restore) ?? placed; }
+    if (e.load !== undefined && !refused.has(e.id!)) { unloaded = false; placed = without(e.load); }
+    if (e.unload !== undefined) unloaded = true;
+  }
+  return out;
 }
 
 export function unsupportedPart(s: CoreScenario): string | undefined {
@@ -465,7 +527,8 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
   const refusalChecked = s.expect.some((e) => e.check === 'scene');
   const areaEffects = new Set<string>(((s.world?.effects ?? []) as Entity[]).filter((x) => x?.Area !== undefined).map((x) => x.Name)
     .concat(s.pack && options.game ? Object.values(options.game.byType.gameplay_effect ?? {}).filter((x) => x?.Area !== undefined).map((x) => x.Name) : []));
-  checkAreaAndUnload(s, sceneSpec?.scene, areaEffects);
+  checkAreaAndUnload(s, sceneSpec?.scene, areaEffects, [...(s.world?.abilities ?? []) as Entity[],
+    ...(s.pack && options.game ? Object.values(options.game.byType.gameplay_ability ?? {}) as Entity[] : [])]);
   if (refusalChecked && !sceneSpec) throw new ScenarioError('scenario-invalid', `${s.id}: a scene check needs a scene`);
   // An inline world's curves are shared by all its controllers (§9.4.2), and so are a pack's
   // `curve` entities ("pack": a pack scenario reads the pack's curves).
@@ -620,8 +683,12 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
   const gone = (id: string | undefined, at: number) => (destroyedAt.get(id ?? ONLY) ?? []).some((d) =>
     (at > d || sameInstant(at, d)) && !worldLoads.some((l) => (l > d || sameInstant(l, d)) && l < at && !sameInstant(l, at)));
   // An unload destroys every placement's instance (README, "Unloading a scene").
-  for (const e of s.timeline) if (e.unload !== undefined)
-    for (const id of placementIds(sceneSpec!.scene)) destroyedAt.set(id, [...(destroyedAt.get(id) ?? []), e.at]);
+  // An unload of a scene that is not loaded does nothing; one that is destroys the instances of
+  // its placements, not an id a loaded document lists with `Controller` (§14.6 rule 2).
+  const walk = sceneSpec ? unloadWalk(s, sceneSpec.scene) : [];
+  const realUnloads = new Set(walk.filter((w) => w.e.unload !== undefined && !w.unloaded).map((w) => w.i));
+  for (const w of walk) if (realUnloads.has(w.i))
+    for (const id of w.placed) destroyedAt.set(id, [...(destroyedAt.get(id) ?? []), w.e.at]);
   for (const e of s.timeline) {
     if (e.destroy !== undefined || e.unload !== undefined) continue;
     if ((e.move !== undefined && gone(e.move, e.at)) || (e.trigger !== undefined && gone(e.controller, e.at)))
@@ -716,7 +783,12 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
       if (!loadIds.has(e.id)) throw new ScenarioError('scenario-invalid', `${s.id}: no load named ${JSON.stringify(e.id)}`);
       continue;
     }
-    if (e.check === 'application' || e.check === 'activation') { indexOf(e.id); continue; }
+    if (e.check === 'application' || e.check === 'activation') {
+      indexOf(e.id);
+      // Each target of a `made` check is a known controller (README, "An area application").
+      for (const t of (e as { targets?: { controller?: string }[] }).targets ?? []) named(t.controller);
+      continue;
+    }
     if (e.check === 'ungrant') {
       if (s.timeline[indexOf(e.id)]!.ungrant === undefined)
         throw new ScenarioError('scenario-invalid', `${s.id}: ungrant check ${JSON.stringify(e.id)} names no ungrant entry`);
@@ -963,7 +1035,8 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
         });
         try { world!.unload(); } finally { off(); }
         recorder?.markAll(i, mark);
-        recorder?.unloaded(t, i);
+        // An unload of a scene that is not loaded has no event, `unloaded` included (§18.3).
+        if (realUnloads.has(i)) recorder?.unloaded(t, i);
         if (wantAfter.has(i)) after.set(i, snapAll());
         return;
       }
