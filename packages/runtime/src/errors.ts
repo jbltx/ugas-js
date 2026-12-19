@@ -2,8 +2,8 @@
 // specification refuses without reading messages. The messages themselves are unchanged.
 
 /**
- * - `not-implemented`: the data uses something this runtime does not implement (an `Area`
- *   field, a `CurveInput` other than `Level`, an extension task type, ...).
+ * - `not-implemented`: the data uses something this runtime does not implement (a `Cost`
+ *   with an `Area`, a `CurveInput` other than `Level`, an extension task type, ...).
  * - `unknown-calculation`: an effect's `Executions` names a `CalculatorClass` no calculation was
  *   registered for (§9.5, §15.5): the host supplies that code.
  * - `data-refused`: valid for the schema, refused by a rule of the specification (a non-Instant

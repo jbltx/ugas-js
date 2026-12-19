@@ -15,9 +15,13 @@ export interface PackSpec {
   startup_effects?: boolean;
 }
 
-/** Fields converted to the neutral shape, and fields that cannot change one controller's attribute or tag state. */
+/**
+ * Fields converted to the neutral shape, and fields that cannot change one controller's attribute or tag state.
+ * `Area` is kept: an apply entry of such an effect hits what its query returns, from the entry's
+ * target (README, "Several controllers"); the reference adapter's refusal is its own limit.
+ */
 const CONVERTED = new Set(['Name', 'DurationPolicy', 'Duration', 'Period', 'Modifiers', 'GrantedTags',
-  'ApplicationRequiredTags', 'ApplicationBlockedTags', 'ExecutionPolicy', 'MaxInstances', 'Priority', 'GrantedAbilities']);
+  'ApplicationRequiredTags', 'ApplicationBlockedTags', 'ExecutionPolicy', 'MaxInstances', 'Priority', 'GrantedAbilities', 'Area']);
 const INERT = new Set(['$schema', 'EffectTags', 'GameplayCues', 'Metadata']);
 const ATTRIBUTE_BASED = new Set(['Type', 'BackingAttribute', 'Source', 'Coefficient',
   'PreMultiplyAdditive', 'PostMultiplyAdditive', 'Snapshot']);

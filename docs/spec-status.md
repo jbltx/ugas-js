@@ -8,11 +8,11 @@ The pin is `@ugas/spec` `1.0.0-draft.23`. Nothing is vendored: the conformance c
 
 ## Released and not implemented yet
 
-- `Area` on an effect is still refused.
 - §9.5 rule 4, in full: a calculation with `Predictable: false` that the check before the speculative commit does not find (one reached otherwise than through the node's Cost, Cooldown or apply tasks) throws `not-implemented` under a `PredictionClient`; the request is unwound, not sent on as an unpredicted one.
 
 ## Followed and released
 
+- Area application (§17.3): an effect's `Area` is applied to every anchor its one query returns at application, in distance then creation order. See [runtime-notes.md](runtime-notes.md#area-application).
 - Execution Calculations and their streams (§9.5, §9.5.1, §14.3.6, §15.5, §18.6): calculations a host registers by `CalculatorClass`, the controller stream of each GC, activation streams derived at Commit, and the effect stream the applier draws before the §9.1 tests. See [runtime-notes.md](runtime-notes.md).
 - What draft.23 released (§5.2, §9.1, §9.5, §13.7, §14.3.6): one execution is one Base Value write, every calculation runs before anything is written, the `Modifiers` in authored order then the results, each written as an Instant modifier, re-clamped and clamped once in dependency order; no seed for an application naming a GC on another clock; a capture of an Attribute its side does not register fails test 3; a `Source` capture with no instigator reads the target; a `RunInMerge` merge takes the `OnApplication` captures again and keeps its first stream; a durational effect with `Executions` and no `Period` draws a seed; a refused `AuthoritativeOnly` effect has drawn its seed on the client. In the core format: `world.seed` and inline `Roll` (series D), streams in saves (`stream`, a record's `Stream`, `S69` to `S76`), and `"report": true` for the advance pass. `gradeScenario` grades all of them.
 - Abilities granted by an effect (§8.1, §8.3, §8.6, §9.8, §14): grants while an instance runs, grant handles and grant order, `removeAbility`, `tryActivateAbilityByName`, `GrantHandles` in saves. See [runtime-notes.md](runtime-notes.md#effect-grants).

@@ -76,6 +76,23 @@ export interface EffectDefinition {
    * when the effect lists none. The host registers the code of each name (`ControllerGroup.registerCalculation`).
    */
   executions?: readonly string[];
+  /** `Area` (§17.3): the effect is applied to every anchor its query returns; absent for a single-target effect. */
+  area?: AreaDefinition;
+}
+
+/** An effect's `Area` (§17.3, schema §9), with its defaults filled in. */
+export interface AreaDefinition {
+  shape: 'Sphere' | 'Cone';
+  /** Sphere radius or cone range, evaluated once at application (§17.3 rule 2). */
+  radius: Magnitude;
+  /** Cone half-angle in degrees, 0 to 180; only for a Cone. */
+  halfAngleDeg?: number;
+  requireTags: readonly string[];
+  excludeTags: readonly string[];
+  /** Relative to the instigator (§17.3 rule 4). Default `ExcludeSelf`. */
+  affiliation: 'Any' | 'Allied' | 'Hostile' | 'Neutral' | 'SelfOnly' | 'ExcludeSelf';
+  /** 0: unbounded. */
+  maxTargets: number;
 }
 
 /** One `GrantedAbilities` entry of an effect (§9.8 `AbilityGrant`), its `Level` defaulted to 1. */
@@ -87,8 +104,7 @@ export const AUTHORITATIVE_ONLY_TAG = 'Gameplay.Effect.AuthoritativeOnly';
 type Raw = Record<string, unknown>;
 
 const IGNORED = new Set(['$schema', 'EffectTags', 'Metadata']);
-const UNSUPPORTED = new Set(['Area']);
-const KNOWN = new Set(['Name', 'DurationPolicy', 'Duration', 'Period', 'Modifiers', 'GrantedTags',
+const KNOWN = new Set(['Area', 'Name', 'DurationPolicy', 'Duration', 'Period', 'Modifiers', 'GrantedTags',
   'ApplicationRequiredTags', 'ApplicationBlockedTags', 'ExecutionPolicy', 'MaxInstances', 'Priority', 'GameplayCues', 'GrantedAbilities', 'Executions']);
 const OPERATIONS = new Set<Operation>(['Add', 'Multiply', 'AddPost', 'Override']);
 const DURATION_POLICIES = new Set<DurationPolicy>(['Instant', 'HasDuration', 'Infinite']);
@@ -105,7 +121,7 @@ const isObj = (v: unknown): v is Raw => typeof v === 'object' && v !== null && !
  * `EffectDefinition`. A `Duration` or `Period` is a number or a `ScalableFloat` with a static
  * `Value`; a `Duration` or a modifier `Magnitude` may also be `AttributeBased` or a `ScalableFloat`
  * that reads a `Curve` (§9.4.2); a `Period` reads no curve. Anything this runtime
- * cannot express (`SetByCaller`, `CustomCalculation`, `Area`, ...) throws, naming
+ * cannot express (`SetByCaller`, `CustomCalculation`, ...) throws, naming
  * the effect and the field.
  */
 export function normalizeEffect(raw: unknown): EffectDefinition {
@@ -116,7 +132,6 @@ export function normalizeEffect(raw: unknown): EffectDefinition {
     throw new UgasError(code, `effect ${JSON.stringify(name)}: ${field}: ${why}`);
   };
   for (const key of Object.keys(raw)) {
-    if (UNSUPPORTED.has(key)) fail(key, 'not supported by this runtime', 'not-implemented');
     if (!IGNORED.has(key) && !KNOWN.has(key)) fail(key, 'unknown field');
   }
 
@@ -233,6 +248,8 @@ export function normalizeEffect(raw: unknown): EffectDefinition {
     if (names.length) def.executions = names;
   }
 
+  if (raw.Area !== undefined) def.area = area(raw.Area, magnitude, fail);
+
   const mods = raw.Modifiers ?? [];
   if (!Array.isArray(mods)) return fail('Modifiers', 'must be a list');
   mods.forEach((m: unknown, i) => {
@@ -249,5 +266,46 @@ export function normalizeEffect(raw: unknown): EffectDefinition {
     if (m.Channel !== undefined) mod.channel = m.Channel as string;
     def.modifiers.push(mod);
   });
+  return def;
+}
+
+const TAG = /^[A-Z][a-zA-Z0-9]*(\.[A-Z][a-zA-Z0-9]*)*$/;
+const AREA_FIELDS = new Set(['Shape', 'Radius', 'HalfAngleDeg', 'RequireTags', 'ExcludeTags', 'Affiliation', 'MaxTargets']);
+const AFFILIATIONS = new Set(['Any', 'Allied', 'Hostile', 'Neutral', 'SelfOnly', 'ExcludeSelf']);
+
+/** An effect's `Area` (§17.3), with every check the schema makes. */
+function area(a: unknown, magnitude: (v: unknown, field: string) => Magnitude, fail: (field: string, why: string) => never): AreaDefinition {
+  if (!isObj(a)) return fail('Area', 'must be an object');
+  for (const k of Object.keys(a)) if (!AREA_FIELDS.has(k)) fail(`Area.${k}`, 'unknown field');
+  const shape = a.Shape;
+  if (shape !== 'Sphere' && shape !== 'Cone') return fail('Area.Shape', `must be Sphere or Cone, got ${JSON.stringify(shape)}`);
+  if (a.Radius === undefined) fail('Area.Radius', `required for a ${shape}`);
+  // The schema puts a positive minimum on a static radius, and on the Value of a ScalableFloat.
+  if (isObj(a.Radius) && a.Radius.Value !== undefined && typeof a.Radius.Value === 'number' && !(a.Radius.Value > 0)) fail('Area.Radius.Value', 'must be positive');
+  const radius = magnitude(a.Radius, 'Area.Radius');
+  if (typeof radius === 'number' && !(radius > 0)) fail('Area.Radius', 'must be positive');
+  const tags = (k: string): string[] => {
+    const v = a[k] ?? [];
+    if (!Array.isArray(v) || !v.every((t) => typeof t === 'string' && TAG.test(t))) return fail(`Area.${k}`, 'must be a list of tags');
+    return v as string[];
+  };
+  const affiliation = a.Affiliation ?? 'ExcludeSelf';
+  if (typeof affiliation !== 'string' || !AFFILIATIONS.has(affiliation)) fail('Area.Affiliation', `unknown value ${JSON.stringify(a.Affiliation)}`);
+  const maxTargets = a.MaxTargets ?? 0;
+  if (typeof maxTargets !== 'number' || !Number.isInteger(maxTargets) || maxTargets < 0) fail('Area.MaxTargets', 'must be an integer >= 0');
+  const def: AreaDefinition = {
+    shape, radius, requireTags: tags('RequireTags'), excludeTags: tags('ExcludeTags'),
+    affiliation: affiliation as AreaDefinition['affiliation'], maxTargets: maxTargets as number,
+  };
+  if (shape === 'Cone') {
+    const h = a.HalfAngleDeg;
+    if (h === undefined) fail('Area.HalfAngleDeg', 'required for a Cone');
+    if (typeof h !== 'number' || !(h >= 0 && h <= 180)) return fail('Area.HalfAngleDeg', 'must be a number from 0 to 180');
+    def.halfAngleDeg = h;
+  } else if (a.HalfAngleDeg !== undefined) {
+    // The schema allows it on a Sphere ("Cone shape only" is a description); a Sphere does not read it.
+    const h = a.HalfAngleDeg;
+    if (typeof h !== 'number' || !(h >= 0 && h <= 180)) fail('Area.HalfAngleDeg', 'must be a number from 0 to 180');
+  }
   return def;
 }

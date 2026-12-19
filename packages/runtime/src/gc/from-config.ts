@@ -27,6 +27,8 @@ export interface ControllerFromConfigOptions {
   /** Without a group, the controller reads the game's `curve` entities (§9.4.2); a group brings its own. */
   group?: ControllerOptions['group'];
   anchor?: ControllerOptions['anchor'];
+  /** Passed to the controller: its anchor's orientation (§17.1). */
+  orientation?: ControllerOptions['orientation'];
   team?: string;
   /** The Seed of the controller stream (§9.5 rule 5, `ControllerOptions.seed`). */
   seed?: string;
@@ -128,6 +130,7 @@ export function controllerFromConfig(game: Game, controllerName: string, options
     resolveAbility: (name: string) => (Object.hasOwn(abilities, name) ? abilities[name] : undefined),
     ...(options.group ? { group: options.group } : { curves: gameCurves(game) }),
     ...(options.anchor && { anchor: options.anchor }),
+    ...(options.orientation && { orientation: options.orientation }),
     ...(team !== undefined && { team }),
     ...(options.seed !== undefined && { seed: options.seed }),
   });
@@ -173,6 +176,8 @@ export function controllerFromConfig(game: Game, controllerName: string, options
       const level = entry.Level ?? 1;
       if (typeof level !== 'number' || !Number.isInteger(level) || level < 1) fail(`StartupEffects[${i}].Level must be an integer >= 1 (§9.9)`);
       try {
+        // Spec gap: one with an `Area` is self-applied and queries now (§17.3 rules 1 and 3), so it
+        // finds only the controllers of the group created before this one.
         gc.applyEffect(entry.EffectClass, { level: level as number });
       } catch (e) {
         fail(`StartupEffects[${i}] (${entry.EffectClass}): ${e instanceof Error ? e.message : String(e)}`, e);

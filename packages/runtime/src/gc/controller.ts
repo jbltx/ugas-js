@@ -4,6 +4,8 @@ import { Attributes, type AttributeDefinition, type BoundModifier, type Resolved
 import { evaluateAttributeBased, normalizeEffect, type AttributeBasedMagnitude, type EffectDefinition, type EffectModifier, type Magnitude } from './effects.ts';
 import { CurveTable, curveValue, type RefusedCurve } from './curves.ts';
 import { TagContainer } from './tags.ts';
+import { forwardOf, overlapCone, overlapSphere } from './spatial.ts';
+import type { Quat } from '../snapshot.ts';
 import { DeterministicRng, isValidSeed, type RngState } from './rng.ts';
 import { captured, checkCalculation, checkResult, type ExecutionCalculation, type ModifierResult } from './executions.ts';
 import type { ControllerCheckpoint, EffectInstanceState, RestoreOptions } from './checkpoint.ts';
@@ -75,10 +77,21 @@ export interface ApplyResult {
   outcome: Outcome;
   /**
    * The started, queued or merged-into instance, or the handle an Instant application took (it
-   * names no instance). Null for a rejected application, which takes no number.
+   * names no instance). Null for a rejected application, which takes no number, and for an area
+   * application, whose targets take their own.
    */
   handle: EffectHandle | null;
+  /**
+   * Only for an effect with an `Area` (§17.3): the targets its query returned, in the order the
+   * effect was applied to them, each with the result of its own ordinary application. `result` is
+   * null for a target another controller's prediction shows as an overlay instead (§13.8.4).
+   * Empty when the area application failed or its query found nobody.
+   */
+  targets?: readonly AreaTarget[];
 }
+
+/** One target of an area application (§17.3). */
+export interface AreaTarget { target: GameplayController; result: ApplyResult | null }
 
 export interface ApplyOptions {
   /**
@@ -100,9 +113,14 @@ export interface ApplyOptions {
    * that holds none (a State that left it out, §13.8.6) gives no seed, and the instance holds no
    * stream and runs no calculation. Absent: the seed comes from the target's controller stream.
    */
-  activation?: { stream?: DeterministicRng | undefined };
+  activation?: { stream?: DeterministicRng | undefined; attempt?: number };
   /** `SourceAbility` (§14.3.2): the `Name` of the ability whose Commit or task makes the application. */
   sourceAbility?: string;
+  /**
+   * `EffectContext.WorldOrigin` (§9.9): the point of a positional application (a ground-targeted
+   * cast, an impact). Only an effect with an `Area` reads it, as the origin of its query (§17.3 rule 3).
+   */
+  worldOrigin?: Vec3;
 }
 
 /** An application's level (§9.9): 1 when none is given; anything but an integer >= 1 throws. */
@@ -140,6 +158,11 @@ export interface ControllerOptions {
    * controller is non-spatial and no spatial query returns it.
    */
   anchor?: Vec3 | (() => Vec3 | null | undefined);
+  /**
+   * The anchor's orientation (§17.1), a quaternion [x, y, z, w], or a function read each time a
+   * directional query needs it. Absent, or a function returning undefined or null: the identity.
+   */
+  orientation?: Quat | (() => Quat | null | undefined);
   /** The controller's `Team` (§17.2 team model): a non-empty string, fixed for its lifetime. */
   team?: string;
   /** Asynchronous activation (§8.8): the default timeout and the bound on known attempt IDs. */
@@ -577,6 +600,7 @@ export class GameplayController {
   /** `Team` (§17.2), fixed for the controller's lifetime. */
   readonly team: string | undefined;
   private readonly anchorSource: Vec3 | (() => Vec3 | null | undefined) | undefined;
+  private readonly orientationSource: Quat | (() => Quat | null | undefined) | undefined;
   /** The curves a magnitude of an effect on this controller reads (§9.4.2). */
   private readonly curves: CurveTable;
   /** The controller stream (§9.5 rule 3): the stream of its Seed and Sub 0. */
@@ -589,6 +613,7 @@ export class GameplayController {
       throw new Error(`team must be a non-empty string, got ${JSON.stringify(options.team)} (§17.2)`);
     this.team = options.team;
     this.anchorSource = options.anchor;
+    this.orientationSource = options.orientation;
     this.attributes = new Attributes(options.attributes);
     this.resolveEffect = options.resolveEffect;
     this.resolveAbility = options.resolveAbility;
@@ -717,6 +742,12 @@ export class GameplayController {
     return a ?? undefined;
   }
 
+  /** The anchor's orientation now (§17.1), or undefined for the identity. */
+  get orientation(): Quat | undefined {
+    const q = typeof this.orientationSource === 'function' ? this.orientationSource() : this.orientationSource;
+    return q ?? undefined;
+  }
+
   // ------------------------------------------------------------------ clock
   get time(): number {
     return this.now;
@@ -814,6 +845,12 @@ export class GameplayController {
    * `speculation.overlay` and nothing is applied (§13.8.4).
    */
   applyToOther(target: GameplayController, def: EffectDefinition, level: number, attempt: number, sourceAbility?: string, stream?: DeterministicRng): void {
+    // An area application is resolved first: each of its targets is then made or shown as one
+    // application is here (§17.3 rule 7, §13.8.4).
+    if (def.area) {
+      target.applyEffect(def, { source: this, level, ...(sourceAbility !== undefined && { sourceAbility }), activation: { stream, attempt } });
+      return;
+    }
     if (this.speculation && target !== this) {
       // A predicted application to a GC the client does not own still draws its seed (§13.8.4).
       if (def.executions && stream) stream.deriveSeed();
@@ -1016,10 +1053,75 @@ export class GameplayController {
   }
 
   private applyNow(effect: string | EffectDefinition, options: ApplyOptions): ApplyResult {
+    if (this.destroyed) return { outcome: 'rejected', handle: null };
+    const def = this.definition(effect);
+    return def.area ? this.applyArea(def, def.area, options) : this.applyOne(def, options);
+  }
+
+  /**
+   * An area application (§17.3): one query at application, then one ordinary application to each
+   * target in order. The area application itself takes no handle, draws no seed and logs no event:
+   * each target's application does (§9.1, §9.5 rule 3).
+   */
+  private applyArea(def: EffectDefinition, area: NonNullable<EffectDefinition['area']>, options: ApplyOptions): ApplyResult {
+    const failed: ApplyResult = { outcome: 'rejected', handle: null, targets: [] };
+    const instigator = options.source === undefined ? this : options.source;
+    // Spec gap: the filter and a Cone's direction are relative to the instigator (§17.3 rules 3
+    // and 4). With none (a region's application, §17.4) there is nothing to resolve them against:
+    // the application fails.
+    if (!instigator) return failed;
+    // As for one application (§9.1, §9.3 rule 4): an instigator that no longer exists, or whose
+    // clock is at another time, fails it.
+    if (instigator !== this && (instigator.lifecycle === 'severed' || instigator.lifecycle === 'destroyed')) return failed;
+    if (!sameInstant(instigator.now, this.now)) return failed;
+    const level = levelOf(options.level);
+    // Rule 3: WorldOrigin, else the anchor of the GC it was applied to, else the instigator's.
+    // Spec gap: (b) holds "when it was applied with ApplyGameplayEffectToTarget"; this runtime
+    // falls through to (c) whenever the GC applied to has no anchor, and fails only when no rule
+    // yields a position.
+    const origin = options.worldOrigin ?? this.anchor ?? instigator.anchor;
+    if (!origin) return failed;
+    // Rule 2: the radius is evaluated once, here. Spec gap: `Source: Target` reads the GC the
+    // effect was applied to. A radius that is not finite and above zero fails the application, as
+    // a Duration does (§9.1 test 3).
+    const r = area.radius;
+    let radius: number | undefined;
+    if (typeof r === 'number') radius = r;
+    else if (isCurve(r)) radius = this.curveAt(r, level);
+    else {
+      const from = (r.source === 'Source' ? instigator : this).attributes;
+      if (from.has(r.backingAttribute)) radius = evaluateAttributeBased(r, from.current(r.backingAttribute));
+    }
+    if (radius === undefined || !Number.isFinite(radius) || !(radius > 0)) return failed;
+    // Rules 1, 4 and 5: one query relative to the instigator, ordered by distance then creation
+    // order, truncated to MaxTargets.
+    const filter = { requireTags: area.requireTags, excludeTags: area.excludeTags, affiliation: area.affiliation, maxResults: area.maxTargets };
+    const hits = area.shape === 'Cone'
+      ? overlapCone(instigator, origin, forwardOf(instigator.orientation), radius, area.halfAngleDeg!, filter)
+      : overlapSphere(instigator, origin, radius, filter);
+    // Rule 6: each target's application is an ordinary one. Spec gap: its instigator is the
+    // area application's instigator. Spec gap: the area application reports `applied` once its
+    // query ran, whatever each target's result, and logs no event of its own, failed or empty.
+    const targets: AreaTarget[] = [];
+    const stream = options.activation?.stream;
+    for (const t of hits) {
+      if (instigator.speculation && t !== instigator) {
+        // Under prediction an application to another controller is shown, not made, and still
+        // draws its seed (§13.8.4, §17.3 rule 7).
+        if (def.executions && stream) stream.deriveSeed();
+        instigator.speculation.overlay(options.activation?.attempt ?? -1, t, def);
+        targets.push({ target: t, result: null });
+        continue;
+      }
+      targets.push({ target: t, result: t.group.operate(() => t.applyOne(def, { ...options, source: instigator })) });
+    }
+    return { outcome: 'applied', handle: null, targets };
+  }
+
+  private applyOne(def: EffectDefinition, options: ApplyOptions): ApplyResult {
     // An application is made to a controller that exists (§9.1, §4.3): to one that no longer does,
     // none is made. It takes no handle, draws nothing and logs nothing: the controller changes no more.
     if (this.destroyed) return { outcome: 'rejected', handle: null };
-    const def = this.definition(effect);
     const now = this.now;
     const instigator = options.source === undefined ? this : options.source;
     // ... in the name of an instigator that exists (§9.1): otherwise it fails and changes nothing.
@@ -1222,15 +1324,15 @@ export class GameplayController {
    * grant-time cost and cooldown check (§8.3) needs only these, and must not fail on a field this
    * runtime cannot model (such as a `CustomCalculation` duration) until the effect is applied.
    */
-  effectShape(effect: string): { durationPolicy: unknown; grantedTags: string[] } {
+  effectShape(effect: string): { durationPolicy: unknown; grantedTags: string[]; area: boolean } {
     const known = this.registry.get(effect);
-    if (known) return { durationPolicy: known.durationPolicy, grantedTags: known.grantedTags };
+    if (known) return { durationPolicy: known.durationPolicy, grantedTags: known.grantedTags, area: known.area !== undefined };
     const raw = this.resolveEffect?.(effect);
     if (raw === undefined || raw === null) throw new Error(`unknown effect ${JSON.stringify(effect)}`);
-    if (isNormalized(raw)) return { durationPolicy: raw.durationPolicy, grantedTags: raw.grantedTags };
-    const r = raw as { DurationPolicy?: unknown; GrantedTags?: unknown };
+    if (isNormalized(raw)) return { durationPolicy: raw.durationPolicy, grantedTags: raw.grantedTags, area: raw.area !== undefined };
+    const r = raw as { DurationPolicy?: unknown; GrantedTags?: unknown; Area?: unknown };
     const tags = Array.isArray(r.GrantedTags) ? r.GrantedTags.filter((t): t is string => typeof t === 'string') : [];
-    return { durationPolicy: r.DurationPolicy, grantedTags: tags };
+    return { durationPolicy: r.DurationPolicy, grantedTags: tags, area: r.Area !== undefined };
   }
 
   /** The registered definition of an effect, resolving it on first use. */
@@ -1241,6 +1343,8 @@ export class GameplayController {
   /** Whether `applyEffect` would accept the application now (§9.1 tests, `MaxInstances`); changes nothing. */
   wouldAccept(effect: string | EffectDefinition, options: ApplyOptions = {}): boolean {
     const def = this.definition(effect);
+    // An area application has no single answer: each target's is its own (§17.3 rule 6).
+    if (def.area) throw new UgasError('not-implemented', `effect ${JSON.stringify(def.name)}: wouldAccept has no answer for an effect with an Area (§17.3)`);
     if (!def.requiredTags.every((t) => this.tags.matches(t)) || def.blockedTags.some((t) => this.tags.matches(t))) return false;
     const evaluated = this.evaluateApplication(def, options.source ?? this, levelOf(options.level));
     if (!evaluated) return false;

@@ -1,0 +1,280 @@
+// An effect's `Area` (§17.3 "Area application"): one §17.2 query at application, then one ordinary
+// application to each target, in distance then creation order.
+import { describe, expect, test } from 'vitest';
+import { errorCode } from '../src/errors.ts';
+import { ControllerGroup, GameplayController, type Vec3 } from '../src/gc/controller.ts';
+import { normalizeEffect } from '../src/gc/effects.ts';
+import type { ExecutionCalculation } from '../src/gc/executions.ts';
+import { DeterministicRng } from '../src/gc/rng.ts';
+import type { Quat } from '../src/snapshot.ts';
+import { loadGame } from '../src/game.ts';
+import { compareCore } from '../src/scenario/compare.ts';
+import { playCoreScenario, type Play } from '../src/scenario/driver.ts';
+import type { CoreScenario } from '../src/scenario/types.ts';
+
+const hit = (area: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({
+  Name: 'Blast', DurationPolicy: 'Instant', Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -10 }], Area: area, ...extra,
+});
+const roll: ExecutionCalculation = { execute: (_s, _t, c) => [{ Attribute: 'Health', Operation: 'Add', Magnitude: -c.rng.nextInt(1, 100) }] };
+
+interface Spec { pos?: Vec3 | (() => Vec3); team?: string; tags?: string[]; rot?: Quat; power?: number }
+function world(effects: unknown[], specs: Spec[], seed?: string) {
+  const group = new ControllerGroup({ calculations: { Roll: roll } });
+  const gcs = specs.map((s, i) => new GameplayController({
+    group, effects, ...(s.pos && { anchor: s.pos }), ...(s.team && { team: s.team }), ...(s.rot && { orientation: s.rot }),
+    ...(s.tags && { ownedTags: s.tags }), ...(seed !== undefined && { seed: `${seed}${i}` }),
+    attributes: [{ Name: 'Health', BaseValue: 100 }, { Name: 'Power', BaseValue: s.power ?? 0 }],
+  }));
+  return { group, gcs };
+}
+const healths = (gcs: GameplayController[]) => gcs.map((g) => g.baseValue('Health'));
+
+describe('normalization', () => {
+  test('accepts an Area with its defaults', () => {
+    expect(normalizeEffect(hit({ Shape: 'Sphere', Radius: { Type: 'ScalableFloat', Value: 3 } })).area).toEqual({
+      shape: 'Sphere', radius: 3, requireTags: [], excludeTags: [], affiliation: 'ExcludeSelf', maxTargets: 0,
+    });
+    const cone = normalizeEffect(hit({ Shape: 'Cone', Radius: { Type: 'AttributeBased', BackingAttribute: 'Power' }, HalfAngleDeg: 30, MaxTargets: 2, Affiliation: 'Hostile', RequireTags: ['A.B'] })).area!;
+    expect([cone.shape, cone.halfAngleDeg, cone.maxTargets, cone.affiliation, (cone.radius as { type: string }).type]).toEqual(['Cone', 30, 2, 'Hostile', 'AttributeBased']);
+  });
+
+  test.each([
+    [{}],
+    [{ Shape: 'Box', Radius: 1 }],
+    [{ Shape: 'Sphere' }],
+    [{ Shape: 'Cone' }],
+    [{ Shape: 'Cone', Radius: 1 }],
+    [{ Shape: 'Cone', Radius: 1, HalfAngleDeg: 181 }],
+    [{ Shape: 'Sphere', Radius: { Type: 'ScalableFloat', Value: 0 } }],
+    [{ Shape: 'Sphere', Radius: -1 }],
+    [{ Shape: 'Sphere', Radius: 1, MaxTargets: -1 }],
+    [{ Shape: 'Sphere', Radius: 1, MaxTargets: 1.5 }],
+    [{ Shape: 'Sphere', Radius: 1, Affiliation: 'Friends' }],
+    [{ Shape: 'Sphere', Radius: 1, RequireTags: ['lower'] }],
+    [{ Shape: 'Sphere', Radius: 1, Filter: {} }],
+  ])('refuses what the schema refuses: %j', (area) => {
+    let code;
+    try { normalizeEffect(hit(area)); } catch (e) { code = errorCode(e); }
+    expect(code).toBe('data-refused');
+  });
+});
+
+describe('area application (§17.3)', () => {
+  test('rule 1: one query at application; an anchor entering the shape later is not affected', () => {
+    let bAt: Vec3 = [9, 0, 0];
+    const { group, gcs: [me, a, b] } = world([hit({ Shape: 'Sphere', Radius: 5 }, { DurationPolicy: 'HasDuration', Duration: 10 })],
+      [{ pos: [0, 0, 0] }, { pos: [1, 0, 0] }, { pos: () => bAt }]);
+    const r = me!.applyEffect('Blast');
+    expect(r.outcome).toBe('applied');
+    expect(r.handle).toBeNull();
+    expect(r.targets!.map((t) => t.target)).toEqual([a]);
+    bAt = [2, 0, 0];
+    group.advance(1);
+    expect(a!.activeEffects().map((e) => e.effect)).toEqual(['Blast']);
+    expect(b!.activeEffects()).toEqual([]);
+  });
+
+  test('rule 2: an AttributeBased radius is read once, from the instigator', () => {
+    const effects = [hit({ Shape: 'Sphere', Radius: { Type: 'AttributeBased', BackingAttribute: 'Power' } }),
+      { Name: 'Boost', DurationPolicy: 'Infinite', Modifiers: [{ Attribute: 'Power', Operation: 'Add', Magnitude: 2 }] }];
+    const { gcs: [me, a, b] } = world(effects, [{ pos: [0, 0, 0], power: 2 }, { pos: [1, 0, 0] }, { pos: [3, 0, 0] }]);
+    expect(me!.applyEffect('Blast').targets!.map((t) => t.target)).toEqual([a]);
+    me!.applyEffect('Boost');
+    expect(me!.applyEffect('Blast').targets!.map((t) => t.target)).toEqual([a, b]);
+    // A radius that evaluates to zero fails the application, which then has no targets.
+    const { gcs: [weak] } = world(effects, [{ pos: [0, 0, 0], power: 0 }, { pos: [0, 0, 0] }]);
+    expect(weak!.applyEffect('Blast')).toEqual({ outcome: 'rejected', handle: null, targets: [] });
+  });
+
+  test('rule 3: WorldOrigin, else the GC applied to, else the instigator; none fails', () => {
+    const { gcs: [me, near, far, ghost] } = world([hit({ Shape: 'Sphere', Radius: 1.5, Affiliation: 'Any' })],
+      [{ pos: [0, 0, 0] }, { pos: [1, 0, 0] }, { pos: [10, 0, 0] }, {}]);
+    // (a) WorldOrigin
+    expect(near!.applyEffect('Blast', { source: me!, worldOrigin: [10, 0, 1] }).targets!.map((t) => t.target)).toEqual([far]);
+    // (b) the GC it was applied to
+    expect(far!.applyEffect('Blast', { source: me! }).targets!.map((t) => t.target)).toEqual([far]);
+    // (c) the instigator's anchor, when the GC applied to has none
+    expect(ghost!.applyEffect('Blast', { source: me! }).targets!.map((t) => t.target)).toEqual([me, near]);
+    // None: an ordinary rejected result, nothing changes.
+    const before = healths([me!, near!, far!, ghost!]);
+    expect(ghost!.applyEffect('Blast')).toEqual({ outcome: 'rejected', handle: null, targets: [] });
+    expect(healths([me!, near!, far!, ghost!])).toEqual(before);
+  });
+
+  test.each([
+    ['Any', ['me', 'ally', 'foe', 'loner']],
+    ['Allied', ['me', 'ally']],
+    ['Hostile', ['foe']],
+    ['Neutral', ['loner']],
+    ['SelfOnly', ['me']],
+    ['ExcludeSelf', ['ally', 'foe', 'loner']],
+    [undefined, ['ally', 'foe', 'loner']],
+  ])('rule 4: affiliation %s relative to the instigator', (affiliation, want) => {
+    const names = ['me', 'ally', 'foe', 'loner'];
+    const { gcs } = world([hit({ Shape: 'Sphere', Radius: 10, ...(affiliation && { Affiliation: affiliation }) })],
+      [{ pos: [0, 0, 0], team: 'red' }, { pos: [1, 0, 0], team: 'red' }, { pos: [2, 0, 0], team: 'blue' }, { pos: [3, 0, 0] }]);
+    const r = gcs[0]!.applyEffect('Blast');
+    expect(r.targets!.map((t) => names[gcs.indexOf(t.target)])).toEqual(want);
+  });
+
+  test('rule 4: tags filter the candidates', () => {
+    const { gcs: [me, a, b, c] } = world([hit({ Shape: 'Sphere', Radius: 10, RequireTags: ['Creature'], ExcludeTags: ['State.Dead'] })],
+      [{ pos: [0, 0, 0] }, { pos: [1, 0, 0], tags: ['Creature.Undead'] }, { pos: [2, 0, 0], tags: ['Creature', 'State.Dead'] }, { pos: [3, 0, 0] }]);
+    expect(me!.applyEffect('Blast').targets!.map((t) => t.target)).toEqual([a]);
+    void b; void c;
+  });
+
+  test('rule 5: distance then creation order, and MaxTargets keeps the first', () => {
+    const { gcs } = world([hit({ Shape: 'Sphere', Radius: 10, MaxTargets: 3 })],
+      [{ pos: [0, 0, 0] }, { pos: [3, 0, 0] }, { pos: [0, 2, 0] }, { pos: [-2, 0, 0] }, { pos: [1, 0, 0] }]);
+    const r = gcs[0]!.applyEffect('Blast');
+    expect(r.targets!.map((t) => gcs.indexOf(t.target))).toEqual([4, 2, 3]);
+    expect(healths(gcs)).toEqual([100, 100, 90, 90, 90]);
+  });
+
+  test('a Cone faces the instigator\'s orientation (+Z forward)', () => {
+    const effects = [hit({ Shape: 'Cone', Radius: 5, HalfAngleDeg: 45 })];
+    const spots: Spec[] = [{ pos: [0, 0, 1] }, { pos: [0, 0, -1] }, { pos: [1, 0, 0] }, { pos: [0.2, 0, 2] }];
+    const facing = world(effects, [{ pos: [0, 0, 0] }, ...spots]);
+    expect(facing.gcs[0]!.applyEffect('Blast').targets!.map((t) => facing.gcs.indexOf(t.target))).toEqual([1, 4]);
+    // A quarter turn about Y: +Z becomes +X.
+    const s = Math.SQRT1_2;
+    const turned = world(effects, [{ pos: [0, 0, 0], rot: [0, s, 0, s] }, ...spots]);
+    expect(turned.gcs[0]!.applyEffect('Blast').targets!.map((t) => turned.gcs.indexOf(t.target))).toEqual([3]);
+  });
+
+  test('rule 6: each target obeys the execution policy and the §9.1 tests on its own', () => {
+    const effects = [hit({ Shape: 'Sphere', Radius: 10 }, { DurationPolicy: 'HasDuration', Duration: 5, ExecutionPolicy: 'RunInSequence', ApplicationBlockedTags: ['State.Warded'] })];
+    const { gcs: [me, a, b] } = world(effects, [{ pos: [0, 0, 0] }, { pos: [1, 0, 0] }, { pos: [2, 0, 0], tags: ['State.Warded'] }]);
+    const first = me!.applyEffect('Blast');
+    expect(first.targets!.map((t) => t.result!.outcome)).toEqual(['applied', 'rejected']);
+    const second = me!.applyEffect('Blast');
+    expect(second.targets!.map((t) => [t.target === a, t.result!.outcome])).toEqual([[true, 'queued'], [false, 'rejected']]);
+    expect(a!.events.map((e) => `${e.event}:${e.handle}`)).toEqual(['applied:1', 'queued:2']);
+    expect(b!.events.map((e) => e.event)).toEqual(['applied', 'rejected', 'rejected']); // its owned-tags effect, then two rejections
+  });
+
+  test('an empty target set is applied, takes no handle and logs nothing', () => {
+    const { group, gcs: [me] } = world([hit({ Shape: 'Sphere', Radius: 1 })], [{ pos: [0, 0, 0] }, { pos: [5, 0, 0] }]);
+    const mark = group.events.length;
+    expect(me!.applyEffect('Blast')).toEqual({ outcome: 'applied', handle: null, targets: [] });
+    expect(group.events.length).toBe(mark);
+  });
+
+  test('each target draws its own effect seed, in order: two runs are identical', () => {
+    const effects = [hit({ Shape: 'Sphere', Radius: 10 }, { Modifiers: [], Executions: [{ CalculatorClass: 'Roll' }] })];
+    const run = () => {
+      const { group, gcs } = world(effects, [{ pos: [0, 0, 0] }, { pos: [2, 0, 0] }, { pos: [1, 0, 0] }], '9');
+      const r = gcs[0]!.applyEffect('Blast');
+      return {
+        handles: r.targets!.map((t) => t.result!.handle),
+        health: healths(gcs),
+        streams: gcs.map((g) => g.controllerStreamState()),
+        events: group.events.map((e) => `${gcs.indexOf(e.controller)}:${e.event.event}:${e.event.handle}`),
+      };
+    };
+    const one = run();
+    expect(one).toEqual(run());
+    // The applier is each target: its own controller stream moved (§9.5 rule 3), the instigator's did not.
+    expect(one.streams.map((s) => s.draws)).toEqual([0, 2, 2]);
+    expect(one.health[1]).not.toBe(100);
+  });
+
+  test('an ability task applies through the area, and a Cost or Cooldown with an Area is not granted', () => {
+    const effects = [hit({ Shape: 'Sphere', Radius: 1.5 }), { Name: 'Price', DurationPolicy: 'Instant', Area: { Shape: 'Sphere', Radius: 1 } }];
+    const abilities = [
+      { Name: 'Nova', Tasks: [{ Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Blast' } }] },
+      { Name: 'Smite', Tasks: [{ Type: 'ApplyEffectToTarget', Params: { EffectClass: 'Blast' } }] },
+      { Name: 'Bad', Cost: 'Price', Tasks: [] },
+    ];
+    const group = new ControllerGroup();
+    const mk = (pos: Vec3) => new GameplayController({ group, effects, abilities, anchor: pos, attributes: [{ Name: 'Health', BaseValue: 100 }] });
+    const [me, a, b] = [mk([0, 0, 0]), mk([1, 0, 0]), mk([5, 0, 0])];
+    expect(me.tryActivateAbility(me.grantAbility('Nova')).activated).toBe(true);
+    expect(healths([me, a, b])).toEqual([100, 90, 100]);
+    // ApplyEffectToTarget: the origin is the target's anchor; affiliation stays relative to the instigator.
+    expect(me.tryActivateAbility(me.grantAbility('Smite'), b).activated).toBe(true);
+    expect(healths([me, a, b])).toEqual([100, 90, 90]);
+    expect(me.grantAbility('Bad')).toBeNull();
+  });
+
+  test('under prediction an application to another controller is an overlay and draws its seed', () => {
+    const effects = [hit({ Shape: 'Sphere', Radius: 10, Affiliation: 'Any' }, { Modifiers: [], Executions: [{ CalculatorClass: 'Roll' }] })];
+    const { gcs: [me, a] } = world(effects, [{ pos: [0, 0, 0] }, { pos: [1, 0, 0] }], '3');
+    const shown: GameplayController[] = [];
+    me!.speculation = { overlay: (_n, t) => { shown.push(t); } };
+    const stream = new DeterministicRng('5', 0);
+    const r = me!.applyEffect('Blast', { activation: { stream } });
+    expect(shown).toEqual([a]);
+    expect(r.targets!.map((t) => [t.target === me, t.result?.outcome ?? null])).toEqual([[true, 'applied'], [false, null]]);
+    expect(a!.baseValue('Health')).toBe(100);
+    expect(stream.save().draws).toBe(4); // one seed per target
+  });
+
+  test('a save and restore keeps the instances an area application made, without a new query', () => {
+    const effects = [hit({ Shape: 'Sphere', Radius: 10 }, { DurationPolicy: 'HasDuration', Duration: 4 })];
+    const { group, gcs: [me, a] } = world(effects, [{ pos: [0, 0, 0] }, { pos: [1, 0, 0] }]);
+    me!.applyEffect('Blast');
+    group.advance(1);
+    const cp = JSON.parse(JSON.stringify(a!.captureState()));
+    const other = world(effects, [{ pos: [0, 0, 0] }, { pos: [1, 0, 0] }]);
+    other.group.advance(1);
+    const mark = other.group.events.length;
+    other.gcs[1]!.restoreState(cp);
+    expect(other.gcs[1]!.activeEffects().map((e) => e.effect)).toEqual(['Blast']);
+    expect(other.gcs[0]!.activeEffects()).toEqual([]);
+    expect(other.group.events.slice(mark).every((e) => e.controller === other.gcs[1])).toBe(true);
+    other.group.advance(3);
+    expect(other.gcs[1]!.activeEffects()).toEqual([]);
+  });
+
+  test('a region-style application with no instigator fails', () => {
+    const { gcs: [me] } = world([hit({ Shape: 'Sphere', Radius: 10 })], [{ pos: [0, 0, 0] }, { pos: [1, 0, 0] }]);
+    expect(me!.applyEffect('Blast', { source: null })).toEqual({ outcome: 'rejected', handle: null, targets: [] });
+  });
+});
+
+// The core format (README, "Several controllers"): an apply entry of an effect with an `Area` uses
+// the anchor of its `target` as the origin. Only a pack effect can carry one: the inline effect
+// shape has no `Area`, and nothing in the format writes a WorldOrigin or an orientation.
+describe('scenario driver', () => {
+  const v = 'https://ugas.jbltx.com/v1.0.0-draft.23/schemas';
+  const text = `$schema: ${v}/attribute_set.json
+Name: Vitals
+Attributes:
+  - Name: Health
+    DefaultBaseValue: 100.0
+---
+$schema: ${v}/gameplay_controller.json
+Name: Unit
+OwnerActor:
+  ActorType: Enemy
+AttributeSets:
+  - Name: Vitals
+---
+$schema: ${v}/gameplay_effect.json
+Name: Shockwave
+DurationPolicy: Instant
+Modifiers:
+  - Attribute: Health
+    Operation: Add
+    Magnitude: { Type: ScalableFloat, Value: -10 }
+Area:
+  Shape: Sphere
+  Radius: { Type: ScalableFloat, Value: 3 }
+  Affiliation: Hostile
+`;
+  const { game, issues } = loadGame([{ path: 'area.yaml', text }]);
+  test('an apply entry of an Area effect hits every hostile in range of the target', () => {
+    expect(issues).toEqual([]);
+    const unit = (id: string, x: number, team: string) => ({ id, controller: 'Unit', position: [x, 0, 0], team });
+    const s = {
+      id: 'EX-area', series: 'E', title: '', spec: ['17.3'], duration: 1,
+      pack: { name: 'area', controllers: [unit('me', 0, 'red'), unit('friend', 1, 'red'), unit('foe', 2, 'blue'), unit('far', 9, 'blue')] },
+      timeline: [{ at: 0, apply: 'Shockwave', target: 'me' }],
+      expect: ['me', 'friend', 'foe', 'far'].map((c) => ({ check: 'state', controller: c, at: 1, base: { Health: c === 'foe' ? 90 : 100 } })),
+    } as unknown as CoreScenario;
+    const play = playCoreScenario(s, { game }) as Play;
+    expect(compareCore(s, play.observations)).toEqual([]);
+  });
+});
