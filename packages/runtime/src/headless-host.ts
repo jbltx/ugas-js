@@ -11,7 +11,7 @@ import type { World } from './world.ts';
  * advances the save by `elapsed` seconds first (§14.5, `advanceWorldSave`): the executions missed
  * in the gap are discarded.
  */
-export function createHeadlessHost(initial: World, options?: { step?: number }): PlaytestHost & Required<Pick<PlaytestHost, 'save' | 'load' | 'destroy'>> & { readonly world: World } {
+export function createHeadlessHost(initial: World, options?: { step?: number }): PlaytestHost & Required<Pick<PlaytestHost, 'save' | 'load' | 'destroy' | 'unload'>> & { readonly world: World } {
   const step = options?.step ?? 1 / 60;
   if (!(step > 0)) throw new Error(`createHeadlessHost: step must be positive, got ${step}`);
   const world = initial;
@@ -36,6 +36,9 @@ export function createHeadlessHost(initial: World, options?: { step?: number }):
     },
     destroy(id) {
       world.destroy(id);
+    },
+    unload() {
+      world.unload();
     },
     advance(seconds) {
       if (!(seconds >= 0)) throw new Error(`advance: seconds must be a non-negative number, got ${seconds}`);

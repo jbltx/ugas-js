@@ -28,4 +28,6 @@ export interface ViewerPort {
   load(data: unknown, options?: { elapsed: number }): void;
   /** Destroys an instance now (§4.3): it leaves the snapshot. Throws on an unknown id. */
   destroy(id: string): void;
+  /** Unloads the scene (§18.3): every instance is destroyed in creation order, then the regions go; the snapshot holds nothing. */
+  unload(): void;
 }

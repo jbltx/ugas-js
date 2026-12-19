@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import {
   CapsuleCollider, CuboidCollider, RigidBody, useAfterPhysicsStep, useBeforePhysicsStep, useRapier,
@@ -191,8 +191,9 @@ function settled(port: ViewerPort, bodies: Bodies): Promise<void> {
 }
 
 /** Ticks the runtime once per physics step, applies intents, reports anchors, drives the camera and the agent hook. */
-function Driver({ port, feed, bodies, paused, onPlaced }: {
+function Driver({ port, feed, bodies, paused, onPlaced, onStatics }: {
   port: ViewerPort; feed: CueFeed; bodies: Bodies; paused: boolean; onPlaced: (instances: InstanceSnapshot[]) => void;
+  onStatics: (s: { regions: readonly RegionSnapshot[]; spawnPoints: readonly SpawnPointSnapshot[] }) => void;
 }) {
   const { step } = useRapier();
   const waiters = useRef<{ left: number; resolve: () => void }[]>([]);
@@ -237,6 +238,8 @@ function Driver({ port, feed, bodies, paused, onPlaced }: {
         b.setAngvel({ x: 0, y: 0, z: 0 }, true);
       }
       onPlaced(placed(instances));
+      // An unload (§18.3) takes the regions and spawn points too.
+      onStatics(port.getSnapshot());
       feed.resync();
     };
     window.ugas = makeHook({
@@ -250,6 +253,10 @@ function Driver({ port, feed, bodies, paused, onPlaced }: {
       },
       destroy: (id) => {
         port.destroy(id);
+        follow();
+      },
+      unload: () => {
+        port.unload();
         follow();
       },
       advance: async (seconds) => {
@@ -267,7 +274,7 @@ function Driver({ port, feed, bodies, paused, onPlaced }: {
       delete window.ugas;
       window.ugasReady = false;
     };
-  }, [port, feed, bodies, step, paused, onPlaced]);
+  }, [port, feed, bodies, step, paused, onPlaced, onStatics]);
 
   const target = useMemo(() => new Vector3(), []);
   const first = useRef(true);
@@ -291,9 +298,15 @@ function Driver({ port, feed, bodies, paused, onPlaced }: {
 
 export function Scene({ port, feed, paused }: { port: ViewerPort; feed: CueFeed; paused: boolean }) {
   const bodies = useMemo<Bodies>(() => new Map(), []);
-  // Layout is fixed at load; bodies own positions afterwards, until a load or a destroy (`follow`).
+  // Layout is fixed at load; bodies own positions afterwards, until a load, a destroy or an unload (`follow`).
   const [initial] = useState(() => port.getSnapshot());
   const [instances, setInstances] = useState(() => placed(initial.instances));
+  const [statics, setStatics] = useState<{ regions: readonly RegionSnapshot[]; spawnPoints: readonly SpawnPointSnapshot[] }>(initial);
+  const onStatics = useCallback(
+    (s: { regions: readonly RegionSnapshot[]; spawnPoints: readonly SpawnPointSnapshot[] }) =>
+      setStatics((prev) => (prev.regions === s.regions && prev.spawnPoints === s.spawnPoints ? prev : { regions: s.regions, spawnPoints: s.spawnPoints })),
+    [],
+  );
   return (
     <>
       <ambientLight intensity={0.5} />
@@ -307,10 +320,10 @@ export function Scene({ port, feed, paused }: { port: ViewerPort; feed: CueFeed;
       </RigidBody>
       <gridHelper args={[200, 200, '#555', '#444']} position={[0, 0.002, 0]} />
       {instances.map((i) => <Placement key={i.id} inst={i} bodies={bodies} />)}
-      {initial.regions.map((r) => <Region key={r.name} r={r} />)}
-      {initial.spawnPoints.map((s) => <SpawnMarker key={s.name} s={s} />)}
+      {statics.regions.map((r) => <Region key={r.name} r={r} />)}
+      {statics.spawnPoints.map((s) => <SpawnMarker key={s.name} s={s} />)}
       <CueVisuals feed={feed} bodies={bodies} />
-      <Driver port={port} feed={feed} bodies={bodies} paused={paused} onPlaced={setInstances} />
+      <Driver port={port} feed={feed} bodies={bodies} paused={paused} onPlaced={setInstances} onStatics={onStatics} />
     </>
   );
 }
