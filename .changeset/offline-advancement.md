@@ -1,0 +1,5 @@
+---
+"@ugas/runtime": minor
+---
+
+[Added] Offline duration advancement (§14.5): `advanceSnapshot(gc, snapshot, elapsed, options?)` and `advanceWorldSave(game, save, elapsed, options?)` return the save as a world loaded from it and run for `elapsed` tick time with no host call would save it, but for the periodic executions, which are listed in `missed` (`MissedExecutions`, one entry per instance: `Owner`, `Record`, `FirstAt`, `Period`, `Count`, `OnApplication`) and not performed: `ExecutionCount`, Base Values and every `Stream` stay as saved. Records expire, `RunInSequence` queues move on in live order, records that start take grant handles and an `ActivationOrder`, a world save's `Time` moves, `CurrentValue` copies go once a record ended or started anywhere, and `CaptureTimestamp` becomes `options.captureTimestamp` or is removed. A document a load would refuse is refused. A playtest `load` step takes an optional `elapsed`, `PlaytestHost.load` an optional `{ elapsed }`, and the CLI `--elapsed <seconds>` with `--load`.

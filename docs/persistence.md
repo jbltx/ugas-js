@@ -116,6 +116,35 @@ The fields are the spec's. Some notes:
 - An activation stream is never saved: a save holds no ability in progress.
 - §14.4.1 makes a `Stream` on an effect without `Executions`, or none on one with them, `content-mismatch`. The runtime refuses `Executions`, and a host gives an instance its stream, so the load does not check this.
 
+## Offline time (§14.5)
+
+`advanceSnapshot(gc, snapshot, elapsed, options?)` and `advanceWorldSave(game, save, elapsed, options?)` move a save on by `elapsed` tick time (seconds here) before it is loaded. The title converts the gap since `CaptureTimestamp` into tick time; the runtime reads no clock. Both return a new document and leave the input as it is; `gc` or `game` gives the definitions (a `Period`, the grants an effect makes).
+
+The advanced document is what a save would write of a world loaded from the document and run for `elapsed` with no call from the host, except that no periodic execution is performed. Its structure is that of live play: records, timers, queue positions, record order and `ActivationOrder`, handles, grants and memberships. Its values are not: Base Values, `ExecutionCount` and every `Stream` are those of the capture, and no event is emitted. The exact way is to load the save and advance the world by the elapsed time.
+
+- A record that expires in the gap is dropped, with its `GrantHandles`, and leaves every `Regions` entry. The next waiting instance of a `RunInSequence` queue starts then; instances behind a survivor do not move.
+- Expiries of one instant are in the order the instances became active, across the GCs of a world save, so records that start at one instant are in the order their predecessors became active. `Instances` order plays no part. A record that starts comes after the records running at capture, and takes grant handles above `LastGrantHandle`, which is written, and an `ActivationOrder` above every one of the document as given when the record it follows had one. A record that starts and ends in the gap took both.
+- The waiting records follow the running ones, grouped by queue in the new order of their running records, `QueueIndex` from 0. A world save adds `elapsed` to `Time`.
+- Times compare as instants (§9.3 rule 7): a record whose expiry is the instant `elapsed` has expired, and an execution due at its own expiry or at `elapsed` is listed. A record that remains has a `PeriodElapsed` below its `Period`, `0` when an execution was due at `elapsed`.
+- Once a record of the document has ended or started, every `CurrentValue` copy of the document is removed, in every snapshot of a world save. `SourceLastValues` stays.
+- `CaptureTimestamp` becomes `options.captureTimestamp`, on a world save and on each snapshot, and is removed when none is given, so the same gap is not counted twice. The `Extensions` stay as saved, the `Tick` extension included: offline time is no tick.
+- `elapsed` 0 changes nothing. A negative, non-finite or non-number `elapsed` throws an `Error`. The document is checked as a load checks it (§14.4.1), but for `value-mismatch` and `dependency-cycle`, also for `elapsed` 0: a refusal throws its `InvalidSavedStateError`. A world save is checked against a world of its scene. A snapshot is checked against `gc` with `options.load`, the options of the `restoreController` to come; without them, with the owner, attribute sets and regions the snapshot names.
+
+Missed periodic executions are **discarded**. The functions return them in `missed` and nothing executes them: every `ExecutionCount`, Base Value and `Stream` stays as saved. `missed` has one entry per instance with at least one execution in the gap, in the order the instances became active:
+
+```ts
+interface MissedExecutions {
+  Owner: string;            // the GC: OwnerActorID, the InstanceId in a world save
+  Record: ActiveEffectRecord; // as it was before the advance
+  FirstAt: number;          // tick time after capture of the first execution
+  Period: number;
+  Count: number;            // Count executions, FirstAt, then each Period later
+  OnApplication: boolean;   // the first is the execution on application of a record that started in the gap
+}
+```
+
+A title that performs them does so after the load: ascending time, ties in list order, an execution on application not counted in `ExecutionCount`. Thirty days of a `Period` of 1 is one entry. The playtest `load` step and the CLI take `elapsed` the same way: see [docs/playtest.md](playtest.md). They give no clock reading, so the document they advance has no `CaptureTimestamp`.
+
 ## Not saved
 
 - Runtime-generated effects (§14.2): `<OwnedTags>`, `<StartupTags>`, a region's GrantedTags and an ability's `<ActivationOwnedTags …>`. A load generates them again from the configuration, the placement and the saved memberships.
@@ -130,7 +159,6 @@ Limits of this runtime:
 
 - While `Executions` is refused and a host gives streams through `ApplyOptions.stream`, a load accepts a `Stream` on any record. §14.4.1 makes a `Stream` on an effect without `Executions` `content-mismatch`.
 - The runtime has no controller stream: a load keeps a snapshot's `Stream` untouched and the next capture writes it back.
-- Offline advancement (§14.5, a MAY) is not done: a load resumes the timers as saved, and no record starts or expires in the gap.
 
 Not designed yet in the spec, so not done:
 

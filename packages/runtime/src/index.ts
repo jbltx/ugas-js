@@ -70,3 +70,4 @@ export {
   type RegionMembership, type SerializedAbilityGrant, type SerializedAttribute, type SerializedAttributeSet,
 } from './persistence.ts';
 export { WORLD_SAVE_EXTENSION, type SavedInstance, type WorldSave } from './world-save.ts';
+export { advanceSnapshot, advanceWorldSave, type AdvancedSnapshot, type AdvancedWorldSave, type AdvanceOptions, type AdvanceSnapshotOptions, type MissedExecutions } from './offline.ts';
