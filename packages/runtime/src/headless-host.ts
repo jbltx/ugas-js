@@ -1,3 +1,4 @@
+import { advanceWorldSave } from './offline.ts';
 import type { PlaytestHost } from './playtest.ts';
 import type { World } from './world.ts';
 
@@ -6,7 +7,9 @@ import type { World } from './world.ts';
  * advance(seconds) runs ceil(seconds / step) equal sub-steps, so long and short advances agree.
  * load(data) loads a save into the world in place: the inputs the host holds and its binding remaps
  * are the host's, not part of a save, and stay; a held input stays off until released. Cues of the replaced world
- * not drained yet are kept for the next drain; the load itself emits none.
+ * not drained yet are kept for the next drain; the load itself emits none. load(data, { elapsed })
+ * advances the save by `elapsed` seconds first (§14.5, `advanceWorldSave`): the executions missed
+ * in the gap are discarded.
  */
 export function createHeadlessHost(initial: World, options?: { step?: number }): PlaytestHost & Required<Pick<PlaytestHost, 'save' | 'load' | 'destroy'>> & { readonly world: World } {
   const step = options?.step ?? 1 / 60;
@@ -23,11 +26,13 @@ export function createHeadlessHost(initial: World, options?: { step?: number }):
     save() {
       return world.save();
     },
-    load(data) {
+    load(data, options) {
+      // Offline time (§14.5): advanced before anything changes; a refused save changes nothing.
+      const doc = options === undefined ? data : advanceWorldSave(world.game, data, options.elapsed).save;
       // Loaded in place: the world keeps its remaps and raw input (an input held across the load
       // stays off until released, §11.9).
       earlier.push(...world.drainCues());
-      world.load(data);
+      world.load(doc);
     },
     destroy(id) {
       world.destroy(id);
