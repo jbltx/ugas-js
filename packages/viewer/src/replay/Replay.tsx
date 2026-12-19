@@ -1,4 +1,4 @@
-// The replay page (?replay=1): loads a saved grade result and steps through its run trace.
+// The replay page (?replay=1 in dev, and the standalone replay.html): loads a saved grade result and steps through its run trace.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { buildReplay, diffPositions, positionAt, stateAt, summaryOf, type Change, type Replay } from './model.ts';
 
@@ -84,6 +84,9 @@ export function ReplayPage() {
       <div className="bar">
         <b>UGAS replay</b> <input type="file" accept=".json,application/json" onChange={(e) => readFile(e.target.files?.[0])} />
         <span className="muted"> or drop a grade result .json here</span>
+        <span className="muted version">page built with runtime {__UGAS_VERSION__}
+          {loaded?.ok && <>, result from {loaded.replay.result.runtime?.version ?? 'unknown'}{loaded.replay.result.runtime?.version !== __UGAS_VERSION__ && <span className="note"> (versions differ)</span>}</>}
+        </span>
       </div>
       {!loaded && <p className="muted">No result loaded. Use the file input, drop a file, add ?result=&lt;url&gt;, or call window.ugasReplay.load(result).</p>}
       {loaded && !loaded.ok && <p className="error">Cannot load: {loaded.message}</p>}

@@ -149,7 +149,7 @@ Prediction covers the owning client of one controller; the authority side and th
 - [Playtests](docs/playtest.md): validating games, the script format, snapshots and the sample workflows.
 - [Conformance](docs/conformance.md): the conformance harness and its baseline.
 - [Grading API](docs/grading.md): options, result shape and determinism of grading.
-- [Replay](docs/replay.md): stepping through a saved grade result in the viewer.
+- [Replay](docs/replay.md): stepping through a saved grade result in the viewer. Each GitHub release also carries it as one standalone file, `ugas-replay.html`.
 - [Persistence](docs/persistence.md): saving and loading gameplay state (§14), the save format and what is not saved.
 - [Runtime notes](docs/runtime-notes.md): what the runtime refuses, its choices and known limits.
 - [Spec status](docs/spec-status.md): the pinned spec version, what the runtime follows and what it does not implement yet.

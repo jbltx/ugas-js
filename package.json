@@ -11,6 +11,8 @@
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
     "build": "pnpm -r build",
+    "build:replay": "pnpm --filter @ugas/viewer build:replay",
+    "check:replay": "pnpm --filter @ugas/viewer check:replay",
     "dev": "pnpm --filter @ugas/viewer dev",
     "play": "node packages/runtime/src/node/cli.ts play",
     "validate": "node packages/runtime/src/node/cli.ts validate",

@@ -29,6 +29,27 @@ Run `pnpm dev` and open `http://localhost:5173/?replay=1`. Then load the result 
 
 Step with the buttons, the slider or the Left and Right arrow keys. Position 0 is the initial state; position `i` is the state after event `i`. Values changed by the current event are marked with their previous value. A check's time button jumps to the last event at or before that time.
 
+## Standalone page
+
+`ugas-replay.html` is the replay page built into one HTML file. All its JS and CSS are inline, and it loads nothing else. Its header shows the runtime version it was built with next to the `runtime.version` of the loaded result.
+
+Each GitHub release attaches the file built for that version:
+
+```
+https://github.com/jbltx/ugas-js/releases/download/%40ugas%2Fruntime%40<version>/ugas-replay.html
+```
+
+The first release that carries it is the one after 0.5.0, unless the file was added to an earlier release by hand.
+
+Open it one of two ways:
+
+- from disk (`file://`): pick the result with the file input, or drop it on the page;
+- served over http next to a result: add `?result=<url>`, relative to the page or absolute. A cross-origin URL needs CORS.
+
+`window.ugasReplay` works the same as on the dev page, so a same-origin parent page can call `iframe.contentWindow.ugasReplay.load(result)`.
+
+Build it locally with `pnpm build:replay`. It writes `packages/viewer/dist-replay/ugas-replay.html`. `pnpm check:replay` checks that the file is the only output and is self-contained.
+
 ## Agent hook
 
 `window.ugasReplay` takes and returns plain data:
