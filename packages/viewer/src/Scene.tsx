@@ -7,6 +7,7 @@ import {
 import { Color, Quaternion, Vector3, type Mesh, type MeshBasicMaterial } from 'three';
 import type { InstanceSnapshot, RegionSnapshot, SpawnPointSnapshot, ViewerPort } from '@ugas/runtime';
 import { makeHook } from './agent.ts';
+import { bodiesSettled, placed, planBodies } from './bodies.ts';
 import { cueColor, type CueFeed } from './cues.ts';
 
 export const DT = 1 / 60;
@@ -28,6 +29,10 @@ function Placement({ inst, bodies }: { inst: InstanceSnapshot; bodies: Bodies })
     position: [inst.position![0], inst.position![1] + CENTER, inst.position![2]] as [number, number, number],
     quaternion: [...inst.rotation] as [number, number, number, number],
   }));
+  // The rapier ref is not reset on unmount: the body leaves the map here (a destroy or a load).
+  useEffect(() => () => {
+    bodies.delete(inst.id);
+  }, [bodies, inst.id]);
   return (
     <RigidBody
       type="dynamic"
@@ -172,8 +177,23 @@ function CueVisuals({ feed, bodies }: { feed: CueFeed; bodies: Bodies }) {
   );
 }
 
+/** Resolves once the rendered bodies are exactly the placed instances (a frame or two after a load or a destroy). */
+function settled(port: ViewerPort, bodies: Bodies): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const start = performance.now();
+    const check = () => {
+      if (bodiesSettled(port.getSnapshot().instances, bodies.keys())) resolve();
+      else if (performance.now() - start > 5000) reject(new Error('advance: the bodies did not follow the world within 5 s'));
+      else requestAnimationFrame(check);
+    };
+    check();
+  });
+}
+
 /** Ticks the runtime once per physics step, applies intents, reports anchors, drives the camera and the agent hook. */
-function Driver({ port, feed, bodies, paused }: { port: ViewerPort; feed: CueFeed; bodies: Bodies; paused: boolean }) {
+function Driver({ port, feed, bodies, paused, onPlaced }: {
+  port: ViewerPort; feed: CueFeed; bodies: Bodies; paused: boolean; onPlaced: (instances: InstanceSnapshot[]) => void;
+}) {
   const { step } = useRapier();
   const waiters = useRef<{ left: number; resolve: () => void }[]>([]);
 
@@ -203,16 +223,42 @@ function Driver({ port, feed, bodies, paused }: { port: ViewerPort; feed: CueFee
   });
 
   useEffect(() => {
+    // After a load or a destroy the bodies follow the world: a body still placed moves to its pose at
+    // rest; React creates and removes the others, and `advance` waits for that. Physics state is not saved.
+    const follow = () => {
+      const { instances } = port.getSnapshot();
+      for (const i of planBodies(instances, bodies.keys()).move) {
+        const b = bodies.get(i.id)!;
+        const [x, y, z] = i.position!;
+        const [qx, qy, qz, qw] = i.rotation;
+        b.setTranslation({ x, y: y + CENTER, z }, true);
+        b.setRotation({ x: qx, y: qy, z: qz, w: qw }, true);
+        b.setLinvel({ x: 0, y: 0, z: 0 }, true);
+        b.setAngvel({ x: 0, y: 0, z: 0 }, true);
+      }
+      onPlaced(placed(instances));
+      feed.resync();
+    };
     window.ugas = makeHook({
       snapshot: () => port.getSnapshot(),
       set: (input, value) => port.setRawInput(input, value),
       drainCues: () => feed.drainForAgent(),
-      advance: (seconds) => {
+      save: () => port.save(),
+      load: (data, options) => {
+        port.load(data, options);
+        follow();
+      },
+      destroy: (id) => {
+        port.destroy(id);
+        follow();
+      },
+      advance: async (seconds) => {
         const n = Math.round(seconds * 60);
-        if (n <= 0) return Promise.resolve();
+        if (n <= 0) return;
+        await settled(port, bodies);
         if (paused) {
           for (let k = 0; k < n; k++) step(DT);
-          return Promise.resolve();
+          return;
         }
         return new Promise<void>((resolve) => waiters.current.push({ left: n, resolve }));
       },
@@ -221,7 +267,7 @@ function Driver({ port, feed, bodies, paused }: { port: ViewerPort; feed: CueFee
       delete window.ugas;
       window.ugasReady = false;
     };
-  }, [port, feed, step, paused]);
+  }, [port, feed, bodies, step, paused, onPlaced]);
 
   const target = useMemo(() => new Vector3(), []);
   const first = useRef(true);
@@ -245,8 +291,9 @@ function Driver({ port, feed, bodies, paused }: { port: ViewerPort; feed: CueFee
 
 export function Scene({ port, feed, paused }: { port: ViewerPort; feed: CueFeed; paused: boolean }) {
   const bodies = useMemo<Bodies>(() => new Map(), []);
-  // Layout is fixed at load; bodies own positions afterwards.
+  // Layout is fixed at load; bodies own positions afterwards, until a load or a destroy (`follow`).
   const [initial] = useState(() => port.getSnapshot());
+  const [instances, setInstances] = useState(() => placed(initial.instances));
   return (
     <>
       <ambientLight intensity={0.5} />
@@ -259,11 +306,11 @@ export function Scene({ port, feed, paused }: { port: ViewerPort; feed: CueFeed;
         </mesh>
       </RigidBody>
       <gridHelper args={[200, 200, '#555', '#444']} position={[0, 0.002, 0]} />
-      {initial.instances.filter((i) => i.position).map((i) => <Placement key={i.id} inst={i} bodies={bodies} />)}
+      {instances.map((i) => <Placement key={i.id} inst={i} bodies={bodies} />)}
       {initial.regions.map((r) => <Region key={r.name} r={r} />)}
       {initial.spawnPoints.map((s) => <SpawnMarker key={s.name} s={s} />)}
       <CueVisuals feed={feed} bodies={bodies} />
-      <Driver port={port} feed={feed} bodies={bodies} paused={paused} />
+      <Driver port={port} feed={feed} bodies={bodies} paused={paused} onPlaced={setInstances} />
     </>
   );
 }

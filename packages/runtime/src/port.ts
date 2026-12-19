@@ -19,4 +19,13 @@ export interface ViewerPort {
   drainCues(): CueSnapshot[];
   /** The looping cues that are on, each an `Add` at the current time with its count (§12.4 `GetActiveCues`); instances in placement order, each instance's cues in the order their first instances became active. */
   activeCues(): ActiveCueSnapshot[];
+  /** The world save as plain JSON (§14.6); input is not saved. */
+  save(): unknown;
+  /**
+   * Loads a save in place (§14.6), after advancing it by `options.elapsed` seconds of offline time
+   * when given (§14.5). A held input stays off until released (§11.9). Throws and changes nothing when refused.
+   */
+  load(data: unknown, options?: { elapsed: number }): void;
+  /** Destroys an instance now (§4.3): it leaves the snapshot. Throws on an unknown id. */
+  destroy(id: string): void;
 }

@@ -7,6 +7,16 @@ export interface UgasHook {
   advance(seconds: number): Promise<void>;
   /** The cues (§12) since the last call, in processing order; a `run` observation lists those since the previous one. */
   drainCues(): CueSnapshot[];
+  /** The world save as plain JSON (§14.6), for a `save` step; input is not saved. */
+  save(): unknown;
+  /**
+   * Loads a save in place, for a `load` step, after `options.elapsed` seconds of offline time (§14.5).
+   * Each body moves to its loaded pose at rest; the bodies of instances that exist again or no longer
+   * exist are created or removed before the next `advance` steps.
+   */
+  load(data: unknown, options?: { elapsed: number }): void;
+  /** Destroys an instance (§4.3), for a `destroy` step; its body goes before the next `advance` steps. */
+  destroy(id: string): void;
   run(script: unknown): Promise<Record<string, Snapshot>>;
 }
 
