@@ -1,5 +1,52 @@
 # @ugas/viewer
 
+## 0.4.0
+
+### Minor Changes
+
+- 7f81f06: [Added] The browser hook runs `save`, `load` (with `elapsed`) and `destroy` playtest steps: `window.ugas.save()`, `load(data, { elapsed? })` and `destroy(id)`, with the headless host's meaning. After a load each body moves to its loaded pose at rest, and bodies are created or removed for instances that exist again or no longer exist; after a destroy the instance's body goes. Physics state (velocities, contacts) is not saved. `ViewerPort` gains `save()`, `load(data, options?)` and `destroy(id)`, and `world.load(data, { elapsed })` advances the save by offline time first (§14.5).
+
+### Patch Changes
+
+- 976c126: [Added] Scene unload (§18.3, §4.3): `world.unload()` destroys every instance of the world in creation order, one whole cleanup after another, then tears down the regions; no region exit is reported. Requested inside an operation, it is carried out when the outermost operation completes. A second call does nothing. A controller kept in the world's group outside the world is not destroyed. The unloaded world holds nothing: no instance, region or spawn point in the snapshot; `advance` and the input calls work, a call naming an instance throws as for an unknown one, and `save()` and `load()` throw. `ViewerPort.unload()`, `PlaytestHost.unload` and a `{ "unload": true }` playtest step are new; the headless host and the browser hook (`window.ugas.unload()`) run it, and the viewer removes the bodies, region meshes and spawn markers.
+- Updated dependencies [674cf76]
+- Updated dependencies [8645a46]
+- Updated dependencies [141869f]
+- Updated dependencies [8645a46]
+- Updated dependencies [b373017]
+- Updated dependencies [27bc925]
+- Updated dependencies [6bcd970]
+- Updated dependencies [e1513e5]
+- Updated dependencies [a695853]
+- Updated dependencies [3631bb6]
+- Updated dependencies [ada5c63]
+- Updated dependencies [2979fc5]
+- Updated dependencies [098254c]
+- Updated dependencies [03f0a11]
+- Updated dependencies [c5fa9ff]
+- Updated dependencies [6a54eb6]
+- Updated dependencies [562885a]
+- Updated dependencies [736feff]
+- Updated dependencies [401c137]
+- Updated dependencies [d71ac3c]
+- Updated dependencies [ed8e654]
+- Updated dependencies [e8164de]
+- Updated dependencies [bc55898]
+- Updated dependencies [d11154a]
+- Updated dependencies [dbd4c0a]
+- Updated dependencies [acac12e]
+- Updated dependencies [4459456]
+- Updated dependencies [3d5b374]
+- Updated dependencies [d554f05]
+- Updated dependencies [c1cfde9]
+- Updated dependencies [55502d9]
+- Updated dependencies [28d7749]
+- Updated dependencies [1bcdec7]
+- Updated dependencies [7f81f06]
+- Updated dependencies [792b9cb]
+- Updated dependencies [976c126]
+  - @ugas/runtime@0.4.0
+
 ## 0.3.0
 
 ### Minor Changes
