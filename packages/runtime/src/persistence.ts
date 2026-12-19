@@ -199,7 +199,8 @@ export function captureOne(gc: GameplayController, options: CaptureOptions): Cap
     }
     if (remaining !== undefined) record.RemainingDuration = remaining;
     if (queueIndex.has(e.handle)) record.ExecutionPolicyState = { QueueIndex: queueIndex.get(e.handle)! };
-    // §14.3 CapturedAttributes by side; §14.3.2 SourceLastValues for a live Source magnitude on another controller.
+    // §14.3 CapturedAttributes by side; §14.3.2 SourceLastValues for every Attribute a late Source
+    // read (live, or evaluated at a periodic execution) reads on another controller.
     const captured: { Source?: Record<string, number>; Target?: Record<string, number> } = {};
     const last: Record<string, number> = {};
     applicableModifiers(gc, def).forEach((d, i) => {
@@ -639,9 +640,13 @@ export function planRestore(gc: GameplayController, data: unknown, options: Plan
         continue;
       }
       const last = r.SourceLastValues?.[mag.backingAttribute];
+      // A record instigated by another GC holds every Attribute its late Source reads read, whether
+      // or not that GC exists here: the same document is accepted or refused everywhere (§14.3.2).
+      if (mag.source === 'Source' && r.InstigatorGC !== undefined && r.InstigatorGC !== options.ownerActorId && last === undefined)
+        mismatch(`${at}: its instigator ${JSON.stringify(r.InstigatorGC)} is another GC and SourceLastValues has no ${JSON.stringify(mag.backingAttribute)}`);
       if (mag.source === 'Source' && !source && (gone || last !== undefined)) {
-        // The instigator no longer exists (named and gone, or already gone at capture): the
-        // magnitude keeps its last value (§14.3.2, §9.4.2).
+        // The instigator no longer exists (named and gone, or already gone at capture): the late
+        // read uses its Attribute's value (§14.3.2, §9.4.2). Keys no read uses are not checked.
         if (last === undefined) mismatch(`${at}: its instigator ${JSON.stringify(r.InstigatorGC)} is gone and SourceLastValues has no ${JSON.stringify(mag.backingAttribute)}`);
         modifiers.push({ ...base, magnitude: evaluateAttributeBased(mag, last!), last: last! });
         continue;

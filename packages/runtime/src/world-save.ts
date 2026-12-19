@@ -239,7 +239,7 @@ export function loadWorld(w: WorldState, data: unknown): void {
     installing = true;
     // §14.6 "Load": an effect on a GC outside the world whose instigator was a replaced instance has
     // an instigator that no longer exists; it is not linked to the restored instance of that identity.
-    // Its live Source magnitudes keep the value they read before the load (§9.4.2).
+    // Its late Source reads keep the value their Attribute had just before the load (§9.4.2).
     for (const m of outside) m.detachFrom(replaced);
     installPlans([...plans.values()], true, list.map((i) => i.gc), () => {});
 

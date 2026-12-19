@@ -37,7 +37,7 @@ export interface BoundModifier extends Omit<EffectModifier, 'magnitude'> {
   from?: Attributes;
   /** A captured `Snapshot` magnitude: the backing attribute's value it was captured from. */
   captured?: number;
-  /** A live `Source` magnitude whose instigator is gone: the last value it read, now its value (§14.3.2 `SourceLastValues`). */
+  /** A late `Source` read whose instigator is gone: its Attribute's kept value, now its value (§9.4.2, §14.3.2 `SourceLastValues`). */
   last?: number;
 }
 

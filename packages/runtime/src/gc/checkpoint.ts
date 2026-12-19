@@ -22,11 +22,18 @@ export interface ModifierState {
   magnitude: number | AttributeBasedMagnitude;
   channel?: string;
   from?: number;
-  /** With `from`: the value the live magnitude read when the checkpoint was taken. */
+  /**
+   * With `from` on another controller: the Current Value of the Attribute it reads when the
+   * checkpoint was taken, kept when that controller no longer exists at the restore. Every modifier
+   * of an instance that reads that Attribute holds the same value.
+   */
   read?: number;
   /** A `Snapshot` magnitude: the backing attribute's value it was captured from (§14.3 `CapturedAttributes`). */
   captured?: number;
-  /** A live `Source` magnitude whose instigator is gone: the last value it read (§14.3.2 `SourceLastValues`). */
+  /**
+   * A late `Source` read (a live magnitude, or one evaluated at a periodic execution) whose
+   * instigator is gone: its Attribute's kept value (§9.4.2, §14.3.2 `SourceLastValues`).
+   */
   last?: number;
 }
 

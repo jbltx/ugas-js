@@ -72,11 +72,16 @@ describe('applyEffect with a source', () => {
     expect(b.currentValue('Health')).toBe(15);
   });
 
-  test('the source must be at the same time as the target', () => {
+  test('§9.3 rule 4: a source on another clock fails the application, which changes nothing', () => {
     const a = gc(10, 0);
     const b = gc(0, 5);
     b.advance(1);
-    expect(() => b.applyEffect('Bolt', { source: a })).toThrow(/clock/);
+    const before = JSON.stringify(b.captureState());
+    expect(b.applyEffect('Bolt', { source: a })).toEqual({ outcome: 'rejected', handle: null });
+    expect(b.applyEffect('Aura', { source: a })).toEqual({ outcome: 'rejected', handle: null });
+    expect(JSON.stringify(b.captureState())).toBe(before);
+    // The next application takes the handle the rejected ones did not.
+    expect(b.applyEffect('Aura').handle).toBe(1);
   });
 });
 
