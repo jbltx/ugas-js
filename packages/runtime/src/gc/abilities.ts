@@ -255,7 +255,8 @@ interface Attempt {
   stream?: DeterministicRng;
   /**
    * Stopped by a prediction client at a non-predictable application it cannot unwind (§13.4 rule
-   * 5): it runs no further task, cleanup tasks included, and stays as it is. Not in a checkpoint.
+   * 5): it runs no further task, and whoever ends it, no cleanup task runs. Not in a checkpoint:
+   * the client carries it in its own captures (`stoppedIds`, `markStopped`).
    */
   stopped?: boolean;
 }
@@ -681,8 +682,6 @@ export class AbilitySystem {
    * unknown or ended attempt.
    */
   cancelAttempt(attemptId: string): void {
-    // A stopped attempt stays as it is: no cleanup task runs (§13.4 rule 5).
-    if (this.active.some((x) => x.attemptId === attemptId && x.stopped)) return;
     const r = this.requests.get(attemptId);
     if (r?.phase === 'PendingConfirmation') this.terminalize(r, 'Cancelled');
     else if (r?.phase === 'Active' && r.attempt?.state === 'active') this.end(r.attempt, true);
@@ -886,6 +885,27 @@ export class AbilitySystem {
     if (a) a.stopped = true;
   }
 
+  /** @internal The numbers of the stopped attempts still active. */
+  stoppedIds(): number[] {
+    return this.active.filter((a) => a.state === 'active' && a.stopped).map((a) => a.id);
+  }
+
+  /** @internal Stops again the active attempts numbered in `ids` (a client-side restore keeps the stop). */
+  markStopped(ids: readonly number[]): void {
+    for (const id of ids) this.stop(id);
+  }
+
+  /** @internal Whether the active attempt named `attemptId` is stopped. */
+  isStoppedNamed(attemptId: string): boolean {
+    return this.active.some((a) => a.attemptId === attemptId && a.state === 'active' && !!a.stopped);
+  }
+
+  /** @internal Stops the active attempt named `attemptId`. */
+  stopNamed(attemptId: string): void {
+    const a = this.active.find((x) => x.attemptId === attemptId && x.state === 'active');
+    if (a) a.stopped = true;
+  }
+
   /** The activation stream of the active attempt named `attemptId` (§9.5 rule 3); undefined when none holds one. */
   attemptStream(attemptId: string): DeterministicRng | undefined {
     return this.active.find((a) => a.attemptId === attemptId && a.state === 'active')?.stream;
@@ -991,7 +1011,7 @@ export class AbilitySystem {
   /** `AdvanceTasks` (§10.7): runs from the cursor up to the next task that waits, or ends the ability. */
   private run(a: Attempt): void {
     const tasks = a.grant.def.tasks;
-    while (a.state === 'active' && a.cursor < tasks.length) {
+    while (a.state === 'active' && !a.stopped && a.cursor < tasks.length) {
       const task = tasks[a.cursor]!;
       if (WAITS.has(task.type)) {
         const wait = this.startWait(a, task);
@@ -1005,7 +1025,7 @@ export class AbilitySystem {
       }
       a.cursor++;
     }
-    if (a.state === 'active') this.end(a, false);
+    if (a.state === 'active' && !a.stopped) this.end(a, false);
   }
 
   /** The wait a task starts, or null when its condition already holds (§10.7 rule 2). */
@@ -1098,13 +1118,17 @@ export class AbilitySystem {
     }
   }
 
-  /** Ends an attempt: on cancel, the remaining cleanup tasks run first (§8.6, §10.7 rule 5); then the owned-tags effect goes. */
+  /**
+   * Ends an attempt: on cancel, the remaining cleanup tasks run first (§8.6, §10.7 rule 5), unless
+   * the attempt is stopped (§13.4 rule 5: whoever ends it, the authority runs them); then the
+   * owned-tags effect goes.
+   */
   private end(a: Attempt, cancelled: boolean): void {
     const waitingAt = a.cursor;
     a.state = 'ended';
     a.wait = undefined;
     this.active = this.active.filter((x) => x !== a);
-    if (cancelled) {
+    if (cancelled && !a.stopped) {
       const tasks = a.grant.def.tasks;
       for (let i = waitingAt + 1; i < tasks.length; i++) {
         const t = tasks[i]!;

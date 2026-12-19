@@ -581,7 +581,7 @@ export interface Speculation {
    * is applied (§9.5 rule 4), with the attempt whose Commit or task makes the application when one
    * does. Either it throws, and the caller unwinds the speculation, or it returns `'stop'` for an
    * attempt that cannot be unwound (§13.4 rule 5): the application is not made and the attempt runs
-   * no further task, cleanup tasks included, while what it did before stands.
+   * no further task, and no cleanup task when it ends, while what it did before stands.
    */
   nonPredictable?(def: EffectDefinition, attempt: number | undefined): 'stop';
 }
@@ -986,6 +986,8 @@ export class GameplayController {
   // ---------------------------------------------------------- speculation
   /** Set while the controller runs speculatively (§13.8.4); undefined otherwise. */
   speculation?: Speculation;
+  /** Set when a late find stops the application being made (§13.4 rule 5): an area application then makes no further one. */
+  private stoppedAt = false;
 
   /**
    * An application an ability task of this controller makes on `target` (§10.8): made at once,
@@ -1306,8 +1308,11 @@ export class GameplayController {
         targets.push({ target: t, handle: null, result: null });
         continue;
       }
+      instigator.stoppedAt = false;
       const result = t.group.operate(() => t.applyOne(def, { ...options, source: instigator, worldOrigin: origin }));
       targets.push({ target: t, handle: result.handle, result });
+      // §13.4 rule 5: a find on the instigator's own target stopped the attempt: no further application.
+      if (instigator.stoppedAt) break;
     }
     return { made: true, targets };
   }
@@ -1323,6 +1328,7 @@ export class GameplayController {
     if (!this.speculation || def.authoritativeOnly || !(calcs ?? this.calculationsOf(def)).some((c) => c.calc.predictable === false)) return false;
     if (this.speculation.nonPredictable?.(def, attempt) === 'stop') {
       if (attempt !== undefined) this.abilities.stop(attempt);
+      this.stoppedAt = true;
       return true;
     }
     throw new UgasError('not-implemented', `effect ${JSON.stringify(def.name)}: a calculation with Predictable false cannot run under a PredictionClient; this runtime does not fall back to the authority outside a request's prediction (§9.5 rule 4)`);
@@ -1434,6 +1440,26 @@ export class GameplayController {
   /** The activation stream of the active attempt named `attemptId` (§9.5 rule 3); undefined when it holds none or is not active. */
   attemptStream(attemptId: string): DeterministicRng | undefined {
     return this.abilities.attemptStream(attemptId);
+  }
+
+  /** @internal The numbers of the stopped attempts (§13.4 rule 5), for a prediction client's own captures. */
+  stoppedAttempts(): number[] {
+    return this.abilities.stoppedIds();
+  }
+
+  /** @internal Stops again the attempts numbered in `ids` after a client-side restore. */
+  markStopped(ids: readonly number[]): void {
+    this.abilities.markStopped(ids);
+  }
+
+  /** @internal Whether the active attempt named `attemptId` is stopped (§13.4 rule 5). */
+  isAttemptStopped(attemptId: string): boolean {
+    return this.abilities.isStoppedNamed(attemptId);
+  }
+
+  /** @internal Stops the active attempt named `attemptId`: it then ends with no cleanup task (§13.4 rule 5). */
+  stopAttempt(attemptId: string): void {
+    this.abilities.stopNamed(attemptId);
   }
 
   /** @internal The attempt ID (§8.8.1) of the running attempt numbered `attempt`; undefined when it has none. */
