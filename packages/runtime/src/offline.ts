@@ -56,6 +56,13 @@ export interface AdvanceSnapshotOptions extends AdvanceOptions {
    * Absent, it is checked against `gc` with the owner, attribute sets and regions it names itself.
    */
   load?: RestoreOptions;
+  /**
+   * The game data. Given, a set name the data does not have, and an Attribute listed under a set
+   * whose `attribute_set` definition does not have it, are `unknown-reference` (§14.4.1). No check
+   * is made against a target: a set the data has and `gc` does not register is no refusal. Absent
+   * (and no `load`), the snapshot's set names are not checked against the data.
+   */
+  game?: Game;
 }
 
 /**
@@ -142,7 +149,9 @@ function advanceDocument(snaps: readonly GCSnapshot[], elapsed: number, base: nu
   // The grant handle sequence of each snapshot (§14.2 `LastGrantHandle`, its default when absent).
   const lastGrant = new Map(snaps.map((s) => [s, s.LastGrantHandle !== undefined ? Number(s.LastGrantHandle)
     : Math.max(0, ...s.ActiveEffects.flatMap((r) => r.GrantHandles ?? []).map(Number), ...s.GrantedAbilities.map((g) => Number(g.Handle)))]));
-  const issued = new Set<GCSnapshot>();
+  // The effect handle sequence of each snapshot (§14.2 `LastEffectHandle`, its default when absent).
+  const lastEffect = new Map(snaps.map((s) => [s, s.LastEffectHandle !== undefined ? Number(s.LastEffectHandle)
+    : Math.max(0, ...s.ActiveEffects.map((r) => Number(r.Handle)))]));
   const waiting = new Set(snaps.flatMap((s) => s.ActiveEffects.filter(isWaiting)));
   const dropped = new Map<GCSnapshot, Set<string>>();
   let changed = false;
@@ -177,7 +186,6 @@ function advanceDocument(snaps: readonly GCSnapshot[], elapsed: number, base: nu
         let last = lastGrant.get(x.snap)!;
         next.GrantHandles = Array.from({ length: n }, () => String(++last));
         lastGrant.set(x.snap, last);
-        issued.add(x.snap);
       }
       runs.push(y);
     }
@@ -228,7 +236,13 @@ function advanceDocument(snaps: readonly GCSnapshot[], elapsed: number, base: nu
     }
     s.ActiveEffects = [...running, ...queued];
     for (const m of s.Regions ?? []) m.AppliedEffects = m.AppliedEffects.filter((h) => !gone.has(h));
-    if (issued.has(s)) s.LastGrantHandle = String(lastGrant.get(s)!);
+    // §14.5: both sequences are written, as the snapshot as given has or defaults them (§14.4), the
+    // grant one past the handles issued here. An expiry in the gap can drop the record that held the
+    // greatest handle, and a default taken from the advanced document would issue it again (§9.9).
+    // A value of 0 stays absent.
+    const e = lastEffect.get(s)!, g = lastGrant.get(s)!;
+    if (e > 0) s.LastEffectHandle = String(e);
+    if (g > 0) s.LastGrantHandle = String(g);
   }
   // A CurrentValue copy is a value of the saved state (§14.2). Once a record of the document ended
   // or started, the copies are not values of the advanced state, in any snapshot (a live Source
@@ -244,16 +258,34 @@ function stampSnapshot(s: GCSnapshot, options: AdvanceOptions | undefined): void
 }
 
 /** The snapshot as the restore will read it, with no copy to compare: only `value-mismatch` and `dependency-cycle` are left out. */
-function checkAsLoad(gc: GameplayController, s: GCSnapshot, load: RestoreOptions | undefined): void {
+function checkAsLoad(gc: GameplayController, s: GCSnapshot, load: RestoreOptions | undefined, game: Game | undefined): void {
   const plain = clone(s);
   for (const set of plain.AttributeSets) for (const a of set.Attributes) delete a.CurrentValue;
   if (load) { planRestore(gc, plain, load, gc.time); return; }
+  if (game) {
+    // The sets as the game data defines them: a name the data does not have (§14.4.1).
+    const defs = game.byType.attribute_set ?? {};
+    for (const set of s.AttributeSets) {
+      if (!Object.hasOwn(defs, set.Name)) refuse('unknown-reference', `snapshot: attribute set ${JSON.stringify(set.Name)}: the game data has no such set`);
+      const has = ((defs[set.Name]?.Attributes ?? []) as { Name: string }[]).map((a) => a.Name);
+      for (const a of set.Attributes) if (!has.includes(a.Name)) refuse('unknown-reference', `snapshot: attribute set ${JSON.stringify(set.Name)} has no attribute ${JSON.stringify(a.Name)} in the game data`);
+    }
+  }
   // The snapshot's own owner, sets and regions: every attribute the controller registers placed once.
+  // An advance has no target: a set or an attribute the controller does not register is no refusal
+  // (§14.4.1 `unknown-reference` is a load's), so the check reads the snapshot without them.
   const placed = new Set<string>();
   const known = new Set(gc.attributeNames);
+  for (const set of plain.AttributeSets) set.Attributes = set.Attributes.filter((a) => known.has(a.Name));
   const attributeSets = s.AttributeSets.map((set) => ({ name: set.Name, attributes: set.Attributes.map((a) => a.Name).filter((a) => known.has(a) && !placed.has(a) && placed.add(a)) }));
   const rest = gc.attributeNames.filter((a) => !placed.has(a));
-  if (rest.length > 0) attributeSets.push({ name: '\u0000unplaced', attributes: rest });
+  // Which attributes are registered needs a target: one with no Base Value is no refusal here (the
+  // load checks it). The check copy holds it at 0; the advanced document is not changed.
+  if (rest.length > 0) {
+    attributeSets.push({ name: '\u0000unplaced', attributes: rest });
+    const missing = rest.filter((a) => !plain.AttributeSets.some((set) => set.Attributes.some((x) => x.Name === a)));
+    if (missing.length > 0) plain.AttributeSets.push({ Name: '\u0000unplaced', Attributes: missing.map((a) => ({ Name: a, BaseValue: 0 })) });
+  }
   planRestore(gc, plain, {
     ownerActorId: s.OwnerActorID, attributeSets,
     regions: (s.Regions ?? []).map((m) => ({ name: m.Region, tagsEffect: null })),
@@ -273,7 +305,7 @@ export function advanceSnapshot(gc: GameplayController, snapshot: unknown, elaps
   checkElapsed(elapsed, 'advanceSnapshot');
   checkStamp(options, 'advanceSnapshot');
   checkSnapshot(snapshot);
-  checkAsLoad(gc, snapshot, options?.load);
+  checkAsLoad(gc, snapshot, options?.load, options?.game);
   const s = clone(snapshot);
   if (elapsed === 0) return { snapshot: s, missed: [] };
   const missed = advanceDocument([s], elapsed, 0, definitionsOf(gc), false);

@@ -188,6 +188,32 @@ describe('advanceSnapshot (§14.5)', () => {
     expect(a.LastGrantHandle).toBe('3');
   });
 
+  test('an advance by more than 0 writes both last handles as the document as given defaults them, 0 staying absent', () => {
+    const gc = make();
+    gc.applyEffect('Aura'); // handle 1
+    gc.applyEffect('Stance'); // handle 2, grant 1; expires at 2
+    const s = save(gc);
+    delete s.LastEffectHandle;
+    delete s.LastGrantHandle;
+    const { snapshot: a } = advanceSnapshot(gc, s, 3);
+    // The Stance record held both greatest handles and is gone: the defaults of `a` would be 1 and 0.
+    expect(names(a)).toEqual(['Aura:1']);
+    expect([a.LastEffectHandle, a.LastGrantHandle]).toEqual(['2', '1']);
+    // Restored, the next application and the next grant take handles never used before.
+    const gc2 = make();
+    load(gc2, a);
+    expect(gc2.applyEffect('Long').handle).toBe(3);
+    expect(gc2.grantAbility('Zap')).toBe(2);
+    // A document with no handle at all writes neither; an advance by 0 adds neither.
+    const empty = save(make());
+    delete empty.LastEffectHandle;
+    delete empty.LastGrantHandle;
+    const e = advanceSnapshot(gc, empty, 1).snapshot;
+    expect([e.LastEffectHandle, e.LastGrantHandle]).toEqual([undefined, undefined]);
+    const z = advanceSnapshot(gc, s, 0).snapshot;
+    expect([z.LastEffectHandle, z.LastGrantHandle]).toEqual([undefined, undefined]);
+  });
+
   test('periodic executions due while it ran, one due exactly at expiry included; PeriodElapsed stays below the Period', () => {
     const gc = make();
     gc.applyEffect('Exact'); // executions at 1, 2, 3; expires at 3

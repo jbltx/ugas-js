@@ -1,0 +1,135 @@
+// The scenario driver's `advance` entry, its `advance` and `missed` checks, the `saved` keys an advance
+// changes and the `advanced` and `refused` trace events (conformance/core/README.md on the spec PR,
+// "Saves and restores"). S54 to S66 are not in the installed package yet, so the scenarios here are
+// small and inline.
+import { describe, expect, test } from 'vitest';
+import { compareCore } from '../src/scenario/compare.ts';
+import { playCoreScenario, type Play } from '../src/scenario/driver.ts';
+import { ScenarioError, type CoreScenario } from '../src/scenario/types.ts';
+
+const play = (s: CoreScenario): Play => {
+  const p = playCoreScenario(s, { trace: true });
+  if (typeof p === 'symbol') throw new Error('unsupported');
+  return p;
+};
+const scenario = (x: Record<string, unknown>) => ({ series: 'S', title: '', spec: ['14.5'], duration: 10, ...x }) as unknown as CoreScenario;
+const world = {
+  attributes: [{ Name: 'Health', BaseValue: 100 }],
+  effects: [
+    { Name: 'Burn', DurationPolicy: 'HasDuration', Duration: 4, Period: { Period: 1 }, Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -1 }] },
+    { Name: 'Ward', DurationPolicy: 'HasDuration', Duration: 3, Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: 10 }] },
+  ],
+};
+const written = {
+  Version: 1, OwnerActorID: 'controller',
+  AttributeSets: [{ Name: 'attributes', Attributes: [{ Name: 'Health', BaseValue: 100 }] }],
+  ActiveEffects: [{ Handle: '1', EffectClass: 'Burn', DurationPolicy: 'HasDuration', Level: 1, InstigatorGC: 'controller', RemainingDuration: 2, PeriodicState: { PeriodElapsed: 0, ExecutionCount: 0 } }],
+  GrantedAbilities: [],
+};
+
+describe('scenario advance entry', () => {
+  test('advances a save, lists its executions by applying entry, and changes nothing in the controller', () => {
+    const s = scenario({
+      id: 'A01', world,
+      timeline: [
+        { at: 0, apply: 'Burn', id: 'burn' },
+        { at: 0, apply: 'Ward' },
+        { at: 1, save: 'mid' },
+        { at: 1, advance: 'mid', by: 2.5, as: 'late', timestamp: 77 },
+        { at: 1, advance: 'late', by: 5, as: 'later' },
+      ],
+      expect: [
+        { check: 'advance', as: 'late', outcome: 'advanced', issues_grant_handles: false },
+        { check: 'missed', as: 'late', list: [{ effect: 'Burn', apply: 'burn', first_at: 1, period: 1, count: 2, on_application: false }] },
+        { check: 'saved', save: 'late', copies: false, capture_timestamp: 77, last_handles: { effect: 2, grant: null }, activation_order: false,
+          effects: [{ EffectClass: 'Burn', DurationPolicy: 'HasDuration', Level: 1, InstigatorGC: 'controller', RemainingDuration: 0.5, PeriodicState: { PeriodElapsed: 0.5, ExecutionCount: 1 } }] },
+        { check: 'saved', save: 'mid', copies: true, capture_timestamp: null },
+        { check: 'missed', as: 'later', list: [{ effect: 'Burn', apply: 'burn', first_at: 0.5, period: 1, count: 1, on_application: false }] },
+        { check: 'state', at: 1, current: { Health: 109 } },
+      ],
+    });
+    const p = play(s);
+    expect(compareCore(s, p.observations)).toEqual([]);
+    const ev = p.trace!.events.filter((e) => e.advance !== undefined);
+    expect(ev.map((e) => [e.event, e.advance, e.timeline])).toEqual([['advanced', 'late', 3], ['advanced', 'later', 4]]);
+    // The state of an advance is the state before it.
+    expect(ev[0]!.state).toEqual(p.trace!.events[p.trace!.events.indexOf(ev[0]!) - 1]!.state);
+  });
+
+  test('an advance names no target: another owner, an unregistered set, a missing Base Value are advanced, and refused at the load', () => {
+    const other = { ...written, OwnerActorID: 'another-controller', ActiveEffects: [] };
+    const extra = { ...written, AttributeSets: [...written.AttributeSets, { Name: 'Other', Attributes: [{ Name: 'Mana', BaseValue: 1 }] }] };
+    const noBase = { ...written, AttributeSets: [{ Name: 'attributes', Attributes: [] }] };
+    const s = scenario({
+      id: 'A04', world,
+      timeline: [
+        { at: 0, apply: 'Ward' },
+        { at: 1, advance: other, by: 5, as: 'later' },
+        { at: 1, advance: extra, by: 5, as: 'extra' },
+        { at: 1, advance: noBase, by: 5, as: 'nobase' },
+        { at: 2, load: other, id: 'l' },
+      ],
+      expect: [
+        { check: 'advance', as: 'later', outcome: 'advanced', issues_grant_handles: false },
+        { check: 'advance', as: 'extra', outcome: 'advanced' },
+        { check: 'advance', as: 'nobase', outcome: 'advanced' },
+        { check: 'load', id: 'l', outcome: 'refused', reason: 'unknown-reference' },
+        { check: 'state', at: 2, current: { Health: 110 }, base: { Health: 100 } },
+      ],
+    });
+    expect(compareCore(s, play(s).observations)).toEqual([]);
+  });
+
+  test('a written document lists null; a refused document has its reason, a negative by none', () => {
+    const bad = { ...written, Version: 99 };
+    const s = scenario({
+      id: 'A02', world,
+      timeline: [
+        { at: 0, advance: written, by: 3, as: 'w' },
+        { at: 0, advance: 'w', by: 1, as: 'w2' },
+        { at: 0, advance: bad, by: 1, as: 'bad' },
+        { at: 0, advance: written, by: -1, as: 'neg' },
+      ],
+      expect: [
+        { check: 'missed', as: 'w', list: [{ effect: 'Burn', apply: null, first_at: 1, period: 1, count: 2, on_application: false }] },
+        { check: 'missed', as: 'w2', list: [] },
+        { check: 'advance', as: 'bad', outcome: 'refused', reason: 'unsupported-version' },
+        { check: 'advance', as: 'neg', outcome: 'refused' },
+      ],
+    });
+    const p = play(s);
+    expect(compareCore(s, p.observations)).toEqual([]);
+    expect(p.trace!.events.map((e) => [e.event, e.advance, e.reason])).toEqual([
+      ['advanced', 'w', undefined], ['advanced', 'w2', undefined], ['refused', 'bad', 'unsupported-version'], ['refused', 'neg', undefined]]);
+  });
+
+  test('a restore names an advance; checks report a wrong expectation', () => {
+    const s = scenario({
+      id: 'A03', world,
+      timeline: [
+        { at: 0, apply: 'Ward' },
+        { at: 1, save: 'mid' },
+        { at: 1, advance: 'mid', by: 5, as: 'late' },
+        { at: 1, restore: 'late' },
+      ],
+      expect: [
+        { check: 'state', at: 1, current: { Health: 100 } },
+        { check: 'saved', save: 'late', copies: true, last_handles: { effect: null }, capture_timestamp: 3 },
+        { check: 'missed', as: 'late', list: [{ effect: 'Ward', apply: null, first_at: 0, period: 0, count: 1, on_application: false }] },
+      ],
+    });
+    expect(compareCore(s, play(s).observations)).toEqual([
+      'expect[1] saved: copies: expected true, got false',
+      'expect[1] saved: capture_timestamp: expected 3, got null',
+      'expect[1] saved: last_handles.effect: expected null, got 1',
+      'expect[2] missed: list: expected [{"effect":"Ward","apply":null,"first_at":0,"period":0,"count":1,"on_application":false}], got []',
+    ]);
+  });
+
+  test('an advance of an unknown name, or a check of no advance, is scenario-invalid', () => {
+    const a = scenario({ id: 'A04', world, timeline: [{ at: 0, advance: 'nope', by: 1, as: 'x' }], expect: [{ check: 'advance', as: 'x', outcome: 'advanced' }] });
+    expect(() => play(a)).toThrow(ScenarioError);
+    const b = scenario({ id: 'A05', world, timeline: [{ at: 0, save: 'mid' }], expect: [{ check: 'missed', as: 'mid', list: [] }] });
+    expect(() => play(b)).toThrow(ScenarioError);
+  });
+});

@@ -1,6 +1,6 @@
 // Comparing observations with core expectations, after the run (conformance/core/README.md,
 // "Tolerance"). Mirrors the spec's scripts/run_core_conformance.py.
-import { checkSnapshot, type AttributeSetLayout } from '../persistence.ts';
+import { checkSnapshot, isWaiting, type AttributeSetLayout } from '../persistence.ts';
 import type { CoreExpectation, CoreObservation, CoreScenario } from './types.ts';
 
 /** The corpus's own tolerance, and the floor of any other. */
@@ -33,7 +33,8 @@ const intEqual = (actual: unknown, expected: number) =>
 export function expectedValue(exp: CoreExpectation): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   const e = exp as unknown as Record<string, unknown>;
-  for (const k of ['current', 'base', 'tags', 'all_tags', 'count', 'outcome', 'reason', 'sequence', 'affordable', 'active', 'removed', 'effects', 'grants'])
+  for (const k of ['current', 'base', 'tags', 'all_tags', 'count', 'outcome', 'reason', 'sequence', 'affordable', 'active', 'removed', 'effects', 'grants',
+    'issues_grant_handles', 'list', 'copies', 'activation_order', 'capture_timestamp', 'last_handles'])
     if (e[k] !== undefined) out[k] = e[k];
   return out;
 }
@@ -123,6 +124,22 @@ export function judgeCoreExpectation(exp: CoreExpectation, obs: unknown, tol: To
       exact('outcome', exp.outcome, obs.outcome);
       exact('reason', seen(exp.reason), seen(obs.reason));
       break;
+    case 'advance':
+      exact('outcome', exp.outcome, obs.outcome);
+      exact('reason', seen(exp.reason), seen(obs.reason));
+      if (exp.issues_grant_handles !== undefined) exact('issues_grant_handles', exp.issues_grant_handles, obs.issues_grant_handles);
+      break;
+    case 'missed': {
+      // In order; `first_at` and `period` within the tolerance, the rest exactly (README, "missed").
+      const got = obs.list;
+      const ok = Array.isArray(got) && got.length === exp.list.length && exp.list.every((w, i) => {
+        const g: unknown = got[i];
+        return isObj(g) && g.effect === w.effect && g.apply === w.apply && numbersEqual(g.first_at, w.first_at, tol) &&
+          numbersEqual(g.period, w.period, tol) && intEqual(g.count, w.count) && g.on_application === w.on_application;
+      });
+      if (!ok) diff('list', exp.list, got);
+      break;
+    }
   }
   return { diffs, problems };
 }
@@ -167,6 +184,29 @@ function judgeSaved(exp: Extract<CoreExpectation, { check: 'saved' }>, doc: unkn
       const wanted = [...x.attributes].sort();
       if (held.length !== wanted.length || held.some((n, k) => n !== wanted[k])) diff(`document.AttributeSets.${x.name}`, wanted, held);
     });
+  }
+  // What an advance changes (§14.5).
+  if (exp.copies !== undefined) {
+    const copies = doc.AttributeSets.some((set) => set.Attributes.some((a) => a.CurrentValue !== undefined));
+    if (copies !== exp.copies) diff('copies', exp.copies, copies);
+  }
+  if (exp.activation_order !== undefined) {
+    const running = doc.ActiveEffects.filter((r) => !isWaiting(r));
+    const ok = exp.activation_order ? running.every((r) => r.ActivationOrder !== undefined) : running.every((r) => r.ActivationOrder === undefined);
+    if (!ok) diff('activation_order', exp.activation_order, running.map((r) => r.ActivationOrder ?? null));
+  }
+  if (exp.capture_timestamp !== undefined) {
+    const got = doc.CaptureTimestamp ?? null;
+    if (exp.capture_timestamp === null ? got !== null : !numbersEqual(got, exp.capture_timestamp, tol)) diff('capture_timestamp', exp.capture_timestamp, got);
+  }
+  if (exp.last_handles !== undefined) {
+    for (const [key, field] of [['effect', 'LastEffectHandle'], ['grant', 'LastGrantHandle']] as const) {
+      const want = exp.last_handles[key];
+      if (want === undefined) continue;
+      const raw = doc[field];
+      const got = raw === undefined ? null : Number(raw);
+      if (want === null ? got !== null : !intEqual(got, want)) diff(`last_handles.${key}`, want, got);
+    }
   }
   if (exp.base) {
     const bases = new Map(doc.AttributeSets.flatMap((set) => set.Attributes.map((a) => [a.Name, a.BaseValue] as const)));

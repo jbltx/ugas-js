@@ -74,6 +74,8 @@ function coreObservations(s: CoreScenario): CoreObservation[] {
       case 'load': return { outcome: e.outcome, ...(e.reason && { reason: e.reason }) };
       case 'grants': return { grants: clone(e.grants) };
       case 'ungrant': return { removed: e.removed };
+      case 'advance': return { outcome: e.outcome, ...(e.reason && { reason: e.reason }), ...(e.issues_grant_handles !== undefined && { issues_grant_handles: e.issues_grant_handles }) };
+      case 'missed': return { list: clone(e.list) };
     }
   });
 }
