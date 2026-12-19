@@ -432,8 +432,8 @@ describe('PredictionClient: cancellation and replay checks', () => {
 });
 
 
-// The decision for §13.8.5 / §12.4 (not yet on spec main): after a quiet rollback and replay, the
-// looping cues follow the net result per controller and cue tag.
+// §13.8.5 and §12.4: after a quiet rollback and replay, the looping cues follow the net result per
+// controller and cue tag.
 describe('PredictionClient: looping cues follow the net result of a rollback', () => {
   const cues = (group: ControllerGroup) => group.drainCues().map((c) => `${c.cue.cue}:${c.cue.type}`);
 

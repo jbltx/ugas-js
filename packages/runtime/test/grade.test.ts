@@ -255,6 +255,37 @@ describe('inline and multi-controller scenarios', () => {
   });
 });
 
+describe('levels, curves and scenes', () => {
+  test.each(core.filter((s) => s.series === 'M').map((s) => [s.id] as const))('%s (world.curves, a timeline level) grades and passes', (id) => {
+    const r = gradeScenarioDir(join(tmp, 'none'), byId(id));
+    expect(r.error).toBeUndefined();
+    expect(r.status).toBe('graded');
+    expect(r.pass).toBe(true);
+  });
+
+  test.each(['E19', 'E23', 'E36'])('scene scenario %s grades and passes', (id) => {
+    const s = byId(id);
+    const r = gradeScenarioDir(s.pack ? packDir(s.pack.name) : join(tmp, 'none'), s);
+    expect(r.error).toBeUndefined();
+    expect(r.status).toBe('graded');
+    expect(r.pass).toBe(true);
+  });
+
+  test('a refused scene grades as loaded: false', () => {
+    const r = gradeScenarioDir(join(tmp, 'none'), byId('E22'));
+    expect(r.status).toBe('graded');
+    expect(r.observations).toEqual([{ loaded: false }]);
+    expect(r.pass).toBe(true);
+  });
+
+  test('a save scenario (series S, §14) is unsupported', () => {
+    const r = gradeScenarioDir(join(tmp, 'none'), byId('S01'));
+    expect(r.status).toBe('unsupported');
+    expect(r.error).toMatchObject({ stage: 'scenario', code: 'not-implemented' });
+    expect(r.error!.message).toMatch(/§14/);
+  });
+});
+
 test('runtimeInfo names the runtime and the spec it runs with', () => {
   const spec = JSON.parse(readFileSync(fileUrl('package.json'), 'utf8')) as { version: string };
   // The package version moves at every release, so it is read, not written here.

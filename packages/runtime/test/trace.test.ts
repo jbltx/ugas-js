@@ -1,16 +1,13 @@
 // The run trace of the grading API (the spec's conformance/core, "Run traces").
-import { readdirSync, readFileSync } from 'node:fs';
 import { Ajv } from 'ajv';
 import { describe, expect, test } from 'vitest';
 import { loadPack } from '../conformance/pack.ts';
 import { loadCore, loadEngine } from '../conformance/run.ts';
 import { gradeScenario } from '../src/index.ts';
 import { runCoreScenario } from '../conformance/adapter.ts';
-import { playCoreScenario, type RunTrace } from '../src/scenario/driver.ts';
 import type { Game } from '../src/game.ts';
 import type { CoreScenario } from '../src/scenario/types.ts';
-// A copy from spec main until the next @ugas/spec release ships it (see fixtures/README.md).
-import schema from './fixtures/trace.schema.json' with { type: 'json' };
+import schema from '@ugas/spec/conformance/core/trace.schema.json' with { type: 'json' };
 
 const validate = new Ajv({ strict: false, allErrors: true }).compile(schema);
 const all = [...loadCore(), ...loadEngine()];
@@ -18,19 +15,6 @@ const byId = (id: string): CoreScenario => {
   const s = all.find((x) => x.id.startsWith(id));
   if (!s) throw new Error(`no scenario ${id}`);
   return structuredClone(s);
-};
-// Copies of spec main's scenarios (fixtures/README.md).
-const copies = new URL('./fixtures/spec-main/', import.meta.url);
-const copy = (id: string): CoreScenario => {
-  const f = readdirSync(copies).find((x) => x.startsWith(`${id}-`));
-  if (!f) throw new Error(`no copy ${id}`);
-  return JSON.parse(readFileSync(new URL(f, copies), 'utf8')) as CoreScenario;
-};
-// The pinned scenario schema does not know scenes yet, so a scene copy is played by the driver.
-const playTrace = (s: CoreScenario): RunTrace => {
-  const p = playCoreScenario(s, { trace: true });
-  if (typeof p === 'symbol') throw new Error('unsupported');
-  return p.trace!;
 };
 const gameOf = (s: CoreScenario): Game => (s.pack ? loadPack(s.pack.name) : ({ byType: {} } as unknown as Game));
 const grade = (s: CoreScenario, options: { step?: number; trace?: boolean } = {}) => gradeScenario(gameOf(s), s, options);
@@ -46,11 +30,16 @@ describe('run trace', () => {
   });
 
   test('every scenario that runs gives a valid trace', () => {
+    let graded = 0;
     for (const s of all) {
       const r = grade(structuredClone(s), { trace: true });
-      if (r.status !== 'graded') continue;
+      if (r.status !== 'graded') { expect(s.series, `${s.id}: ${JSON.stringify(r.error)}`).toBe('S'); continue; }
+      graded++;
+      // A scenario of a refused scene has no trace (conformance/core/README.md, "Scenes").
+      if (s.expect.some((e) => e.check === 'scene')) { expect(r).not.toHaveProperty('trace'); continue; }
       expect(validate(r.trace), `${s.id}: ${JSON.stringify(validate.errors)}`).toBe(true);
     }
+    expect(graded).toBe(107 + 36); // every core scenario but series S (saves), and every engine scenario
   });
 
   test('absent without the option', () => {
@@ -102,7 +91,7 @@ describe('run trace', () => {
   });
 
   test.each(['E04', 'E09'])('%s: every anchored controller has a position in every state, without a scene', (id) => {
-    const s = id === 'E04' ? byId(id) : copy(id);
+    const s = byId(id);
     const t = grade(s, { trace: true }).trace!;
     expect(validate(t), JSON.stringify(validate.errors)).toBe(true);
     const anchored = (s.pack!.controllers! as unknown as { id: string; position?: number[] }[]).filter((c) => c.position);
@@ -121,7 +110,7 @@ describe('run trace', () => {
   });
 
   test('E23: entered is the first event that lists the region, left the first that does not', () => {
-    const t = playTrace(copy('E23'));
+    const t = grade(byId('E23'), { trace: true }).trace!;
     const walker = t.events.map((e, i) => ({ e, i, regions: e.states!.walker!.regions })).filter(({ e }) => e.controller === 'walker');
     const entered = walker.find(({ e }) => e.event === 'entered')!;
     const left = walker.find(({ e }) => e.event === 'left')!;
@@ -137,15 +126,15 @@ describe('run trace', () => {
   });
 
   test('a scene check observes loaded true for a scene that loads, false for a refused one', () => {
-    const refused = copy('E22');
+    const refused = byId('E22');
     expect(runCoreScenario(refused, Infinity)).toEqual([{ loaded: false }]);
-    const loads = copy('E19');
+    const loads = byId('E19');
     loads.expect = [{ check: 'scene', loaded: true }];
     expect(runCoreScenario(loads, Infinity)).toEqual([{ loaded: true }]);
   });
 
   test('E19: a scene with one placement uses the several-controllers form', () => {
-    const t = playTrace(copy('E19'));
+    const t = grade(byId('E19'), { trace: true }).trace!;
     expect(validate(t), JSON.stringify(validate.errors)).toBe(true);
     expect(t).not.toHaveProperty('initial');
     expect(Object.keys(t.initial_states!)).toHaveLength(1);

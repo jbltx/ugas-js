@@ -73,7 +73,7 @@ export function packController(s: CoreScenario, game: Game, spec: PackSpec = s.p
 
   const used = new Set<string>();
   if (startupEffects)
-    for (const entry of (config.ActiveEffects ?? []) as Entity[]) {
+    for (const entry of (config.StartupEffects ?? []) as Entity[]) {
       if (typeof entry?.EffectClass !== 'string')
         throw new UgasError('data-refused', `${where}: startup effect entry ${JSON.stringify(entry)} names no EffectClass`);
       used.add(entry.EffectClass);

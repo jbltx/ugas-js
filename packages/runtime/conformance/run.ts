@@ -30,8 +30,8 @@ export interface Report {
 }
 /**
  * The scenarios expected to pass, per corpus. `superseded`: pinned scenarios that spec main has
- * since edited; each is expected to fail in its pinned form (its edited form is played from
- * test/fixtures/spec-main by its own test). Remove an entry at the pin bump that ships the edit.
+ * since edited; each is expected to fail in its pinned form, and its edited form is played by a
+ * test of its own until the pin ships it. Remove an entry at the pin bump that ships the edit.
  */
 export interface Baseline { core: string[]; behavior: string[]; engine: string[]; superseded?: { id: string; reason: string }[] }
 
@@ -67,7 +67,7 @@ function judge<C extends { id: string }, O>(
 }
 
 export function runAll(adapter: ConformanceAdapter = defaultAdapter): Report {
-  const schema = files({ kind: 'conformance' }).map((r) => {
+  const schema = files({ kind: 'conformance' }).filter((r) => !r.path.endsWith('/expected.json')).map((r) => {
     const shouldPass = r.path.startsWith('conformance/valid/');
     const entity = parse(readFileSync(fileUrl(r.path), 'utf8'), { version: '1.1' });
     return { path: r.path, shouldPass, ok: validateEntity(entity) === shouldPass };

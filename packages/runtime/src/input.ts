@@ -908,10 +908,9 @@ export class InputRouter {
     return { applied: true, changed: changed.map((c) => this.ref(c.s, c.slot)), conflicts: conflicts.map((c) => this.ref(c.s, c.slot)) };
   }
 
-  /** Plans §11.8 `ResetToDefaults` for `player`: its remaps in `set` are dropped, in every platform's mapping. Throws on an unknown set. */
+  /** Plans §11.8 `ResetToDefaults` for `player`: its remaps in `set` are dropped, in every platform's mapping. An unknown set changes nothing. */
   planReset(set: string, player = 0): void {
     checkPlayer(player, 'resetBindings');
-    if (!this.sets.some((s) => s.name === set)) throw new Error(`resetBindings: unknown Action Set "${set}"`);
     const st = this.state(player);
     st.latest = new Map([...st.latest].filter(([k]) => this.slotOf.get(k)!.s.set !== set));
     st.inert = new Map([...st.inert].filter(([k]) => this.slotOf.get(k)!.s.set !== set));

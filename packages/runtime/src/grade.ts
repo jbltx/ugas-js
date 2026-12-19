@@ -52,7 +52,11 @@ export interface GradeResult {
   pass: boolean;
   observations: object[] | null;
   checks: GradeCheck[];
-  /** Provisional: replaced by `trace` once the spec releases the run trace. */
+  /**
+   * @deprecated Use `trace`, the spec's run trace. Kept unchanged for results saved in this shape.
+   * Every controller's state at each instant the scenario visits (also at every event's instant
+   * with `options.trace`).
+   */
   states: { at: number; controllers: Record<string, ControllerState> }[];
   /**
    * Grants the runtime refused while creating the scenario's controllers (§4.3), in controller then
@@ -60,11 +64,15 @@ export interface GradeResult {
    * Always present, empty when none.
    */
   refusedGrants: RefusedGrantRecord[];
-  /** Provisional: replaced by `trace` once the spec releases the run trace. */
+  /**
+   * @deprecated Use `trace`, the spec's run trace. Kept unchanged for results saved in this shape.
+   * Every controller's effect events, in processing order.
+   */
   events: { at: number; controller: string; effect: string; event: string }[];
   /**
-   * The run trace (the spec's conformance/core/trace.schema.json): every event in processing order,
-   * each with the complete state after it. Only with `options.trace` and a run that was executed.
+   * The run trace (`@ugas/spec/conformance/core/trace.schema.json`): every event in processing
+   * order, each with the complete state after it. Only with `options.trace` and a run that was
+   * executed, and none for a scene the runtime refused.
    */
   trace?: RunTrace;
   replay: {

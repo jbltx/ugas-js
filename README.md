@@ -18,7 +18,7 @@ UGAS describes attributes, gameplay tags, effects, abilities, input and spatial 
 - **Headless runtime.** `@ugas/runtime` is pure TypeScript with no three.js and no React. It runs in Node and in the browser.
 - **Data-only games.** A game is UGAS YAML under `games/<name>/entities/`. There is no code per game.
 - **Deterministic playtests.** Scripts of inputs and observations run the same way for people and for automated agents, headless or in the browser.
-- **Conformance.** It passes all 91 core and all 7 engine scenarios of the spec's corpora, and the full schema corpus.
+- **Conformance.** It passes every core scenario of the spec's corpora but saves (107 of 145), all 36 engine scenarios, all 106 behaviour fixtures, and the full schema corpus.
 - **Grading API.** It grades UGAS data written by someone else against a scenario, with a replayable, byte-stable result.
 - **Fixed viewer.** `@ugas/viewer` (three.js, react-three-fiber, Rapier) only reads the runtime's state and writes through two seams: anchors and raw input.
 
@@ -103,7 +103,7 @@ Add `&paused=1` to step physics only from `window.ugas.advance()`. See [docs/con
 A game is a folder under `games/` with UGAS entity files in `entities/`. The viewer and runtime supply the rest by convention: a capsule per placement, physics, a mover driven by the `Move` action, and input routed to abilities by `InputID`. Validate the data with `pnpm -s validate games/<name>` and check its behaviour with a playtest script. This is the duel's only ability:
 
 ```yaml
-$schema: https://ugas.jbltx.com/v1.0.0-draft.17/schemas/gameplay_ability.json
+$schema: https://ugas.jbltx.com/v1.0.0-draft.20/schemas/gameplay_ability.json
 Name: StrikeAbility
 Cost: StrikeManaCost
 Cooldown: StrikeCooldown
@@ -122,14 +122,14 @@ The formats are in the [UGAS spec](https://ugas.jbltx.com). What the engine adds
 
 ## Conformance
 
-`pnpm -s conformance` runs the corpora shipped in `@ugas/spec` 1.0.0-draft.17:
+`pnpm -s conformance` runs the corpora shipped in `@ugas/spec` 1.0.0-draft.20:
 
 | Corpus | Result |
 | --- | --- |
-| Schema | 16/16 valid accepted, 50/50 invalid rejected |
-| Core | 91 of 91 pass |
-| Engine | 7 of 7 pass |
-| Behaviour | 88 of 90 pass on the pinned corpus (the random generator, asynchronous activation and the owning client's prediction); the other two, `N3` and `N5`, were edited on spec main by [jbltx/ugas#202](https://github.com/jbltx/ugas/pull/202) and pass in their new form; 106 of 106 pass on spec main |
+| Schema | 22/22 valid accepted, 97/97 invalid rejected |
+| Core | 107 of 145 pass; the 38 of series S (saves, §14) are not supported yet |
+| Engine | 36 of 36 pass |
+| Behaviour | 106 of 106 pass (the random generator, asynchronous activation and the owning client's prediction) |
 
 Prediction covers the owning client of one controller; the authority side, the wire format and persistence are not implemented. See [docs/conformance.md](docs/conformance.md).
 
@@ -151,7 +151,7 @@ Prediction covers the owning client of one controller; the authority side, the w
 - [Grading API](docs/grading.md): options, result shape and determinism of grading.
 - [Replay](docs/replay.md): stepping through a saved grade result in the viewer.
 - [Runtime notes](docs/runtime-notes.md): what the runtime refuses, its choices and known limits.
-- [Spec status](docs/spec-status.md): the pinned spec version and the unreleased spec changes followed.
+- [Spec status](docs/spec-status.md): the pinned spec version, what the runtime follows and what it does not implement yet.
 - [Releasing](RELEASING.md): how versions are published.
 
 ## Contributing
