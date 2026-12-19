@@ -23,6 +23,10 @@
 // - `predictable: false`: a request with no seed. `local_failure`: the last node also applies an
 //   effect the runtime refuses (`data-refused`); `late_nonpredictable`: one it does not implement
 //   (an `Executions` field, `not-implemented`); the client unwinds the request on either.
+// - `tick_draws`: Regen is applied with an effect stream, the stream of (`tick_seed`, Sub 0)
+//   (`ApplyOptions.stream`), and each of its executions draws `tick_draws` raw words from it in
+//   the controller's `onExecution`. `period.stream` is that instance's stream in a checkpoint; a
+//   `state` without it gives the instance none, so its executions draw nothing (§13.8.6).
 // - An authoritative `state` becomes a ControllerCheckpoint; the observed state is read back from
 //   `captureState()`.
 import { errorCode, type RuntimeErrorCode } from '../src/errors.ts';
@@ -30,6 +34,7 @@ import { activationOwnedTagsEffect } from '../src/gc/abilities.ts';
 import type { ControllerCheckpoint, EffectInstanceState } from '../src/gc/checkpoint.ts';
 import { ControllerGroup, GameplayController } from '../src/gc/controller.ts';
 import { PredictionClient, type ActivationRequest } from '../src/gc/prediction.ts';
+import { DeterministicRng, RNG_PROFILE } from '../src/gc/rng.ts';
 import type { Json } from '../src/scenario/types.ts';
 import type { BehaviorFixture, BehaviorObservation } from './adapter.ts';
 
@@ -59,6 +64,7 @@ export function runPredictionFixture(f: BehaviorFixture): BehaviorObservation[] 
   const init = (f.initial ?? {}) as Obj;
   const period = (init.period_ms as number | undefined) ?? 0;
   const tick = (init.tick_mana as number | undefined) ?? 0;
+  const tickDraws = (init.tick_draws as number | undefined) ?? 0;
   const effects = new Map<string, unknown>([
     ['Hit', { Name: 'Hit', DurationPolicy: 'Instant', Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -1 }] }],
     ['HitAuthorityOnly', { Name: 'HitAuthorityOnly', DurationPolicy: 'Instant', EffectTags: ['Gameplay.Effect.AuthoritativeOnly'], Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -1 }] }],
@@ -122,11 +128,12 @@ export function runPredictionFixture(f: BehaviorFixture): BehaviorObservation[] 
     group,
     attributes: [{ Name: 'Mana', BaseValue: (init.mana as number | undefined) ?? 100 }],
     resolveEffect: (n) => effects.get(n), resolveAbility: (n) => abilities.get(n),
+    onExecution: (x) => { for (let i = 0; i < tickDraws; i++) x.rng.next(); },
   });
   const enemy = new GameplayController({ group, attributes: [{ Name: 'Health', BaseValue: 100 }] });
   const handles = new Map<string, number>();
   for (const name of abilities.keys()) handles.set(name, gc.grantAbility(name)!);
-  if (period) gc.applyEffect('Regen');
+  if (period) gc.applyEffect('Regen', tickDraws ? { stream: new DeterministicRng((init.tick_seed as string | undefined) ?? '42', 0) } : {});
   const pristine = gc.captureState();
   const limit = (k: string) => (init[k] === undefined ? {} : { [k.replace(/_(\w)/g, (_, c: string) => c.toUpperCase())]: init[k] as number });
   const draws = new Map<string, number>(); // label -> raw words its node draws when applied
@@ -156,7 +163,11 @@ export function runPredictionFixture(f: BehaviorFixture): BehaviorObservation[] 
     };
     if (period) {
       const p = state.period as Obj;
-      inst('Regen', { start: -((p.count as number) * period + (p.elapsed as number)), ticks: p.count as number, modifiers: [{ attribute: 'Mana', operation: 'Add', magnitude: tick }] });
+      const stream = p.stream as Obj | undefined;
+      inst('Regen', {
+        start: -((p.count as number) * period + (p.elapsed as number)), ticks: p.count as number, modifiers: [{ attribute: 'Mana', operation: 'Add', magnitude: tick }],
+        ...(stream && { stream: { profile: RNG_PROFILE, state: stream.state as string, increment: stream.increment as string, draws: stream.draws as number } }),
+      });
     }
     for (const label of state.cooldowns as string[])
       inst(effects.has(cooldownTag(label)) ? cooldownTag(label) : marker(cooldownTag(label), [cooldownTag(label)]));
@@ -188,7 +199,10 @@ export function runPredictionFixture(f: BehaviorFixture): BehaviorObservation[] 
       cooldowns: cooldowns.map((e) => label(name(e))),
       tags: owned.map((e) => label(grantedTag(e))),
       effects: active.filter((e) => !cooldowns.includes(e) && !owned.includes(e) && e !== regen).map(name),
-      ...(period && regen ? { period: { elapsed: cp.time - regen.start - regen.ticks * period, count: regen.ticks } } : {}),
+      ...(period && regen ? { period: {
+        elapsed: cp.time - regen.start - regen.ticks * period, count: regen.ticks,
+        ...(regen.stream && { stream: { state: regen.stream.state, increment: regen.stream.increment, draws: regen.stream.draws } }),
+      } } : {}),
     };
   };
 

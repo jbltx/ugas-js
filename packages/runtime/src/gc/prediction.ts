@@ -15,11 +15,18 @@
 // watermark has passed its Base and an installed checkpoint no longer holds the attempt active, or
 // on reconnect. A node's attempt ID is `predictedAttemptId(base, sub)`.
 //
-// Random draws (§9.5, §9.5.1): each applied node owns the stream of (the request's `seed`, its
-// Sub), started again each time the node is applied (its first prediction and every replay), so a
-// replay draws the same words. `onApply` hands the host the node and its stream; `stream` finds it
-// later. A stream lives only with the speculation that applied it: an unwound prediction, a
-// rollback, an incorporated Base and a discard drop it. A cancelled node keeps its stream.
+// Random streams (§9.5 rule 3, §9.5.1, §13.8.6): a stream has one holder and is part of its state.
+// Each applied node's attempt holds its activation stream, the stream of (the request's `seed`,
+// its Sub), given at Commit and started again each time the node is applied (its first prediction
+// and every replay), so a replay run from the start draws the same words. The attempt keeps it in
+// the controller's checkpoints while it is active; an effect instance keeps its effect stream the
+// same way (`ApplyOptions.stream`, `ControllerOptions.onExecution`). Installing an update's State
+// installs the positions it carries, on the attempts and instances it lists: a stream State leaves
+// out is not on the client, and its holder runs no calculation. `onApply` hands the host the node
+// and its activation stream; `stream` finds it later. The client also keeps the stream of each node
+// it applied in the current speculation, so an attempt that already ended (cancelled, or with no
+// waiting task) still shows it; an unwound prediction, a rollback, an incorporated Base and a
+// discard drop that copy. The client holds no controller stream: nothing it predicts draws one.
 //
 // Cues (§13.8.5): the first prediction and the first cancellation emit cues; a replay, an installed
 // checkpoint and a re-applied cancellation emit none of their own. After each, the looping cues
@@ -97,17 +104,20 @@ export interface PredictionOptions {
   resolveTarget?: (id: string) => GameplayController | undefined;
   /**
    * Called each time a node is applied while predicting: on its first prediction and on every
-   * replay (`replay` true), after its activation. `node.rng` is the node's stream (§9.5.1), made on
-   * first read from the request's `seed` and the node's `sub`; every application starts it again.
-   * Draws belong to the speculation: nothing here may leave the client (no cue, no message).
+   * replay (`replay` true), after its activation. `node.rng` is the node's ACTIVATION stream
+   * (§9.5 rule 3): the stream of the request's `seed` and the node's `sub`, started again at every
+   * application and held by the node's attempt while it is active. It is not an effect stream:
+   * a calculation draws from the stream of the instance it belongs to, whose seed the applier takes
+   * from this one, `node.rng.deriveSeed()` (two raw words, §9.5.1) for each effect in the order it
+   * applies them; `node.rng.derive()` is that seed's stream (Sub 0), to pass as
+   * `ApplyOptions.stream`. Draws belong to the speculation: nothing here may leave the client (no
+   * cue, no message). After an update, an unwind or a discard, read `client.stream` again: a restore rebuilds it.
    */
   onApply?: (node: AppliedNode) => void;
 }
 
 /** A node as `onApply` sees it. */
 export interface AppliedNode { base: number; sub: number; attemptId: string; replay: boolean; readonly rng: DeterministicRng }
-
-interface Stream { seed: string; sub: number; rng?: DeterministicRng }
 
 interface Since { ms: number; frame: number }
 type Action =
@@ -152,8 +162,8 @@ export class PredictionClient {
   private readonly cancelled = new Set<string>();
   private current = '';
   private readonly onApply: ((node: AppliedNode) => void) | undefined;
-  /** The stream of each applied node of the current speculation, by attempt ID. */
-  private readonly streams = new Map<string, Stream>();
+  /** The activation stream of each node applied in the current speculation, by attempt ID. */
+  private readonly streams = new Map<string, DeterministicRng>();
 
   constructor(gc: GameplayController, o: PredictionOptions) {
     const group = gc.group;
@@ -194,13 +204,14 @@ export class PredictionClient {
   }
 
   /**
-   * The stream of node `sub` of request `base` in the current speculation, made on first read;
-   * undefined when the node is not applied (not predicted, unwound, rolled back or incorporated).
+   * The activation stream of node `sub` of request `base` (§9.5 rule 3): the one its active attempt
+   * holds, else the one the client gave it in the current speculation. Undefined when neither has
+   * one: the node was not predicted, was unwound or rolled back, or was incorporated by an update
+   * whose State does not carry its stream.
    */
   stream(base: number, sub: number): DeterministicRng | undefined {
-    const s = this.streams.get(predictedAttemptId(base, sub));
-    if (s && !s.rng) s.rng = new DeterministicRng(s.seed, s.sub);
-    return s?.rng;
+    const id = predictedAttemptId(base, sub);
+    return this.gc.attemptStream(id) ?? this.streams.get(id);
   }
 
   /**
@@ -253,6 +264,11 @@ export class PredictionClient {
       // Data the runtime refuses partway: the request is unwound to the state before its root.
       const mutated = this.gc.events.length !== logged;
       this.gc.restoreState(before, { keepOrder: true });
+      // The restore rebuilt the streams of the attempts still active: the client's copies follow.
+      for (const id of this.streams.keys()) {
+        const held = this.gc.attemptStream(id);
+        if (held) this.streams.set(id, held);
+      }
       // Nor any cue: the state they describe is gone (§13.8.5).
       this.gc.group.unwindCues(cues);
       this.overlayLabels = overlays;
@@ -312,23 +328,21 @@ export class PredictionClient {
     for (const node of req.nodes) {
       if (allowed && !allowed.includes(node.sub)) continue;
       let ok = node.parent === null || applied.includes(node.parent);
+      // Started again on every application (§9.5.1): a replay draws the same words.
+      const rng = new DeterministicRng(req.seed!, node.sub);
       if (ok) {
         const handle = this.gc.grantedAbilities().find((g) => g.ability === node.ability)?.handle ?? null;
         this.current = predictedAttemptId(req.base, node.sub);
-        ok = this.gc.tryActivateAbility(handle, node.target == null ? undefined : this.resolveTarget(node.target), { attemptId: this.current }).activated;
+        ok = this.gc.tryActivateAbility(handle, node.target == null ? undefined : this.resolveTarget(node.target), { attemptId: this.current, stream: rng }).activated;
       }
       if (!ok) {
         this.events.push({ type: 'ineligible', base: req.base, sub: node.sub });
         continue;
       }
       applied.push(node.sub);
-      // Started again on every application (§9.5.1): a replay draws the same words.
       const id = predictedAttemptId(req.base, node.sub);
-      this.streams.set(id, { seed: req.seed!, sub: node.sub });
-      if (this.onApply) {
-        const stream = () => this.stream(req.base, node.sub)!;
-        this.onApply({ base: req.base, sub: node.sub, attemptId: id, replay, get rng() { return stream(); } });
-      }
+      this.streams.set(id, rng);
+      this.onApply?.({ base: req.base, sub: node.sub, attemptId: id, replay, rng });
     }
     // A cancelled request is ended again once all its nodes are replayed, in Sub order (§8.8.5).
     if (replay) for (const node of req.nodes) if (this.cancelled.has(predictedAttemptId(req.base, node.sub))) this.gc.cancelAttempt(predictedAttemptId(req.base, node.sub));
