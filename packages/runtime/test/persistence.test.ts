@@ -466,7 +466,8 @@ describe('a world save (§14.6)', () => {
     expect(s).toMatchObject({ Version: 1, Scene: 'Arena', Time: 0.25, Extensions: { '@ugas/runtime': { Tick: 1 } } });
     expect(s.Instances.map((i: Save) => i.InstanceId)).toEqual(['player-1', 'goblin-1', 'goblin-2']);
     expect(s.Instances[0]).toMatchObject({ Position: [0, 0, 10], Rotation: [0, 0, 0, 1] });
-    expect('Position' in s.Instances[1]).toBe(false);
+    // A placement the host never moved has its Position as its anchor (§18.2 rule 2), and the save holds it.
+    expect(s.Instances[1]).toMatchObject({ Position: [5, 0, 3], Rotation: [0, 0, 0, 1] });
     for (const i of s.Instances) expect(i.Snapshot.OwnerActorID).toBe(i.InstanceId);
     // Membership is in the snapshot, with the instances the region applied; GrantedTags is generated, not saved.
     const lava = s.Instances[0].Snapshot.ActiveEffects;
