@@ -104,7 +104,8 @@ export type CoreExpectation =
   | { check: 'state'; controller?: string; at?: number; after?: string; before?: string;
       current?: Record<string, number>; base?: Record<string, number>;
       tags?: Record<string, number>; all_tags?: Record<string, number> }
-  | { check: 'executions'; controller?: string; effect: string; count: number; until?: number }
+  /** `report: true` in place of `count`: the count is observed and asserted by nothing here (the advance pass). */
+  | { check: 'executions'; controller?: string; effect: string; count?: number; until?: number; report?: true }
   | { check: 'application'; id: string; outcome: Outcome }
   | { check: 'events'; controller?: string; effect: string; sequence: { event: string; at: number }[] }
   | { check: 'affordable'; controller?: string; at: number; cost: string; affordable: boolean }
@@ -122,7 +123,9 @@ export type CoreExpectation =
       /** What an advance changes (§14.5): any `CurrentValue` copy present, `ActivationOrder` on every running record (`false`: none), the `CaptureTimestamp` (null: none), the last handles written. */
       copies?: boolean; activation_order?: boolean; capture_timestamp?: number | null;
       /** The `LastEffectHandle` / `LastGrantHandle` written, as numbers; null: absent; a key left out asserts nothing. */
-      last_handles?: { effect?: number | null; grant?: number | null } }
+      last_handles?: { effect?: number | null; grant?: number | null };
+      /** The document is observed and checked as any saved document; it asserts no key (the advance pass). */
+      report?: true }
   /** Every grant of the controller in grant order (§8.1), at one moment. */
   | { check: 'grants'; controller?: string; at?: number; after?: string; before?: string; grants: ObservedGrant[] }
   /** What an `ungrant` entry's `RemoveAbility` call returned (§4.5, §9.8 rule 5). */
@@ -132,7 +135,8 @@ export type CoreExpectation =
   /** What an `advance` entry did (§14.5): `reason` when the document check refused it. */
   | { check: 'advance'; as: string; outcome: AdvanceOutcome; reason?: LoadRefusalReason; issues_grant_handles?: boolean }
   /** The `MissedExecutions` list an advance returned, in order. */
-  | { check: 'missed'; as: string; list: MissedEntry[] };
+  /** `report: true` in place of `list`: each entry needs only its `effect` and a positive `count` (the advance pass). */
+  | { check: 'missed'; as: string; list?: MissedEntry[]; report?: true };
 
 export type AdvanceOutcome = 'advanced' | 'refused';
 

@@ -4,6 +4,8 @@
 // small and inline.
 import { describe, expect, test } from 'vitest';
 import { compareCore } from '../src/scenario/compare.ts';
+import { gradeScenario } from '../src/index.ts';
+import type { Game } from '../src/game.ts';
 import { playCoreScenario, type Play } from '../src/scenario/driver.ts';
 import { ScenarioError, type CoreScenario } from '../src/scenario/types.ts';
 
@@ -131,5 +133,51 @@ describe('scenario advance entry', () => {
     expect(() => play(a)).toThrow(ScenarioError);
     const b = scenario({ id: 'A05', world, timeline: [{ at: 0, save: 'mid' }], expect: [{ check: 'missed', as: 'mid', list: [] }] });
     expect(() => play(b)).toThrow(ScenarioError);
+  });
+
+  // The advance pass (README on the spec PR, "The advance pass", "report"): a reported check asserts no value.
+  const pass = (extra: unknown[] = []) => scenario({
+    id: 'A06', world,
+    timeline: [
+      { at: 0, apply: 'Burn', id: 'advance-pass-apply-0' },
+      { at: 0, save: 'advance-pass-0' },
+      { at: 3, save: 'advance-pass-1' },
+      { at: 3, advance: 'advance-pass-0', by: 3, as: 'advance-pass-1-advanced' },
+    ],
+    expect: [
+      { check: 'saved', save: 'advance-pass-1', report: true },
+      { check: 'saved', save: 'advance-pass-1-advanced', report: true },
+      { check: 'advance', as: 'advance-pass-1-advanced', outcome: 'advanced' },
+      { check: 'missed', as: 'advance-pass-1-advanced', report: true },
+      { check: 'executions', effect: 'Burn', until: 0, report: true },
+      { check: 'executions', effect: 'Burn', until: 3, report: true },
+      ...extra,
+    ],
+  });
+
+  test('a reported executions, saved or missed check is observed as usual and asserts no value', () => {
+    const p = play(pass());
+    expect(compareCore(pass(), p.observations)).toEqual([]);
+    expect(p.observations[3]).toEqual({ list: [expect.objectContaining({ effect: 'Burn', apply: 'advance-pass-apply-0', count: 3 })] });
+    expect(p.observations[5]!.count! - p.observations[4]!.count!).toBe(3);
+    expect(p.observations[1]).toHaveProperty('document.ActiveEffects');
+  });
+
+  test('a reported list still needs an effect and a positive count per entry, and a reported document is still checked', () => {
+    const s = pass();
+    const obs: unknown[] = [...play(s).observations];
+    obs[1] = { document: { Version: 1 } };
+    obs[3] = { list: [{ effect: 'Burn', count: 0 }] };
+    obs[4] = { count: 1.5 };
+    const problems = compareCore(s, obs as Play["observations"]);
+    expect(problems.some((x) => x.startsWith('expect[1] saved: document'))).toBe(true);
+    expect(problems).toContain('expect[3] missed: list: expected "entries with an effect and a positive count", got [{"effect":"Burn","count":0}]');
+    expect(problems).toContain('expect[4] executions: count: expected "an integer", got 1.5');
+  });
+
+  test('gradeScenario keeps the pinned format: `report` is not in it yet, so a scenario of the pass is scenario-invalid', () => {
+    const r = gradeScenario({} as Game, pass());
+    expect(r.status).toBe('error');
+    expect(r.error?.code).toBe('scenario-invalid');
   });
 });
