@@ -8,7 +8,7 @@ import type { ActivationResult, AbilityHandle, GrantedAbility } from '../gc/abil
 import type { AttributeDefinition } from '../gc/attributes.ts';
 import { activationOwnedTagsEffect } from '../gc/abilities.ts';
 import {
-  ControllerGroup, GameplayController, OWNED_TAGS_EFFECT, sameInstant, type ApplyResult, type Vec3,
+  ControllerGroup, GameplayController, OWNED_TAGS_EFFECT, sameInstant, type ApplyResult, type AreaTarget, type Vec3,
 } from '../gc/controller.ts';
 import { tagAndParents } from '../gc/tags.ts';
 import type { ExecutionCalculation } from '../gc/executions.ts';
@@ -763,7 +763,9 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
   const after = new Map<number, Moment>();
   const atState = new Map<number, Moment>();
   const affordable = new Map<number, boolean>();
-  const results = new Map<number, ApplyResult>();
+  // Each effect entry's result: an area application (§17.3) is `applied` with its targets when made,
+  // `rejected` with none when not; any other application is its own result, with no targets.
+  const results = new Map<number, ApplyResult & { targets?: readonly AreaTarget[] }>();
   const activations = new Map<number, ActivationResult>();
   const active = new Map<number, boolean>();
   /** What each `ungrant` entry's `RemoveAbility` returned, by timeline position. */
@@ -1027,8 +1029,11 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
       } else {
         const target = gcOf(e.target);
         const pos = target.events.length;
-        results.set(i, target.applyEffect(e.apply!, { source: e.source === undefined ? target : gcOf(e.source),
-          ...(e.level !== undefined && { level: e.level }), ...(e.origin !== undefined && { worldOrigin: e.origin }) }));
+        const applied = target.applyAny(e.apply!, { source: e.source === undefined ? target : gcOf(e.source),
+          ...(e.level !== undefined && { level: e.level }), ...(e.origin !== undefined && { worldOrigin: e.origin }) });
+        results.set(i, !('area' in applied) ? applied.one
+          : applied.area.made ? { outcome: 'applied', handle: null, targets: applied.area.targets }
+          : { outcome: 'rejected', handle: null, targets: [] });
         const r = results.get(i)!;
         if (r.targets !== undefined && r.outcome === 'rejected') callEvents.push({ gc: target, pos, at: t, effect: e.apply! });
       }
@@ -1187,14 +1192,15 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
       case 'application': {
         const r = results.get(indexOf(e.id));
         if (!r) throw new Error(`${s.id}: timeline entry ${JSON.stringify(e.id)} was never applied`);
-        // An area application (§17.3) the runtime reports `applied` once its query ran: `made`, with
+        // An area application (§17.3) made (kept as `applied` above): `made`, with
         // each target's controller and outcome in order. A failed one is `rejected` with no targets.
-        if (r.targets === undefined || r.outcome === 'rejected') return { outcome: r.outcome };
+        // An ordinary application or a target's own is never `area`.
+        if (r.targets === undefined || r.outcome === 'rejected') return { outcome: r.outcome as Exclude<typeof r.outcome, 'area'> };
         return { outcome: 'made', targets: r.targets.map((x) => {
           // A target shown as another controller's prediction overlay (§13.8.4) has no outcome of
           // its own; the format has no prediction, so a scenario cannot reach one.
           if (!x.result) throw new Error(`${s.id}: timeline entry ${JSON.stringify(e.id)} has a target shown as a prediction overlay`);
-          return { controller: idOf.get(x.target)!, outcome: x.result.outcome };
+          return { controller: idOf.get(x.target)!, outcome: x.result.outcome as Exclude<typeof x.result.outcome, 'area'> };
         }) };
       }
       case 'events':

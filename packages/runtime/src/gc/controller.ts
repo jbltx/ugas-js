@@ -29,7 +29,10 @@ export function sameInstant(a: number, b: number): boolean {
 }
 
 export type EffectEventKind = 'applied' | 'executed' | 'expired' | 'removed' | 'merged' | 'queued' | 'rejected';
-export type Outcome = 'applied' | 'merged' | 'queued' | 'rejected';
+export type Outcome =
+  | 'applied' | 'merged' | 'queued' | 'rejected'
+  /** An area application (§17.3): it has no handle and no outcome of its own; `applyEffectInArea` gives its result. */
+  | 'area';
 /** Refers to one instance: running, waiting in a queue, or ended. */
 export type EffectHandle = number;
 
@@ -78,20 +81,25 @@ export interface ApplyResult {
   /**
    * The started, queued or merged-into instance, or the handle an Instant application took (it
    * names no instance). Null for a rejected application, which takes no number, and for an area
-   * application, whose targets take their own.
+   * application (`area`), whose targets take their own.
    */
   handle: EffectHandle | null;
-  /**
-   * Only for an effect with an `Area` (§17.3): the targets its query returned, in the order the
-   * effect was applied to them, each with the result of its own ordinary application. `result` is
-   * null for a target another controller's prediction shows as an overlay instead (§13.8.4).
-   * Empty when the area application failed or its query found nobody.
-   */
-  targets?: readonly AreaTarget[];
 }
 
-/** One target of an area application (§17.3). */
-export interface AreaTarget { target: GameplayController; result: ApplyResult | null }
+/**
+ * The result of `applyEffectInArea` (§17.3, §4 `AreaApplicationResult`). `made` is false when the
+ * area application was not made: it changed nothing, and `targets` is empty. Otherwise `targets`
+ * are the targets its query returned, in the order the effect was applied to them; empty when the
+ * query found nobody.
+ */
+export interface AreaResult { made: boolean; targets: readonly AreaTarget[] }
+
+/**
+ * One target of an area application (§17.3). `handle` is the handle its application returned, null
+ * for one that failed. `result` is that application's own result, null for a target another
+ * controller's prediction shows as an overlay instead (§13.8.4), whose `handle` is then null too.
+ */
+export interface AreaTarget { target: GameplayController; handle: EffectHandle | null; result: ApplyResult | null }
 
 export interface ApplyOptions {
   /**
@@ -1189,19 +1197,50 @@ export class GameplayController {
   /**
    * Applies an effect to this controller, by registered `Name` or as a definition, at the current
    * time (§9.1, §9.6). `options.source` is the instigator; without it the effect is self-applied.
+   * An effect with an `Area` makes the area application (§17.3) and returns `{ outcome: 'area',
+   * handle: null }`, made or not: `applyEffectInArea` gives its result.
    */
   applyEffect(effect: string | EffectDefinition, options: ApplyOptions = {}): ApplyResult {
+    const r = this.applyAny(effect, options);
+    return 'area' in r ? { outcome: 'area', handle: null } : r.one;
+  }
+
+  /**
+   * `ApplyGameplayEffectInArea` (§4, §17.3): the same application as `applyEffect`, with the area
+   * application's result. An effect with no `Area` makes one ordinary application to this
+   * controller: `made` with this one target and the handle its application returned (null when it
+   * failed), or not made, with no target, when §9.1 makes no application (this controller no
+   * longer exists, the instigator no longer exists or is on another clock).
+   */
+  applyEffectInArea(effect: string | EffectDefinition, options: ApplyOptions = {}): AreaResult {
+    const r = this.applyAny(effect, options);
+    if ('area' in r) return r.area;
+    if (!r.made) return { made: false, targets: [] };
+    return { made: true, targets: [{ target: this, handle: r.one.handle, result: r.one }] };
+  }
+
+  /**
+   * @internal The one implementation of `applyEffect` and `applyEffectInArea`: an area application,
+   * or one ordinary application and whether §9.1 made it.
+   */
+  applyAny(effect: string | EffectDefinition, options: ApplyOptions): { area: AreaResult } | { one: ApplyResult; made: boolean } {
     return this.group.operate(() => this.applyNow(effect, options));
   }
 
-  private applyNow(effect: string | EffectDefinition, options: ApplyOptions): ApplyResult {
+  private applyNow(effect: string | EffectDefinition, options: ApplyOptions): { area: AreaResult } | { one: ApplyResult; made: boolean } {
+    const notMade = { one: { outcome: 'rejected' as const, handle: null }, made: false };
     // An area application made to a GC whose cleanup has begun is not an application to it: it is
     // a query at its anchor, made while the GC has one (§4.3, until step 5; §17.3). Any other
-    // application to it fails (§4.3).
-    if (this.lifecycle === 'destroyed') return { outcome: 'rejected', handle: null };
+    // application to it is not made (§4.3). A name not resolved yet is not resolved for a GC gone.
+    if (this.lifecycle === 'destroyed' && typeof effect === 'string' && !this.registry.has(effect)) return notMade;
     const def = this.definition(effect);
-    if (def.area) return this.applyArea(def, def.area, options);
-    return this.destroyed ? { outcome: 'rejected', handle: null } : this.applyOne(def, options);
+    if (def.area) return { area: this.lifecycle === 'destroyed' ? { made: false, targets: [] } : this.applyArea(def, def.area, options) };
+    if (this.destroyed) return notMade;
+    const instigator = options.source === undefined ? this : options.source;
+    // §9.1: an instigator that no longer exists, or on another clock, makes no application.
+    const made = !(instigator && instigator !== this &&
+      (instigator.lifecycle === 'severed' || instigator.lifecycle === 'destroyed' || !sameInstant(instigator.now, this.now)));
+    return { one: this.applyOne(def, options), made };
   }
 
   /**
@@ -1209,8 +1248,8 @@ export class GameplayController {
    * target in order. The area application itself takes no handle, draws no seed and logs no event:
    * each target's application does (§9.1, §9.5 rule 3).
    */
-  private applyArea(def: EffectDefinition, area: NonNullable<EffectDefinition['area']>, options: ApplyOptions): ApplyResult {
-    const failed: ApplyResult = { outcome: 'rejected', handle: null, targets: [] };
+  private applyArea(def: EffectDefinition, area: NonNullable<EffectDefinition['area']>, options: ApplyOptions): AreaResult {
+    const failed: AreaResult = { made: false, targets: [] };
     const instigator = options.source === undefined ? this : options.source;
     // An area application needs an instigator: its filter and a Cone's direction are relative to
     // it (§17.3 rules 3 and 4). A scene whose region names an effect with an `Area` is not loaded
@@ -1250,8 +1289,9 @@ export class GameplayController {
       ? overlapCone(instigator, origin, forwardOf(instigator.orientation), radius, area.halfAngleDeg!, filter)
       : overlapSphere(instigator, origin, radius, filter);
     // Rule 6: each target's application is an ordinary one. Spec gap: its instigator is the
-    // area application's instigator. Spec gap: the area application reports `applied` once its
-    // query ran, whatever each target's result, and logs no event of its own, failed or empty.
+    // area application's instigator; its WorldOrigin is the origin of the area application, also
+    // when that came from an anchor. The area application is made once its query ran, whatever
+    // each target's result, and logs no event of its own, made or not.
     const targets: AreaTarget[] = [];
     const stream = options.activation?.stream;
     for (const t of hits) {
@@ -1263,12 +1303,13 @@ export class GameplayController {
         if (def.executions && stream) stream.deriveSeed();
         if (instigator.refuseNonPredictable(def, options.activation?.attempt)) break;
         instigator.speculation.overlay(options.activation?.attempt ?? -1, t, def);
-        targets.push({ target: t, result: null });
+        targets.push({ target: t, handle: null, result: null });
         continue;
       }
-      targets.push({ target: t, result: t.group.operate(() => t.applyOne(def, { ...options, source: instigator })) });
+      const result = t.group.operate(() => t.applyOne(def, { ...options, source: instigator, worldOrigin: origin }));
+      targets.push({ target: t, handle: result.handle, result });
     }
-    return { outcome: 'applied', handle: null, targets };
+    return { made: true, targets };
   }
 
   /**
