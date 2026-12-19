@@ -259,10 +259,29 @@ export class ControllerGroup {
     return t;
   }
 
-  /** The controller's identifier in this group: its creation index; -1 for a non-member. */
+  /**
+   * The number this group gave the controller when it was created, -1 for a non-member. Numbers
+   * are never used again in the group: a checkpoint names another controller by it (§13.8.3), so a
+   * reference still means that controller once others were destroyed, and means a controller that
+   * no longer exists once it was (§4.2 "Identity"). It is a name of this runtime, not an order:
+   * the order of the members is `controllers`, their creation order (§17.2).
+   */
   idOf(gc: GameplayController): number {
-    return this.members.indexOf(gc);
+    return this.members.includes(gc) ? this.numbers.get(gc) ?? -1 : -1;
   }
+
+  /**
+   * @internal What a controller number of a checkpoint names: the member that has it; `gone` for a
+   * number this group gave to a controller that is no longer a member (destroyed, or replaced by a
+   * world load); undefined for a number it never gave.
+   */
+  memberNumbered(n: number): GameplayController | 'gone' | undefined {
+    if (!Number.isInteger(n) || n < 0 || n >= this.nextNumber) return undefined;
+    return this.members.find((m) => this.numbers.get(m) === n) ?? 'gone';
+  }
+
+  private nextNumber = 0;
+  private readonly numbers = new WeakMap<GameplayController, number>();
 
   /** The relation of `other` to `self`: `Allied` for the controller itself, else the team model's answer. */
   relation(self: GameplayController, other: GameplayController): Relation {
@@ -295,6 +314,13 @@ export class ControllerGroup {
   /** @internal Called by the controller constructor. */
   join(gc: GameplayController): void {
     this.members.push(gc);
+    if (!this.numbers.has(gc)) this.numbers.set(gc, this.nextNumber++);
+  }
+
+  /** @internal A destroyed controller leaves the group (§4.3); the others keep their creation order. */
+  leave(gc: GameplayController): void {
+    const i = this.members.indexOf(gc);
+    if (i >= 0) this.members.splice(i, 1);
   }
 
   /**
@@ -317,13 +343,39 @@ export class ControllerGroup {
     return this.open > 0;
   }
 
-  /** @internal Runs `fn` as one operation (see `operationOpen`). */
+  /**
+   * @internal Runs `fn` as one operation (see `operationOpen`). When the outermost open operation
+   * completes, the destructions requested inside it are carried out, in the order they were
+   * requested, before anything else happens (§4.3).
+   */
   operate<T>(fn: () => T): T {
     this.open++;
     try {
       return fn();
     } finally {
       this.open--;
+      if (this.open === 0) this.carryOutDestructions();
+    }
+  }
+
+  /** Destructions requested while an operation was open, waiting for it to complete (§4.3). */
+  private readonly doomed: (() => void)[] = [];
+  private carrying = false;
+
+  /** @internal A destruction (§4.3): carried out now when no operation is open, else when the outermost one completes. */
+  requestDestruction(cleanup: () => void): void {
+    this.doomed.push(cleanup);
+    if (this.open === 0) this.carryOutDestructions();
+  }
+
+  private carryOutDestructions(): void {
+    if (this.carrying) return;
+    this.carrying = true;
+    try {
+      // A cleanup that requests another destruction queues it behind itself.
+      for (let next = this.doomed.shift(); next; next = this.doomed.shift()) next();
+    } finally {
+      this.carrying = false;
     }
   }
 
@@ -493,7 +545,9 @@ export class GameplayController {
   private readonly anchorSource: Vec3 | (() => Vec3 | null | undefined) | undefined;
   /** The curves a magnitude of an effect on this controller reads (§9.4.2). */
   private readonly curves: CurveTable;
-  private readonly onExecution: ControllerOptions['onExecution'];
+  private onExecution: ControllerOptions['onExecution'];
+  /** `cleaning`: steps 1 and 2 of the cleanup; `severed`: after the cut of step 2 (§4.3). */
+  private lifecycle: 'alive' | 'requested' | 'cleaning' | 'severed' | 'destroyed' = 'alive';
 
   constructor(options: ControllerOptions) {
     if (options.team !== undefined && (typeof options.team !== 'string' || !options.team))
@@ -530,9 +584,100 @@ export class GameplayController {
     this.group.observer?.created(this);
   }
 
+  // ------------------------------------------------------------ lifecycle
+  /**
+   * Whether the controller no longer exists (§4.3): true from the start of its destruction cleanup.
+   * A destruction requested inside an operation leaves it false until it is carried out.
+   */
+  get destroyed(): boolean {
+    return this.lifecycle === 'cleaning' || this.lifecycle === 'severed' || this.lifecycle === 'destroyed';
+  }
+
+  /**
+   * @internal Called at step 5 of the cleanup (§4.3), when the controller leaves its world: the
+   * world takes its instance out and releases the player that controlled it (§11.9).
+   */
+  onLeave?: () => void;
+
+  /**
+   * Destroys the controller (§4.3 "Destruction Cleanup"). Requested while an operation is open (a
+   * task, an end handler, an execution callback, an observer), it is carried out when the outermost
+   * open operation completes, before the next event of the instant; until then the controller is
+   * unchanged. Requested between operations, it is carried out now. A second request, or one for a
+   * controller whose destruction is requested or under way, does nothing.
+   *
+   * From the start of the cleanup the controller accepts nothing: an application to it is rejected,
+   * a grant returns null, an activation fails, and no task selects it. Then, in order:
+   * 1. every active attempt is cancelled and every pending one retired, in attempt order (start
+   *    order, §8.6, §8.8.1); cleanup tasks and end handlers run;
+   * 2. every reference another member holds to it ends: an instance it instigated has no instigator,
+   *    a live `Source` magnitude keeps the value it reads now, and a supplied target that is this
+   *    controller is not selected (§9.4.2, §9.9, §10.8);
+   * 3. every effect instance on it is removed, as instances removed together (§9.6): the waiting ones,
+   *    then the running ones in activation order, generated ones included, each with its events and cues;
+   * 4. the grants that remain are removed, in grant order;
+   * 5. it leaves its group (and its world, through `onLeave`); held inputs and the execution
+   *    callback are dropped.
+   *
+   * Afterwards each call answers as on a controller that holds nothing; none throws. An application
+   * to it or with it as the source returns the rejected result, `grantAbility` returns null, and a
+   * restore into it is refused (`unknown-reference`). Deciding when to destroy is the title's (§8.6
+   * case 4): nothing calls this by itself.
+   */
+  destroy(): void {
+    if (this.lifecycle !== 'alive') return;
+    this.lifecycle = 'requested';
+    this.group.requestDestruction(() => this.cleanup());
+  }
+
+  private cleanup(): void {
+    this.lifecycle = 'cleaning';
+    this.group.operate(() => {
+      // 1.
+      this.abilities.retireAll();
+      // 2. One cut, after the cancel and before this controller's own effects go (§9.4.2).
+      // It reaches every holder, in its group or outside it.
+      const self = new Set<GameplayController>([this]);
+      for (const m of new Set([...this.group.controllers, ...this.outsideHolders])) if (m !== this) m.detachFrom(self);
+      this.outsideHolders.clear();
+      // From here no application names it as instigator: such a reference would never be cut.
+      this.lifecycle = 'severed';
+      // 3.
+      for (let left = this.live(); left.length; left = this.live()) this.removeTogether(left);
+      // 4.
+      this.abilities.revokeAll();
+      // 5.
+      this.group.leave(this);
+      this.abilities.clearSubscriptions();
+      this.onExecution = undefined;
+      this.lifecycle = 'destroyed';
+    });
+    // Its world lets go of it once the operation is closed, so the world's listeners can capture.
+    this.onLeave?.();
+  }
+
+  /**
+   * The controllers of other groups this one is linked from: an instance it instigated, a live
+   * magnitude that reads it, an attempt it is the supplied target of. A host moves such controllers
+   * together (`advanceAllUntil`), so they share a clock; its destruction reaches them too (§4.3 step 2).
+   */
+  private readonly outsideHolders = new Set<GameplayController>();
+
+  /** @internal `holder` may now hold a reference to this controller. */
+  heldBy(holder: GameplayController): void {
+    if (holder.group !== this.group) this.outsideHolders.add(holder);
+  }
+
+  /** The instances that run or wait. */
+  private live(): Instance[] {
+    return [...this.instances.values()].filter((i) => i.state !== 'ended');
+  }
+
   // ------------------------------------------------------------------ space
   /** The spatial anchor position now (§17.1), or undefined for a non-spatial controller. */
   get anchor(): Vec3 | undefined {
+    // A controller that no longer exists has no anchor (§4.3, §17.2): no query finds it, and it is out of any range.
+    if (this.destroyed) return undefined;
     const a = typeof this.anchorSource === 'function' ? this.anchorSource() : this.anchorSource;
     return a ?? undefined;
   }
@@ -651,8 +796,10 @@ export class GameplayController {
    */
   captureState(): ControllerCheckpoint {
     const members = this.group.controllers;
+    // Another controller is named by the number the group gave it (`ControllerGroup.idOf`), never
+    // by its position in creation order (§13.8.3): the number still means it once others are gone.
     const id = (gc: GameplayController | undefined, what: string): number => {
-      const i = gc ? members.indexOf(gc) : -1;
+      const i = gc ? this.group.idOf(gc) : -1;
       if (i < 0) throw new UgasError('checkpoint-unresolved', `captureState: ${what} reads a controller outside the group`);
       return i;
     };
@@ -662,12 +809,14 @@ export class GameplayController {
       ...(i.duration !== undefined && { duration: i.duration }), ...(i.expireAt !== undefined && { expireAt: i.expireAt }),
       order: i.order,
       // An instigator outside the group is gone: the instance has none (§12.4).
-      ...(i.source && { source: members.includes(i.source) ? members.indexOf(i.source) : null }),
+      ...(i.source && { source: members.includes(i.source) ? this.group.idOf(i.source) : null }),
       ...(i.ability !== undefined && { ability: i.ability }),
       modifiers: i.modifiers.map((m) => ({
         attribute: m.attribute, operation: m.operation, magnitude: m.magnitude,
         ...(m.channel !== undefined && { channel: m.channel }),
         ...(m.from && { from: id(members.find((c) => c.attributes === m.from), `effect ${JSON.stringify(i.def.name)}`) }),
+        // The value it reads now, kept when the controller it reads no longer exists at the restore (§13.8.3).
+        ...(m.from && m.from !== this.attributes && typeof m.magnitude !== 'number' && { read: m.from.current(m.magnitude.backingAttribute) }),
         ...(m.captured !== undefined && { captured: m.captured }),
         ...(m.last !== undefined && { last: m.last }),
       })),
@@ -696,11 +845,16 @@ export class GameplayController {
    * that is not a member, an effect, ability or attribute this controller does not know.
    */
   restoreState(cp: ControllerCheckpoint, options: RestoreOptions = {}): void {
+    // A destroyed controller is not restored into (§14.4, §14.4.1): the restore is refused.
+    if (this.lifecycle !== 'alive' && this.lifecycle !== 'requested')
+      throw new UgasError('unknown-reference', 'restoreState: the controller no longer exists (§4.3)');
     const fail = (why: string, cause?: unknown): never => {
       throw new UgasError('checkpoint-unresolved', `restoreState: ${why}`, { cause });
     };
-    const members = this.group.controllers;
-    const member = (i: number): GameplayController => members[i] ?? fail(`controller ${i} is not a member of the group`);
+    // A controller number names a member, or a controller that no longer exists (destroyed or
+    // replaced by a world load since): the restore does not bring it back (§13.8.3, §4.2).
+    const numbered = (i: number): GameplayController | 'gone' => this.group.memberNumbered(i) ?? fail(`controller ${i} was never a member of the group`);
+    const member = (i: number): GameplayController | null => { const m = numbered(i); return m === 'gone' ? null : m; };
     for (const n of this.attributes.names)
       if (typeof cp.attributes[n] !== 'number') fail(`the checkpoint has no Base Value for ${JSON.stringify(n)}`);
     const effect = (e: string | EffectDefinition): EffectDefinition => {
@@ -713,8 +867,15 @@ export class GameplayController {
     const restored = cp.effects.map((e): Instance => {
       const def = effect(e.effect);
       const modifiers = e.modifiers.map((m): BoundModifier => {
-        const { from, ...rest } = m;
-        const reads = from === undefined ? this.attributes : member(from).attributes;
+        const { from, read, ...rest } = m;
+        const by = from === undefined ? this : member(from);
+        if (!by) {
+          // The controller it reads no longer exists: it keeps the value the checkpoint holds (§9.9).
+          if (typeof m.magnitude === 'number' || read === undefined) return fail(`effect ${JSON.stringify(def.name)} reads controller ${from}, which no longer exists, and holds no value for it`);
+          if (!this.attributes.has(m.attribute)) fail(`effect ${JSON.stringify(def.name)} modifies unknown attribute ${JSON.stringify(m.attribute)}`);
+          return { ...rest, magnitude: evaluateAttributeBased(m.magnitude, read), last: read };
+        }
+        const reads = by.attributes;
         if (!this.attributes.has(m.attribute)) fail(`effect ${JSON.stringify(def.name)} modifies unknown attribute ${JSON.stringify(m.attribute)}`);
         if (typeof m.magnitude !== 'number' && !reads.has(m.magnitude.backingAttribute))
           fail(`effect ${JSON.stringify(def.name)} reads unknown attribute ${JSON.stringify(m.magnitude.backingAttribute)}`);
@@ -745,7 +906,7 @@ export class GameplayController {
     });
     for (const a of cp.abilities.active) {
       if (!grants.has(a.grant)) fail(`attempt ${a.id} names unknown grant ${a.grant}`);
-      if (a.target !== undefined) member(a.target);
+      if (a.target != null) numbered(a.target);
       try { if (a.stream) DeterministicRng.fromState(a.stream); } catch (x) { fail(`attempt ${a.id}: ${(x as Error).message}`, x); }
     }
 
@@ -790,9 +951,17 @@ export class GameplayController {
   }
 
   private applyNow(effect: string | EffectDefinition, options: ApplyOptions): ApplyResult {
+    // An application is made to a controller that exists (§9.1, §4.3): to one that no longer does,
+    // none is made. It takes no handle, draws nothing and logs nothing: the controller changes no more.
+    if (this.destroyed) return { outcome: 'rejected', handle: null };
     const def = this.definition(effect);
     const now = this.now;
     const instigator = options.source === undefined ? this : options.source;
+    // ... in the name of an instigator that exists (§9.1): otherwise it fails and changes nothing.
+    // While its attempts are cancelled (step 1) a GC being destroyed still instigates: what its
+    // cleanup tasks and end handlers apply to others is cut with the rest at step 2.
+    if (instigator && instigator !== this && (instigator.lifecycle === 'severed' || instigator.lifecycle === 'destroyed')) return this.reject(def, now);
+    instigator?.heldBy(this);
     const source = instigator ?? this;
     const level = levelOf(options.level);
     if (this.speculation && def.authoritativeOnly) return this.reject(def, now);
@@ -890,9 +1059,11 @@ export class GameplayController {
    * @internal A world load replaced the controllers of `gone` (§14.6 "Load"): an instance they
    * instigated has an instigator that no longer exists (§9.9), and a live `Source` magnitude that
    * reads one of them keeps the value it reads now (§9.4.2), as after a load whose instigator is gone.
-   * Emits nothing; no value changes.
+   * An active attempt that targets one of them keeps a target that is not selected (§10 rule 1).
+   * Also used when a controller is destroyed (§4.3). Emits nothing; no value changes.
    */
   detachFrom(gone: ReadonlySet<GameplayController>): void {
+    this.abilities.forgetTargets(gone);
     const goneAttributes = new Map([...gone].map((gc) => [gc.attributes, gc]));
     for (const inst of [...this.active, ...[...this.queues.values()].flat()]) {
       if (inst.source && gone.has(inst.source)) inst.source = null;
@@ -932,12 +1103,28 @@ export class GameplayController {
 
   /**
    * Removes every active and queued instance of the effect, whoever applied it (§10.8
-   * `RemoveEffectFromOwner`), in the order they were applied. Returns how many were removed.
+   * `RemoveEffectFromOwner`), as instances removed together (§9.6): the waiting ones first, in the
+   * order they were applied, then the running ones in the order they became active. No waiting
+   * instance starts. Returns how many were removed.
    */
   removeEffectsNamed(effect: string): number {
-    const handles = [...this.instances.values()].filter((i) => i.def.name === effect && i.state !== 'ended').map((i) => i.handle);
-    this.group.operate(() => { for (const h of handles) this.removeNow(h); });
-    return handles.length;
+    const named = [...this.instances.values()].filter((i) => i.def.name === effect && i.state !== 'ended');
+    this.group.operate(() => this.removeTogether(named));
+    return named.length;
+  }
+
+  /**
+   * Instances removed together (§9.6): the waiting ones first, in the order they were applied, then
+   * the running ones in the order they became active. With the waiting ones gone first, removing a
+   * running `RunInSequence` instance finds its queue empty, so no successor starts. Each removal is
+   * otherwise an ordinary one (§9.8 rule 4).
+   */
+  private removeTogether(list: readonly Instance[]): void {
+    // `instances` is kept in application order (insertion; a restore inserts by handle).
+    const applied = [...this.instances.values()];
+    const waiting = list.filter((i) => i.state === 'queued').sort((a, b) => applied.indexOf(a) - applied.indexOf(b));
+    const running = list.filter((i) => i.state === 'active').sort((a, b) => a.order - b.order);
+    for (const i of [...waiting, ...running]) this.removeNow(i.handle);
   }
 
   /**
@@ -983,6 +1170,8 @@ export class GameplayController {
    * `refusedGrants()`, and changes nothing else. Only a programming error throws.
    */
   grantAbility(ability: string | AbilityDefinition, options: GrantOptions = {}): AbilityHandle | null {
+    // A controller that no longer exists is granted nothing (§4.3): the invalid handle, nothing changes.
+    if (this.destroyed) return null;
     const name = typeof ability === 'string' ? ability : ability.name;
     try {
       return this.abilities.grant(typeof ability === 'string' ? this.abilityDefinition(ability) : ability, options);
@@ -1168,6 +1357,7 @@ export class GameplayController {
 
   /** Host-driven input state for `WaitInputRelease` (§10.8). Inputs start released. */
   setInputHeld(inputId: string, held: boolean): void {
+    if (this.destroyed) return;
     this.group.operate(() => this.abilities.setInputHeld(inputId, held));
   }
 

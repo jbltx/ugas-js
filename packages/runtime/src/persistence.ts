@@ -137,7 +137,6 @@ export function captureOne(gc: GameplayController, options: CaptureOptions): Cap
   const cp = gc.captureState();
   const T = cp.time;
   const layout = checkLayout(gc, options.attributeSets, unsupported);
-  const members = gc.group.controllers;
 
   // §14.2 "In-progress ability activations": the state as if every active attempt were cancelled
   // now, computed on the checkpoint copy. Each attempt leaves out its ActivationOwnedTags effect and
@@ -179,7 +178,8 @@ export function captureOne(gc: GameplayController, options: CaptureOptions): Cap
     const active = e.state === 'active';
     const record: ActiveEffectRecord = { Handle: String(e.handle), EffectClass: name, DurationPolicy: def.durationPolicy as 'HasDuration' | 'Infinite', Level: e.level };
     // §14.3.2: an instigator that exists now is named; none, or one gone, writes nothing.
-    const by = typeof e.source === 'number' ? members[e.source]! : undefined;
+    const named = typeof e.source === 'number' ? gc.group.memberNumbered(e.source) : undefined;
+    const by = named && named !== 'gone' ? named : undefined;
     if (by) record.InstigatorGC = identity(by);
     if (e.ability !== undefined) record.SourceAbility = e.ability;
     let remaining = def.durationPolicy === 'HasDuration' ? (active ? e.expireAt! - T : e.duration!) : undefined;
@@ -208,8 +208,8 @@ export function captureOne(gc: GameplayController, options: CaptureOptions): Cap
       const mag = d.magnitude;
       if (m.captured !== undefined) (captured[mag.source] ??= {})[mag.backingAttribute] = m.captured;
       else if (m.last !== undefined) last[mag.backingAttribute] = m.last;
-      else if (mag.source === 'Source' && m.from !== undefined && members[m.from] !== gc)
-        last[mag.backingAttribute] = members[m.from]!.currentValue(mag.backingAttribute);
+      else if (mag.source === 'Source' && m.from !== undefined && m.read !== undefined)
+        last[mag.backingAttribute] = m.read;
     });
     if (captured.Source || captured.Target) record.CapturedAttributes = captured;
     if (Object.keys(last).length) record.SourceLastValues = last;
@@ -780,6 +780,8 @@ export function installPlans(plans: readonly RestorePlan[], keepOrder: boolean, 
  * generated GrantedTags effect; the membership itself is the caller's (a world keeps it).
  */
 export function restoreController(gc: GameplayController, data: unknown, options: RestoreOptions): void {
+  // A destroyed controller is not restored into (§14.4, §14.4.1).
+  if (gc.destroyed) throw new InvalidSavedStateError('unknown-reference', 'load: the controller no longer exists (§4.3)');
   const plan = planRestore(gc, data, options, gc.time);
   // §14.4 "dependency-cycle": the dependencies of the world as it would be after the restore,
   // followed through every controller they reach. A new cycle passes through `gc` (only its

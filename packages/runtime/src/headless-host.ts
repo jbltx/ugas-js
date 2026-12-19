@@ -8,7 +8,7 @@ import type { World } from './world.ts';
  * are the host's, not part of a save, and stay; a held input stays off until released. Cues of the replaced world
  * not drained yet are kept for the next drain; the load itself emits none.
  */
-export function createHeadlessHost(initial: World, options?: { step?: number }): PlaytestHost & Required<Pick<PlaytestHost, 'save' | 'load'>> & { readonly world: World } {
+export function createHeadlessHost(initial: World, options?: { step?: number }): PlaytestHost & Required<Pick<PlaytestHost, 'save' | 'load' | 'destroy'>> & { readonly world: World } {
   const step = options?.step ?? 1 / 60;
   if (!(step > 0)) throw new Error(`createHeadlessHost: step must be positive, got ${step}`);
   const world = initial;
@@ -28,6 +28,9 @@ export function createHeadlessHost(initial: World, options?: { step?: number }):
       // stays off until released, §11.9).
       earlier.push(...world.drainCues());
       world.load(data);
+    },
+    destroy(id) {
+      world.destroy(id);
     },
     advance(seconds) {
       if (!(seconds >= 0)) throw new Error(`advance: seconds must be a non-negative number, got ${seconds}`);

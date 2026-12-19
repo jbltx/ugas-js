@@ -240,7 +240,8 @@ interface Wait {
 interface Attempt {
   id: AttemptId;
   grant: Grant;
-  target?: GameplayController;
+  /** The supplied target; null once it no longer exists (destroyed or replaced by a world load, §10 rule 1). */
+  target?: GameplayController | null;
   /** `TaskCursor` (§8.1). */
   cursor: number;
   state: 'active' | 'ended';
@@ -513,6 +514,8 @@ export class AbilitySystem {
   private check(grant: Grant, target?: GameplayController, current?: AsyncRequest): ActivationCheck | undefined {
     const def = grant.def;
     const gc = this.owner;
+    // From the start of its destruction cleanup the controller accepts no activation (§4.3).
+    if (gc.destroyed) return 'Granted';
     if (def.instancing === 'Single' && (this.isActive(grant.handle) || this.hasPending(grant, current))) return 'ConflictingActivation';
     if (!def.activationRequiredTags.every((t) => gc.allTagCount(t) > 0)) return 'RequiredTags';
     if (def.activationBlockedTags.some((t) => gc.allTagCount(t) > 0)) return 'BlockedTags';
@@ -522,7 +525,8 @@ export class AbilitySystem {
     const cooldown = def.cooldown === undefined ? undefined : this.cooldownDefinition(def);
     if (cooldown && cooldown.grantedTags.some((t) => gc.allTagCount(t) > 0)) return 'Cooldown';
     if (def.cost !== undefined && !gc.canAfford(def.cost, grant.level)) return 'Cost';
-    // §8.3 check 8 and §17.3: an instigator or target without an anchor is out of range.
+    // §8.3 check 8 and §17.3: an instigator or target without an anchor is out of range. A target
+    // that no longer exists has none (§10.8 rule 1).
     if (target && def.maxRange > 0 && !withinRange(gc, target, def.maxRange)) return 'Range';
     return undefined;
   }
@@ -549,7 +553,9 @@ export class AbilitySystem {
     if (cost) gc.applyEffect(cost, level);
     if (cooldown) gc.applyEffect(cooldown, level);
     const attempt: Attempt = { id, grant, cursor: 0, state: 'active', ownedTags: null };
-    if (target) attempt.target = target;
+    // A supplied target that no longer exists is made like any other, and is not selected (§10.8 rule 1).
+    if (target) attempt.target = target.destroyed ? null : target;
+    target?.heldBy(gc);
     this.active.push(attempt);
     if (def.activationOwnedTags.length)
       attempt.ownedTags = gc.applyEffect({
@@ -557,8 +563,8 @@ export class AbilitySystem {
         grantedTags: [...def.activationOwnedTags], requiredTags: [], blockedTags: [], executionPolicy: 'RunInParallel', priority: 0,
       }).handle;
     gc.group.observer?.ability(gc, { event: 'activated', ability: def.name, at: gc.time });
-    // Every active attempt of every other matching grant, in activation order (§8.4 step 4).
-    for (const other of this.active.slice())
+    // Every active attempt of every other matching grant, in attempt order (§8.4 step 4, §8.6).
+    for (const other of this.inAttemptOrder())
       if (other.grant !== grant && other.state === 'active' &&
         def.cancelAbilitiesWithTags.some((c) => other.grant.def.abilityTags.some((a) => tagMatches(a, c))))
         this.end(other, true);
@@ -692,9 +698,46 @@ export class AbilitySystem {
     if (r?.phase === 'PendingConfirmation') this.terminalize(r, 'Rejected', 'Deadline');
   }
 
-  /** `CancelAbility` (§8.6): every active attempt of the grant, in activation order. */
+  /**
+   * @internal Owner teardown (§4.3 step 1, §8.6 case 4): every active attempt is cancelled and every
+   * pending one retired (§8.8.1), in the order they were started, as when grants are removed
+   * together. The grants stay.
+   */
+  retireAll(): void {
+    const retiring: { started: number; retire: () => void }[] = [];
+    for (const a of this.active) retiring.push({ started: a.id, retire: () => { if (a.state === 'active') this.end(a, true); } });
+    for (const r of this.requests.values())
+      if (r.phase === 'PendingConfirmation')
+        retiring.push({ started: r.started, retire: () => { if (r.phase === 'PendingConfirmation') this.terminalize(r, 'Cancelled'); } });
+    for (const x of retiring.sort((p, q) => p.started - q.started)) x.retire();
+  }
+
+  /** @internal Owner teardown (§4.3 step 3): every grant that remains is revoked, held ones included. */
+  revokeAll(): void {
+    this.ungrantAll(this.inOrder().map((g) => g.handle), true);
+  }
+
+  /** @internal Owner teardown (§4.3 step 4): the held inputs the controller listens to are dropped. */
+  clearSubscriptions(): void {
+    this.heldInputs.clear();
+  }
+
+  /** @internal The controllers of `gone` no longer exist: an attempt that targets one keeps a target that is not selected (§10 rule 1). */
+  forgetTargets(gone: ReadonlySet<GameplayController>): void {
+    for (const a of this.active) if (a.target && gone.has(a.target)) a.target = null;
+  }
+
+  /** `CancelAbility` (§8.6): every active attempt of the grant, in attempt order. */
   cancel(handle: AbilityHandle): void {
-    for (const a of this.active.filter((x) => x.grant.handle === handle)) if (a.state === 'active') this.end(a, true);
+    for (const a of this.inAttemptOrder().filter((x) => x.grant.handle === handle)) if (a.state === 'active') this.end(a, true);
+  }
+
+  /**
+   * The active attempts in attempt order (§8.6): the order they were started. An attempt that
+   * committed after waiting in `PendingConfirmation` keeps the place of its start: its id is its start.
+   */
+  private inAttemptOrder(): Attempt[] {
+    return this.active.slice().sort((a, b) => a.id - b.id);
   }
 
   /** Delivers a gameplay event (§10.8 `WaitGameplayEvent`); the waits it meets complete within this call. */
@@ -771,7 +814,7 @@ export class AbilitySystem {
       active: this.active.map((a) => ({
         id: a.id, grant: a.grant.handle, cursor: a.cursor, ownedTags: a.ownedTags,
         ...(a.wait && { wait: { ...a.wait, tagAdded: [...a.wait.tagAdded], tagRemoved: [...a.wait.tagRemoved], events: [...a.wait.events], inputs: [...a.wait.inputs] } }),
-        ...(a.target && { target: ref.id(a.target) }),
+        ...(a.target !== undefined && { target: a.target === null ? null : ref.id(a.target) }),
         ...(a.request && { request: a.request.id }),
         ...(a.attemptId !== undefined && { attemptId: a.attemptId }),
         ...(a.stream && { stream: a.stream.save() }),
@@ -793,7 +836,7 @@ export class AbilitySystem {
    */
   restoreState(
     cp: ControllerCheckpoint['abilities'],
-    ref: { ability(a: string | AbilityDefinition): AbilityDefinition; member(id: number): GameplayController; holder(grant: number): GrantHolder | undefined },
+    ref: { ability(a: string | AbilityDefinition): AbilityDefinition; member(id: number): GameplayController | null; holder(grant: number): GrantHolder | undefined },
     shift: number, keepOrder: boolean,
   ): void {
     this.grants.clear();
@@ -817,7 +860,7 @@ export class AbilitySystem {
     }
     this.active = cp.active.map((x) => {
       const a: Attempt = { id: x.id, grant: this.grants.get(x.grant)!, cursor: x.cursor, state: 'active', ownedTags: x.ownedTags };
-      if (x.target !== undefined) a.target = ref.member(x.target);
+      if (x.target !== undefined) a.target = x.target === null ? null : ref.member(x.target);
       if (x.attemptId !== undefined) a.attemptId = x.attemptId;
       if (x.stream) a.stream = DeterministicRng.fromState(x.stream);
       if (x.wait) a.wait = { ...x.wait, tagAdded: [...x.wait.tagAdded], tagRemoved: [...x.wait.tagRemoved], events: [...x.wait.events], inputs: [...x.wait.inputs],
@@ -923,9 +966,11 @@ export class AbilitySystem {
         const range = task.maxRange ?? a.grant.def.maxRange;
         const inRange = (t: GameplayController) => range <= 0 || withinRange(gc, t, range);
         let target = a.target;
+        // Rule 1: a supplied target that no longer exists is not selected; the sequence continues.
+        if (target === null) return;
         if (target) {
           // Rule 1: the supplied target is the only candidate; rule 2 does not apply.
-          if (!passesFilter(gc, target, task.filter) || !inRange(target)) return;
+          if (target.destroyed || !passesFilter(gc, target, task.filter) || !inRange(target)) return;
         } else {
           // Rule 2: the first result of Nearest(ownerAnchor, 1, filter), when within range. An
           // owner without an anchor has no candidate.

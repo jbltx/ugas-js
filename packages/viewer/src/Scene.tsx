@@ -188,7 +188,10 @@ function Driver({ port, feed, bodies, paused }: { port: ViewerPort; feed: CueFee
   });
 
   useAfterPhysicsStep(() => {
+    // An instance destroyed since (§4.3) has left the snapshot: its body reports nothing.
+    const live = new Set(port.getSnapshot().instances.map((i) => i.id));
     for (const [id, b] of bodies) {
+      if (!live.has(id)) continue;
       const t = b.translation();
       const r = b.rotation();
       port.setAnchorPose(id, [t.x, t.y - CENTER, t.z], [r.x, r.y, r.z, r.w]);

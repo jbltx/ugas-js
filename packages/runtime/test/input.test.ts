@@ -1962,6 +1962,38 @@ describe('remapping (§11.8)', () => {
   }
 });
 
+describe('a destroyed GC (§4.3, §11.9)', () => {
+  test('its player is released at step 5, after its attempts are cancelled: a charged attack (WaitInputRelease) does not fire', () => {
+    const w = basic('OnPressed', { tasks: '  - Type: WaitInputRelease\n    Params: { InputID: Act }\n  - Type: ApplyEffectToOwner\n    Params: { EffectClass: Tick }\n' });
+    const p = w.controller('p');
+    w.setRawInput('Key.Space', 1);
+    w.advance(0.1);
+    expect(p.grantedAbilities()[0]!.active).toBe(true);
+    w.destroy('p');
+    // Released first, the wait would have completed and Tick been applied while p still existed.
+    expect(p.baseValue('Hits')).toBe(0);
+    expect(p.destroyed).toBe(true);
+    w.advance(0.1);
+    expect(w.getSnapshot().instances.some((i) => i.controlled)).toBe(false);
+  });
+});
+
+describe('a GC destroyed by what its own input fired (§4.3, §11.9)', () => {
+  test('the destruction is carried out after the activation; routing goes on', () => {
+    const w = basic('OnPressed');
+    const p = w.controller('p');
+    p.group.observer = { created: () => {}, effect: (gc, e) => { if (gc === p && e.event === 'applied' && e.effect === 'Tick') w.destroy('p'); }, ability: () => {} };
+    w.setRawInput('Key.Space', 1);
+    w.advance(0.1);
+    expect(p.destroyed).toBe(true);
+    expect(p.baseValue('Hits')).toBe(1);
+    w.setRawInput('Key.Space', 0);
+    w.advance(0.1);
+    expect(w.getSnapshot().instances.some((i) => i.controlled)).toBe(false);
+    expect(w.instanceIds).toEqual(['q']);
+  });
+});
+
 describe('a player changes GC (§11.9)', () => {
   const free = (trigger: string, extra: Partial<Parameters<typeof world>[0]> = {}) => basic(trigger, extra);
   const controlled = (w: World) => w.getSnapshot().instances.map((i) => i.controlled);
