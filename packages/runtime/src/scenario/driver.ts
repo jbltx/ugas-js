@@ -13,10 +13,11 @@ import {
 import { tagAndParents } from '../gc/tags.ts';
 import type { ExecutionCalculation } from '../gc/executions.ts';
 import { DeterministicRng, isValidSeed } from '../gc/rng.ts';
-import { advanceSnapshot, type MissedExecutions } from '../offline.ts';
+import { advanceSnapshot, advanceWorldSave, type MissedExecutions } from '../offline.ts';
+import type { WorldSave } from '../world-save.ts';
 import { attributeSetsOf, captureController, restoreController, type AttributeSetLayout, type GCSnapshot } from '../persistence.ts';
 import { packController, type PackSpec } from './pack.ts';
-import { ScenarioError, UNSUPPORTED, type CoreObservation, type CoreScenario, type GrantRef, type Json, type ObservedGrant } from './types.ts';
+import { ScenarioError, UNSUPPORTED, type CoreObservation, type CoreScenario, type GrantRef, type InlineConfiguration, type Json, type ObservedGrant } from './types.ts';
 
 type Position = [number, number, number];
 
@@ -111,10 +112,12 @@ const isCall = (e: CoreScenario['timeline'][number]): boolean =>
  * controller registers, each with the attributes the scenario keeps and no other. `kept` is the
  * controller's attributes; without it, the scenario's own (`world.attributes`, `pack.attributes`).
  */
-export function snapshotSets(s: CoreScenario, game?: Game, kept?: readonly string[]): AttributeSetLayout[] {
+export function snapshotSets(s: CoreScenario, game?: Game, kept?: readonly string[], id?: string): AttributeSetLayout[] {
   if (s.pack) {
     if (!game) throw new Error(`${s.id}: a pack scenario needs a game`);
-    const sets = attributeSetsOf(game, (s.pack as { controller: string }).controller);
+    // A controller of `pack.controllers` registers the sets of its own configuration.
+    const entry = id === undefined ? undefined : (s.pack.controllers as unknown as PackEntry[] | undefined)?.find((c) => c.id === id);
+    const sets = attributeSetsOf(game, entry?.controller ?? (s.pack as { controller: string }).controller);
     const keep = kept ?? (s.pack.attributes as string[] | undefined);
     return sets.map((x) => ({ name: x.name, attributes: keep ? x.attributes.filter((n) => keep.includes(n)) : [...x.attributes] }));
   }
@@ -279,21 +282,37 @@ function controllersFor(s: CoreScenario, group: ControllerGroup, game: Game | un
   return new Map(world.controllers.map((c) => [c.id, make(c.attributes, c.owned_tags, c.seed)]));
 }
 
-/** A scene scenario's scene and the game it is loaded from (engine part "Scenes, regions and movement"). */
-interface SceneSpec { game: Game; scene: Entity; curves?: readonly unknown[] }
+/**
+ * A scene scenario's scene and the game it is loaded from (engine part "Scenes, regions and
+ * movement"). `setNames`: for an inline world whose configurations register different attributes,
+ * the name each configuration's set has in the game, which a document names `attributes`.
+ */
+interface SceneSpec { game: Game; scene: Entity; curves?: readonly unknown[]; setNames?: ReadonlyMap<string, string> }
+
+/** The name of the one Attribute Set of every controller of an inline world (README, "World saves"). */
+const INLINE_SET = 'attributes';
 
 /**
  * The scene a scenario states, or undefined. An inline world's configurations and effects become
- * a game of their own (one attribute set per configuration); a pack scene is the pack's entity of
- * that `Name` or a scene written inline over the pack's entities.
+ * a game of their own; a pack scene is the pack's entity of that `Name` or a scene written inline
+ * over the pack's entities. Every configuration of an inline world registers one set, `attributes`
+ * (README, "World saves"). The game holds one set per name, so when the configurations register
+ * different attributes each has its own set in the game, and a document crossing into or out of
+ * the runtime is renamed (`worldDocument`).
  */
 function sceneOf(s: CoreScenario, game: Game | undefined): SceneSpec | undefined {
   if (s.world?.scene) {
     const w = s.world;
     const sets: Record<string, Entity> = {};
     const configs: Record<string, Entity> = {};
-    for (const c of w.configurations ?? []) {
-      const set = `${c.name} attributes`;
+    // One set in the game when every configuration declares the same attributes, values included.
+    const layout = (c: InlineConfiguration) => JSON.stringify([...(c.attributes as Entity[])].sort((x, y) => (x.Name < y.Name ? -1 : x.Name > y.Name ? 1 : 0)));
+    const all = w.configurations ?? [];
+    const shared = all.every((c) => layout(c) === layout(all[0]!));
+    const setNames = new Map<string, string>();
+    for (const c of all) {
+      const set = shared ? INLINE_SET : `${c.name} ${INLINE_SET}`;
+      if (!shared) setNames.set(c.name, set);
       sets[set] = { Name: set, Attributes: (c.attributes as Entity[]).map(({ BaseValue, ...a }) => ({ ...a, DefaultBaseValue: BaseValue })) };
       configs[c.name] = {
         Name: c.name, AttributeSets: [{ Name: set }], OwnedTags: c.owned_tags ?? [],
@@ -305,7 +324,7 @@ function sceneOf(s: CoreScenario, game: Game | undefined): SceneSpec | undefined
     return {
       game: { entities: [], byType: { attribute_set: sets, gameplay_controller: configs, gameplay_effect: effects,
         ...(inlineAbilities(s) && { gameplay_ability: abilities }) } },
-      scene: w.scene as Entity, ...(w.curves && { curves: w.curves }),
+      scene: w.scene as Entity, ...(w.curves && { curves: w.curves }), ...(setNames.size && { setNames }),
     };
   }
   const named = s.pack?.scene;
@@ -319,6 +338,31 @@ function sceneOf(s: CoreScenario, game: Game | undefined): SceneSpec | undefined
     throw new ScenarioError('scenario-invalid', `${s.id}: scene ${JSON.stringify(scene.Name)} extends another or has a disabled placement`);
   const curves = gameCurves(game);
   return { game, scene, ...(curves.length && { curves }) };
+}
+
+/**
+ * A copy of a world save with each instance's set renamed: `in` from the format's `attributes` to
+ * the configuration's set in the game, `out` back. The configuration is the placement's, or the
+ * entry's `Controller` for an instance that is no placement. A document of another shape, or a
+ * scene with one set name, is copied as it is.
+ */
+function worldDocument(spec: SceneSpec, doc: unknown, to: 'in' | 'out'): unknown {
+  const copy = JSON.parse(JSON.stringify(doc)) as unknown;
+  const names = spec.setNames;
+  const list = (copy as { Instances?: unknown } | null)?.Instances;
+  if (!names || !Array.isArray(list)) return copy;
+  const placed = new Map(((spec.scene.Placements ?? []) as Entity[]).map((p) => [p.InstanceId as string, p.Controller as string]));
+  for (const i of list as Entity[]) {
+    const config = placed.get(i?.InstanceId) ?? i?.Controller;
+    const inGame = names.get(config);
+    const sets = i?.Snapshot?.AttributeSets;
+    if (inGame === undefined || !Array.isArray(sets)) continue;
+    for (const set of sets as Entity[]) {
+      if (to === 'in' && set?.Name === INLINE_SET) set.Name = inGame;
+      else if (to === 'out' && set?.Name === inGame) set.Name = INLINE_SET;
+    }
+  }
+  return copy;
 }
 
 function controllerState(gc: GameplayController, withGrants = false): ControllerState {
@@ -360,26 +404,33 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
   const group = new ControllerGroup({ ...(curves && { curves }), calculations });
   // Only a world that can hold a grant observes grants: its trace states carry them (README, "Run traces").
   const withGrants = s.pack && options.game ? packCanGrant(s, options.game) : worldAbilities(s).length > 0;
-  const recorder = trace ? traceRecorder(group, sceneSpec, withGrants) : undefined;
+  // Scenario time never jumps (README, "World saves"): from a world restore or load at scenario time
+  // t of a document whose `Time` is T, the world's clock reads scenario time less `off` = t − T. The
+  // driver advances the group to scenario time less `off`, and adds `off` to every time the runtime
+  // stamps, when it is stamped.
+  let off = 0;
+  const recorder = trace ? traceRecorder(group, sceneSpec, withGrants, () => off) : undefined;
   const positions = new Map<string, Position>();
   let world: World | undefined;
   let gcs: Map<string, GameplayController>;
+  /** The Seed of the configuration of each instance a world load creates, by id. */
+  const createdSeeds = new Map<string, string>();
+  const seedOf = new Map((s.world?.configurations ?? []).map((c) => [c.name, c.seed]));
   if (sceneSpec) {
     // The harness owns the instants: one evaluation at load (in createWorld, §18.3 step 4), one per
     // `evaluate` entry, none else. Load does not flush the group: the t = 0 timeline comes first.
     const ids = placementIds(sceneSpec.scene);
     // Each placement gets its configuration's Seed (README, "Random streams of several controllers
-    // and of activations"); a pack scene's placements get none.
-    const seedOf = new Map((s.world?.configurations ?? []).map((c) => [c.name, c.seed]));
+    // and of activations"); a pack scene's placements get none. So does an instance a load creates
+    // from `Controller` (README, "World saves").
     const sceneSeeds = new Map(((sceneSpec.scene.Placements ?? []) as Entity[])
       .map((p) => [p.InstanceId as string, seedOf.get(p.Controller as string)] as const)
       .filter((x): x is readonly [string, string] => x[1] !== undefined));
-    // The placements' controllers by position, fixed once loaded: a destroyed one leaves the group.
-    let placed: GameplayController[] | undefined;
     try {
       world = createWorld(sceneSpec.game, undefined, {
-        scene: sceneSpec.scene, group, seeds: (id) => sceneSeeds.get(id),
-        onRegion: (r) => recorder?.region((placed ?? group.controllers)[ids.indexOf(r.instance)]!, r.event, r.region),
+        scene: sceneSpec.scene, group, seeds: (id) => sceneSeeds.get(id) ?? createdSeeds.get(id),
+        // While the scene loads, its placements are the group's members in order; then the world's.
+        onRegion: (r) => recorder?.region(world ? world.controller(r.instance) : group.controllers[ids.indexOf(r.instance)]!, r.event, r.region),
       });
     } catch (e) {
       if (refusalChecked && e instanceof SceneRefusedError)
@@ -387,7 +438,6 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
       throw e;
     }
     const w = world;
-    placed = [...group.controllers];
     gcs = new Map(w.instanceIds.map((id) => [id, w.controller(id)]));
   } else gcs = controllersFor(s, group, options.game, positions);
   const grantsOk = !sceneSpec && gcs.size === 1;
@@ -402,8 +452,22 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
     recorder?.created(gc);
   }
   options.onControllers?.(gcs);
-  const all = [...gcs.values()];
+  // A world load may give an id another GC (§4.2): every GC ever seen keeps its id, and the
+  // controllers are looked up by id, never held across a load.
   const idOf = new Map([...gcs].map(([id, gc]) => [gc, id]));
+  /** Each identity's GCs, each from the event it started at with the offset then (`events`, `executions`). */
+  const segments = new Map([...gcs].map(([id, gc]) => [id, [{ gc, from: 0, off: 0 }]]));
+  /** The offset from each position of the group's event log on. */
+  const logOffsets: { from: number; off: number }[] = [{ from: 0, off: 0 }];
+  /** Every event of an identity, across the GCs that held it, on scenario time. */
+  const eventsOf = (id: string): { at: number; event: string; effect: string }[] => {
+    const list = segments.get(id) ?? [];
+    return list.flatMap((sg, k) => {
+      const next = list.slice(k + 1).find((x) => x.gc === sg.gc);
+      return sg.gc.events.slice(sg.from, next ? next.from : undefined).map((x) => ({ at: x.at + sg.off, event: x.event, effect: x.effect }));
+    });
+  };
+  const several = !sceneSpec && gcs.size > 1;
   const gcOf = (id: string | undefined): GameplayController => {
     const gc = gcs.get(id ?? ONLY);
     if (!gc) throw new ScenarioError('scenario-missing', `${s.id}: unknown controller ${JSON.stringify(id)}`);
@@ -449,27 +513,34 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
       throw new ScenarioError('scenario-missing', `${s.id}: no ability named ${JSON.stringify(name)}`);
   };
   for (const n of worldAbilities(s)) knownAbility(n);
+  // The ids a world save written in the scenario lists: an instance that is no placement is a
+  // controller id from its load on (README, "World saves").
+  const writtenIds = new Set(sceneSpec ? s.timeline.flatMap((e) => [e.load, e.advance])
+    .flatMap((d) => (Array.isArray((d as { Instances?: unknown } | null | undefined)?.Instances) ? (d as { Instances: { InstanceId?: unknown }[] }).Instances : []))
+    .flatMap((i) => (typeof i?.InstanceId === 'string' ? [i.InstanceId] : [])) : []);
+  /** Before the run: an id the scenario may name, whose GC exists now or only once a load created it (then undefined). */
+  const named = (id: string | undefined): GameplayController | undefined => (gcs.has(id ?? ONLY) || !writtenIds.has(id!) ? gcOf(id) : undefined);
   // A destroyed controller's id stays usable afterwards, but not by a move or a trigger (README,
-  // "Destroying a controller"); a destruction needs several controllers or a scene.
-  const destroyedAt = new Map<string, number>();
+  // "Destroying a controller"), until a world restore or load gives it a GC again; a destruction
+  // needs several controllers or a scene.
+  const destroyedAt = new Map<string, number[]>();
   for (const e of s.timeline) {
     if (e.destroy === undefined) continue;
-    gcOf(e.destroy);
+    named(e.destroy);
     if (gcs.size < 2 && !sceneSpec)
       throw new ScenarioError('scenario-invalid', `${s.id}: a destroy entry needs several controllers or a scene`);
-    if (!destroyedAt.has(e.destroy)) destroyedAt.set(e.destroy, e.at);
+    destroyedAt.set(e.destroy, [...(destroyedAt.get(e.destroy) ?? []), e.at]);
   }
-  const gone = (id: string | undefined, at: number) => {
-    const d = destroyedAt.get(id ?? ONLY);
-    return d !== undefined && (at > d || sameInstant(at, d));
-  };
+  const worldLoads = sceneSpec ? s.timeline.filter((e) => e.restore !== undefined || e.load !== undefined).map((e) => e.at) : [];
+  const gone = (id: string | undefined, at: number) => (destroyedAt.get(id ?? ONLY) ?? []).some((d) =>
+    (at > d || sameInstant(at, d)) && !worldLoads.some((l) => (l > d || sameInstant(l, d)) && l < at && !sameInstant(l, at)));
   for (const e of s.timeline) {
     if (e.destroy !== undefined) continue;
     if ((e.move !== undefined && gone(e.move, e.at)) || (e.trigger !== undefined && gone(e.controller, e.at)))
       throw new ScenarioError('scenario-invalid', `${s.id}: a move or a trigger names a destroyed controller`);
-    for (const id of [e.controller, e.target, e.source]) if (id !== undefined) gcOf(id);
+    for (const id of [e.controller, e.target, e.source]) if (id !== undefined) named(id);
     if (e.trigger !== undefined) {
-      gcOf(e.controller);
+      named(e.controller);
       continue;
     }
     if (e.ungrant !== undefined) {
@@ -481,19 +552,19 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
       continue;
     }
     if (e.move !== undefined) {
-      if (gcOf(e.move).anchor === undefined)
+      if (named(e.move)?.anchor === undefined && gcs.has(e.move))
         throw new ScenarioError('scenario-invalid', `${s.id}: move names ${JSON.stringify(e.move)}, which has no position`);
     } else if (e.evaluate !== undefined) {
       if (!world) throw new ScenarioError('scenario-invalid', `${s.id}: an evaluate entry needs a scene`);
-    } else if (e.activate !== undefined) gcOf(e.controller); else if (!isCall(e)) gcOf(e.target);
+    } else if (e.activate !== undefined) named(e.controller); else if (!isCall(e)) named(e.target);
     if (e.apply !== undefined && worldEffects && !worldEffects.has(e.apply))
       throw new ScenarioError('scenario-missing', `${s.id}: no effect named ${JSON.stringify(e.apply)}`);
     if (e.activate !== undefined) knownAbility(e.activate);
     // An inline world's grants come and go with its effects: activating by name with no grant now is
     // a rejected attempt (Granted, §8.3), not a scenario error.
     if (e.activate !== undefined && e.handle === undefined && !written) {
-      const gc = gcOf(e.controller);
-      if (gc.grantedAbilities().filter((g) => g.ability === e.activate).length <= 1) grantOf(gc, e.activate);
+      const gc = named(e.controller);
+      if (gc && gc.grantedAbilities().filter((g) => g.ability === e.activate).length <= 1) grantOf(gc, e.activate);
     }
     if (e.handle !== undefined) {
       const ref = e.handle as Record<string, unknown>;
@@ -505,16 +576,29 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
     if (e.ungrant_at !== undefined && (e.grant === undefined || e.ungrant_at < e.at))
       throw new ScenarioError('scenario-invalid', `${s.id}: ungrant_at needs a grant entry and cannot be before it`);
   }
-  // Saves, restores and loads (README, "Saves and restores"): one controller, a restore of an
-  // earlier save, a load with an id.
+  // Saves, restores and loads (README, "Saves and restores", "World saves"): a restore of an earlier
+  // save, a load with an id. With one controller, its snapshot. In a scene scenario, world saves
+  // only: a `save` without `controller`, a `load` or an `advance` of a world save. With several
+  // controllers and no scene, a snapshot of one controller (`save` with `controller`) and its
+  // restore, and no `load` or `advance`.
   const saveAt = new Map<string, number>();
   const loadIds = new Set<string>();
   /** The `as` of each advance entry. */
   const advanceIds = new Set<string>();
+  const invalid = (why: string): never => { throw new ScenarioError('scenario-invalid', `${s.id}: ${why}`); };
   for (const e of s.timeline) {
     if (!isCall(e)) continue;
-    if (gcs.size !== 1 || sceneSpec)
-      throw new ScenarioError('scenario-invalid', `${s.id}: a save, a restore, a load or an advance needs one controller and no scene`);
+    if (e.save !== undefined) {
+      if (sceneSpec && e.controller !== undefined) invalid('in a scene scenario a save is a world save: it names no controller');
+      if (several && e.controller === undefined) invalid('with several controllers and no scene, a save names the controller it captures');
+      if (!sceneSpec && !several && e.controller !== undefined) invalid('a save names a controller only with several controllers and no scene');
+      if (e.controller !== undefined) gcOf(e.controller);
+    }
+    if (several && (e.load !== undefined || e.advance !== undefined))
+      invalid('with several controllers and no scene there is no world save: no load and no advance');
+    for (const d of [e.load, e.advance])
+      if (sceneSpec && d !== undefined && typeof d !== 'string' && !Array.isArray((d as { Instances?: unknown } | null)?.Instances))
+        invalid('a load or an advance in a scene scenario takes a world save, a document with Instances');
     if (e.advance !== undefined) {
       if (typeof e.as !== 'string' || typeof e.by !== 'number' || saveAt.has(e.as))
         throw new ScenarioError('scenario-invalid', `${s.id}: an advance needs a number by and a new name as`);
@@ -556,19 +640,19 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
       if (e.after !== undefined) indexOf(e.after);
       continue;
     }
-    const gc = gcOf(e.controller);
+    const gc = named(e.controller);
     if (e.check === 'state') {
       if (e.before !== undefined) indexOf(e.before);
       if (e.after !== undefined) indexOf(e.after);
       for (const n of [...Object.keys(e.current ?? {}), ...Object.keys(e.base ?? {})])
-        if (!gc.attributeNames.includes(n))
+        if (gc && !gc.attributeNames.includes(n))
           throw new ScenarioError('scenario-missing', `${s.id}: controller ${JSON.stringify(e.controller ?? ONLY)} has no attribute ${JSON.stringify(n)}`);
     }
     if (e.check === 'affordable' && worldEffects && !worldEffects.has(e.cost))
       throw new ScenarioError('scenario-missing', `${s.id}: no effect named ${JSON.stringify(e.cost)}`);
     if (e.check === 'active') {
       knownAbility(e.ability);
-      if (!written) grantOf(gc, e.ability);
+      if (!written && gc) grantOf(gc, e.ability);
     }
   }
 
@@ -578,14 +662,14 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
     if ((e.check === 'state' || e.check === 'affordable' || e.check === 'active' || e.check === 'grants') && e.at !== undefined) times.push(e.at);
   const instants = [...new Set(times)].sort((a, b) => a - b).filter((t, i, a) => i === 0 || !sameInstant(t, a[i - 1]!));
 
-  /** A snapshot of every controller at one moment. */
-  type Moment = Map<GameplayController, ControllerState>;
-  const snapAll = (): Moment => new Map(all.map((gc) => [gc, controllerState(gc, withGrants)]));
+  /** A snapshot of every controller at one moment, by id. */
+  type Moment = Map<string, ControllerState>;
+  const snapAll = (): Moment => new Map([...gcs].map(([id, gc]) => [id, controllerState(gc, withGrants)]));
   const frames: Frame[] = [];
   const frame = (at: number, moment: Moment) => {
     const last = frames[frames.length - 1];
     if (last && sameInstant(last.at, at)) frames.pop();
-    frames.push({ at, controllers: Object.fromEntries([...moment].map(([gc, st]) => [idOf.get(gc)!, st])) });
+    frames.push({ at, controllers: Object.fromEntries(moment) });
   };
   const before = new Map<number, Moment>();
   const after = new Map<number, Moment>();
@@ -607,6 +691,8 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
   // A snapshot as JSON text, so that a restore reads the document alone and shares nothing with the
   // controller it was captured from. The handles a timeline entry was given stay in `results`.
   const saved = new Map<string, string>();
+  /** Which saves (and advances) are world saves: the rest are snapshots of one controller. */
+  const worldSaves = new Set<string>();
   /** `load`: the outcome of each `load` entry, by id. */
   const loads = new Map<string, { outcome: 'loaded' | 'refused'; reason?: SaveRefusalReason }>();
   /**
@@ -617,11 +703,109 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
   const advances = new Map<string, { outcome: 'advanced' | 'refused'; reason?: SaveRefusalReason; written: boolean;
     issues?: boolean; missed?: MissedExecutions[] }>();
   const snapshotOptions = (): { ownerActorId: string; attributeSets: AttributeSetLayout[] } =>
-    ({ ownerActorId: SNAPSHOT_OWNER, attributeSets: snapshotSets(s, options.game, all[0]!.attributeNames) });
+    ({ ownerActorId: SNAPSHOT_OWNER, attributeSets: snapshotSets(s, options.game, gcOf(ONLY).attributeNames) });
+  /** The options of a snapshot of controller `id` among several (README, "World saves"): its id as identity, each other's for `InstigatorGC`. */
+  const controllerSnapshotOptions = (id: string) => ({
+    ownerActorId: id, attributeSets: snapshotSets(s, options.game, gcOf(id).attributeNames, id),
+    actorId: (gc: GameplayController) => idOf.get(gc), actor: (other: string) => gcs.get(other),
+  });
+  /** The next time an event is due on any controller, on scenario time. */
   const nextDue = (): number => {
     let d = Infinity;
-    for (const gc of all) d = Math.min(d, gc.nextDue ?? Infinity);
-    return d;
+    for (const gc of gcs.values()) d = Math.min(d, gc.nextDue ?? Infinity);
+    return d + off;
+  };
+  /** The scene's game with the scene in it by name, for `advanceWorldSave` (§14.5 checks the save as a load of its scene). */
+  const advanceGame = (): Game => {
+    const g = sceneSpec!.game;
+    return { ...g, byType: { ...g.byType, scene: { ...g.byType.scene, [sceneSpec!.scene.Name as string]: sceneSpec!.scene } } };
+  };
+  /**
+   * A world restore or load (§14.6) of a document in the format's form, at scenario time `t`: an
+   * instance it creates gets the Seed of its configuration; the offset becomes t − Time; every id
+   * names the GC the world now has for it, and an id the document does not list names none.
+   */
+  const loadWorld = (doc: unknown, t: number) => {
+    for (const i of ((doc as { Instances?: unknown } | null)?.Instances ?? []) as Entity[]) {
+      const seed = typeof i?.Controller === 'string' ? seedOf.get(i.Controller) : undefined;
+      if (typeof i?.InstanceId === 'string' && seed !== undefined) createdSeeds.set(i.InstanceId, seed);
+    }
+    world!.load(worldDocument(sceneSpec!, doc, 'in'));
+    off = t - (doc as WorldSave).Time;
+    logOffsets.push({ from: group.events.length, off });
+    const w = world!;
+    gcs = new Map(w.instanceIds.map((id) => [id, w.controller(id)]));
+    for (const [id, gc] of gcs) {
+      idOf.set(gc, id);
+      segments.set(id, [...(segments.get(id) ?? []), { gc, from: gc.events.length, off }]);
+    }
+    recorder?.replaced([...gcs.values()], (gc) => w.regionsOf(idOf.get(gc)!));
+  };
+
+  /**
+   * A save, restore, load or advance in a scene scenario (world saves) or with several controllers
+   * and no scene (a snapshot of one controller), README "World saves". Its event has no
+   * `controller` when it is of the world.
+   */
+  const worldCall = (e: CoreScenario['timeline'][number], i: number, t: number) => {
+    if (e.save !== undefined && e.controller !== undefined) {
+      const gc = gcOf(e.controller);
+      saved.set(e.save, JSON.stringify(captureController(gc, controllerSnapshotOptions(e.controller))));
+      recorder?.call(gc, t, 'saved', e.save, i);
+    } else if (e.save !== undefined) {
+      saved.set(e.save, JSON.stringify(worldDocument(sceneSpec!, world!.save(), 'out')));
+      worldSaves.add(e.save);
+      recorder?.call(undefined, t, 'saved', e.save, i);
+    } else if (e.restore !== undefined) {
+      const text = saved.get(e.restore);
+      if (text === undefined) throw new ScenarioError('scenario-invalid', `${s.id}: restores ${JSON.stringify(e.restore)}, which a refused advance named`);
+      const doc = JSON.parse(text) as Json;
+      if (worldSaves.has(e.restore)) {
+        loadWorld(doc, t);
+        recorder?.call(undefined, t, 'restored', e.restore, i);
+      } else {
+        // One controller's snapshot replaces that controller's state in place (§14.4).
+        const owner = (doc as { OwnerActorID: string }).OwnerActorID;
+        const gc = gcOf(owner);
+        restoreController(gc, doc, controllerSnapshotOptions(owner));
+        recorder?.call(gc, t, 'restored', e.restore, i);
+      }
+    } else if (e.load !== undefined) {
+      try {
+        loadWorld(e.load, t);
+        loads.set(e.id!, { outcome: 'loaded' });
+        recorder?.loaded(undefined, t, e.id!, i);
+      } catch (err) {
+        if (!(err instanceof InvalidSavedStateError)) throw err;
+        loads.set(e.id!, { outcome: 'refused', reason: err.reason });
+        recorder?.loaded(undefined, t, e.id!, i, err.reason);
+      }
+    } else {
+      // §14.5 on the world save as one document; the world and the source are not touched.
+      const isNamed = typeof e.advance === 'string';
+      const source = isNamed ? JSON.parse(saved.get(e.advance as string)!) as WorldSave : e.advance as unknown as WorldSave;
+      const written = !isNamed || advances.get(e.advance as string)?.written === true;
+      try {
+        const r = advanceWorldSave(advanceGame(), worldDocument(sceneSpec!, source, 'in'), e.by!, {
+          calculations, ...(e.timestamp !== undefined && { captureTimestamp: e.timestamp }),
+        });
+        const out = worldDocument(sceneSpec!, r.save, 'out') as WorldSave;
+        saved.set(e.as!, JSON.stringify(out));
+        worldSaves.add(e.as!);
+        const before = new Map(source.Instances.map((x) => [x.InstanceId, lastGrantHandle(x.Snapshot)]));
+        const issues = out.Instances.some((x) => lastGrantHandle(x.Snapshot) > (before.get(x.InstanceId) ?? 0));
+        advances.set(e.as!, { outcome: 'advanced', written, issues, missed: r.missed });
+        recorder?.advanced(undefined, t, e.as!, i);
+      } catch (err) {
+        if (err instanceof InvalidSavedStateError) {
+          advances.set(e.as!, { outcome: 'refused', reason: err.reason, written });
+          recorder?.advanced(undefined, t, e.as!, i, true, err.reason);
+        } else if (e.by! < 0) {
+          advances.set(e.as!, { outcome: 'refused', written });
+          recorder?.advanced(undefined, t, e.as!, i, true);
+        } else throw err;
+      }
+    }
   };
 
   let now = 0;
@@ -640,12 +824,12 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
         }
       }
       if (stop === t) break;
-      group.advanceUntil(stop);
+      group.advanceUntil(stop - off);
       group.flush();
       now = stop;
       if (due) frame(stop, snapAll());
     }
-    group.advanceUntil(t);
+    group.advanceUntil(t - off);
     now = t;
     // §9.3 and §10.7 rule 8 within one instant: applications and activations in file order, then
     // explicit removals and cancellations, then (flush) due waits, executions and expiries.
@@ -769,8 +953,13 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
     // refused load changes nothing (§14.4.1).
     s.timeline.forEach((e, i) => {
       if (!sameInstant(e.at, t) || !isCall(e)) return;
-      const gc = all[0]!;
       if (wantBefore.has(i)) before.set(i, snapAll());
+      if (sceneSpec || several) {
+        worldCall(e, i, t);
+        if (wantAfter.has(i)) after.set(i, snapAll());
+        return;
+      }
+      const gc = gcOf(ONLY);
       if (e.load !== undefined) {
         try {
           restoreController(gc, JSON.parse(JSON.stringify(e.load)), snapshotOptions());
@@ -838,8 +1027,9 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
    * that started or queued it, for a merge the one that started it (README, "grants"); undefined
    * for an instance no entry applied (a region's), whose grants a trace lists with `held_by: null`.
    */
-  const holderOf = (handle: number): number | undefined => {
-    for (const [i, r] of [...results].sort(([a], [b]) => a - b)) if (r.handle === handle && r.outcome !== 'merged') return i;
+  const holderOf = (handle: number, owner?: string): number | undefined => {
+    for (const [i, r] of [...results].sort(([a], [b]) => a - b))
+      if (r.handle === handle && r.outcome !== 'merged' && (owner === undefined || s.timeline[i]!.target === owner)) return i;
     return undefined;
   };
 
@@ -848,7 +1038,7 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
       case 'state': {
         const moment = e.at !== undefined ? stateAt(e.at)
           : e.after !== undefined ? after.get(indexOf(e.after)) : before.get(indexOf(e.before!));
-        const snap = moment?.get(gcOf(e.controller));
+        const snap = moment?.get(e.controller ?? ONLY);
         if (!snap) throw new Error(`${s.id}: expect[${j}] names a moment that was never reached`);
         const allTags = new Map<string, number>();
         for (const [tag, n] of Object.entries(snap.tags)) for (const t of tagAndParents(tag)) allTags.set(t, (allTags.get(t) ?? 0) + n);
@@ -862,7 +1052,7 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
       case 'grants': {
         const moment = e.at !== undefined ? stateAt(e.at)
           : e.after !== undefined ? after.get(indexOf(e.after)) : before.get(indexOf(e.before!));
-        const snap = moment?.get(gcOf(e.controller));
+        const snap = moment?.get(e.controller ?? ONLY);
         if (!snap) throw new Error(`${s.id}: expect[${j}] names a moment that was never reached`);
         // A grant held by an instance no entry applied (a startup effect's, a region's) is listed with
         // `held_by: null` (README, "grants").
@@ -874,14 +1064,21 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
           return id;
         })) };
       }
-      case 'executions': return { count: gcOf(e.controller).executions(e.effect, e.until) };
+      case 'executions': {
+        // By identity, on scenario time: every GC that held the id (README, "World saves").
+        gcOf(e.controller);
+        const until = e.until ?? Infinity;
+        return { count: eventsOf(e.controller ?? ONLY).filter((x) => x.event === 'executed' && x.effect === e.effect &&
+          (x.at <= until || sameInstant(x.at, until))).length };
+      }
       case 'application': {
         const r = results.get(indexOf(e.id));
         if (!r) throw new Error(`${s.id}: timeline entry ${JSON.stringify(e.id)} was never applied`);
         return { outcome: r.outcome };
       }
       case 'events':
-        return { sequence: gcOf(e.controller).events.filter((x) => x.effect === e.effect).map((x) => ({ event: x.event, at: x.at })) };
+        gcOf(e.controller);
+        return { sequence: eventsOf(e.controller ?? ONLY).filter((x) => x.effect === e.effect).map((x) => ({ event: x.event, at: x.at })) };
       case 'affordable': return { affordable: affordable.get(j)! };
       case 'activation': {
         const r = activations.get(indexOf(e.id));
@@ -907,11 +1104,13 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
         if (!r) throw new Error(`${s.id}: advance ${JSON.stringify(e.as)} was never reached`);
         // `apply`: the entry whose application returned the record's handle, as for `held_by`; null
         // for a record of a written document or one no entry applied.
+        // In a scene scenario each entry has its `owner`, and its handle is read on that controller:
+        // handles repeat across controllers (README, "World saves").
         return { list: (r.missed ?? []).map((m) => {
-          const p = r.written ? undefined : holderOf(Number(m.Record.Handle));
+          const p = r.written ? undefined : holderOf(Number(m.Record.Handle), sceneSpec ? m.Owner : undefined);
           const id = p === undefined ? null : s.timeline[p]!.id;
           if (id === undefined) throw new ScenarioError('scenario-invalid', `${s.id}: timeline[${p}] made an instance a missed check lists, and has no id`);
-          return { effect: m.Record.EffectClass, apply: id, first_at: m.FirstAt, period: m.Period, count: m.Count, on_application: m.OnApplication };
+          return { ...(sceneSpec && { owner: m.Owner }), effect: m.Record.EffectClass, apply: id, first_at: m.FirstAt, period: m.Period, count: m.Count, on_application: m.OnApplication };
         }) };
       }
       case 'load': {
@@ -922,9 +1121,10 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
     }
   });
 
-  // The group's log is in processing order, which is also time order.
-  const events = group.events.map(({ controller, event }) =>
-    ({ at: event.at, controller: idOf.get(controller)!, effect: event.effect, event: event.event }));
+  // The group's log is in processing order, which is also time order; on scenario time.
+  const offsetAt = (n: number) => logOffsets.findLast((x) => x.from <= n)!.off;
+  const events = group.events.map(({ controller, event }, n) =>
+    ({ at: event.at + offsetAt(n), controller: idOf.get(controller)!, effect: event.effect, event: event.event }));
   return { observations, states: frames, events, ...(recorder && { trace: recorder.finish(s, idOf, holderOf) }) };
 }
 
@@ -956,7 +1156,8 @@ const generated = (effect: string): boolean =>
   effect === OWNED_TAGS_EFFECT || effect === STARTUP_TAGS_EFFECT || effect.startsWith(REGION_TAGS) ||
   effect.startsWith(ACTIVATION_OWNED_TAGS);
 
-interface Recorded { gc: GameplayController; event: TraceEvent; states: Map<GameplayController, TraceState> }
+/** One recorded event: `gc` the controller it is of (none for an event of the world), `roster` the controllers its states list. */
+interface Recorded { gc?: GameplayController; event: TraceEvent; roster: readonly GameplayController[]; states: Map<GameplayController, TraceState> }
 
 /**
  * Records a run trace from the group's events as they are processed: every controller's state after
@@ -964,7 +1165,7 @@ interface Recorded { gc: GameplayController; event: TraceEvent; states: Map<Game
  * has an anchor, in every scenario. With a scene, it also has its `regions`, which follow the
  * `entered` and `left` events.
  */
-function traceRecorder(group: ControllerGroup, scene: SceneSpec | undefined, withGrants: boolean) {
+function traceRecorder(group: ControllerGroup, scene: SceneSpec | undefined, withGrants: boolean, offset: () => number) {
   const initial = new Map<GameplayController, TraceState>();
   /** The grants of each recorded state, kept as the runtime lists them until `finish` names their holders. */
   const held = new WeakMap<TraceState, GrantedAbility[]>();
@@ -973,6 +1174,11 @@ function traceRecorder(group: ControllerGroup, scene: SceneSpec | undefined, wit
   const members = new Map<GameplayController, Set<string>>();
   /** Every controller in creation order: a destroyed one leaves the group, and stays in the trace with its final state. */
   const everyone: GameplayController[] = [];
+  /**
+   * The controllers an event's states list: `everyone`, until a world restore or load makes them the
+   * instances its document lists (README, "Run traces", "World saves").
+   */
+  let roster: readonly GameplayController[] = everyone;
   const traceState = (gc: GameplayController): TraceState => {
     const { current, base, tags } = controllerState(gc);
     const a = gc.anchor;
@@ -983,17 +1189,23 @@ function traceRecorder(group: ControllerGroup, scene: SceneSpec | undefined, wit
     if (withGrants) held.set(out, gc.grantedAbilities());
     return out;
   };
-  const push = (gc: GameplayController, event: TraceEvent) =>
-    events.push({ gc, event, states: new Map(everyone.map((c) => [c, traceState(c)])) });
+  const push = (gc: GameplayController | undefined, event: TraceEvent) =>
+    events.push({ ...(gc && { gc }), event, roster, states: new Map(roster.map((c) => [c, traceState(c)])) });
+  // The runtime stamps its times on the world's clock; a trace is on scenario time.
   group.observer = {
-    created: (gc) => { if (!initial.has(gc)) everyone.push(gc); initial.set(gc, traceState(gc)); },
-    effect: (gc, e) => { if (!generated(e.effect)) push(gc, { at: e.at, event: e.event, effect: e.effect }); },
-    ability: (gc, e) => push(gc, { at: e.at, event: e.event, ability: e.ability }),
+    created: (gc) => { if (roster === everyone && !initial.has(gc)) everyone.push(gc); if (roster === everyone) initial.set(gc, traceState(gc)); },
+    effect: (gc, e) => { if (!generated(e.effect)) push(gc, { at: e.at + offset(), event: e.event, effect: e.effect }); },
+    ability: (gc, e) => push(gc, { at: e.at + offset(), event: e.event, ability: e.ability }),
   };
   return {
     events,
     /** The state a controller is created with, again: after the configuration's grants. */
     created(gc: GameplayController) { initial.set(gc, traceState(gc)); },
+    /** A world restore or load: from now on the states list `list`, each in the regions the load restored. */
+    replaced(list: readonly GameplayController[], regionsOf: (gc: GameplayController) => readonly string[]) {
+      roster = list;
+      for (const gc of list) members.set(gc, new Set(regionsOf(gc)));
+    },
     /** A `grant` entry's `granted` event, with the state once GrantAbility returned. */
     granted(gc: GameplayController, at: number, ability: string, i: number) {
       push(gc, { at, event: 'granted', ability, timeline: i });
@@ -1007,18 +1219,18 @@ function traceRecorder(group: ControllerGroup, scene: SceneSpec | undefined, wit
       const set = members.get(gc) ?? new Set<string>();
       members.set(gc, set);
       if (event === 'entered') set.add(region); else set.delete(region);
-      push(gc, { at: gc.time, event, region });
+      push(gc, { at: gc.time + offset(), event, region });
     },
     /** A `save` or `restore` entry's event, with the state after it. */
-    call(gc: GameplayController, at: number, event: 'saved' | 'restored', save: string, i: number) {
+    call(gc: GameplayController | undefined, at: number, event: 'saved' | 'restored', save: string, i: number) {
       push(gc, { at, event, save, timeline: i });
     },
     /** A `load` entry's one event: `loaded`, or `refused` with its reason and the state before it. */
-    loaded(gc: GameplayController, at: number, load: string, i: number, reason?: SaveRefusalReason) {
+    loaded(gc: GameplayController | undefined, at: number, load: string, i: number, reason?: SaveRefusalReason) {
       push(gc, { at, event: reason === undefined ? 'loaded' : 'refused', load, timeline: i, ...(reason !== undefined && { reason }) });
     },
     /** An `advance` entry's one event: `advanced`, or `refused` (with its reason when the document was refused); the state is unchanged. */
-    advanced(gc: GameplayController, at: number, as: string, i: number, refused = false, reason?: SaveRefusalReason) {
+    advanced(gc: GameplayController | undefined, at: number, as: string, i: number, refused = false, reason?: SaveRefusalReason) {
       push(gc, { at, event: refused ? 'refused' : 'advanced', advance: as, timeline: i, ...(reason !== undefined && { reason }) });
     },
     /** One `rejected` event on `gc` for a failed entry, unless one was recorded since `from`. */
@@ -1073,14 +1285,15 @@ function traceRecorder(group: ControllerGroup, scene: SceneSpec | undefined, wit
       for (const [c, st] of initial) initial.set(c, name(st));
       const many = everyone.length > 1 || scene !== undefined;
       // A controller created after an event has, in that event's states, the state it is created with.
-      const statesOf = (m: Map<GameplayController, TraceState>) =>
-        Object.fromEntries(everyone.map((c) => [idOf.get(c)!, m.get(c) ?? initial.get(c)!]));
-      const out = events.map(({ gc, event, states }): TraceEvent => many
-        ? { ...event, controller: idOf.get(gc)!, states: statesOf(states) }
-        : { ...event, state: states.get(gc)! });
+      const statesOf = (list: readonly GameplayController[], m: Map<GameplayController, TraceState>) =>
+        Object.fromEntries(list.map((c) => [idOf.get(c)!, m.get(c) ?? initial.get(c)!]));
+      // An event of a world save has no `controller` (README, "Run traces").
+      const out = events.map(({ gc, event, roster: list, states }): TraceEvent => many
+        ? { ...event, ...(gc && { controller: idOf.get(gc)! }), states: statesOf(list, states) }
+        : { ...event, state: states.get(gc!)! });
       const only = everyone[0]!;
       return many
-        ? { scenario: s.id, duration: s.duration, initial_states: statesOf(new Map()), events: out }
+        ? { scenario: s.id, duration: s.duration, initial_states: statesOf(everyone, new Map()), events: out }
         : { scenario: s.id, duration: s.duration, initial: initial.get(only)!, events: out };
     },
   };
