@@ -33,7 +33,7 @@ export interface EffectEvent {
   event: EffectEventKind;
   effect: string;
   at: number;
-  /** The instance, or null for an Instant or rejected application. */
+  /** The instance, the handle an Instant application took, or null for a rejected application. */
   handle: EffectHandle | null;
 }
 
@@ -71,7 +71,10 @@ export interface CueEvent {
 
 export interface ApplyResult {
   outcome: Outcome;
-  /** The started, queued or merged-into instance; null for Instant and rejected applications. */
+  /**
+   * The started, queued or merged-into instance, or the handle an Instant application took (it
+   * names no instance). Null for a rejected application, which takes no number.
+   */
   handle: EffectHandle | null;
 }
 
@@ -718,10 +721,14 @@ export class GameplayController {
 
     if (def.durationPolicy === 'Instant') {
       // Every magnitude is evaluated before the write starts (§9.4.2: at the execution).
-      this.attributes.write(modifiers.map((m) => this.resolve(m)));
-      this.emit('applied', def.name, now, null);
+      // It takes the next number of the sequence (§9.1, §9.9) but leaves no instance: the handle
+      // names nothing once the application returned, so removeEffect on it removes nothing.
+      const resolved = modifiers.map((m) => this.resolve(m));
+      const handle = this.nextHandle++;
+      this.attributes.write(resolved);
+      this.emit('applied', def.name, now, handle);
       this.cues(def, 'Execute', now, level, instigator);
-      return { outcome: 'applied', handle: null };
+      return { outcome: 'applied', handle };
     }
 
     const running = this.active.filter((i) => i.def.name === def.name);
@@ -774,7 +781,10 @@ export class GameplayController {
     return inst && inst.state !== 'ended' ? inst.stream : undefined;
   }
 
-  /** Removes an instance explicitly (§9.3 rule 6). Returns false when there is nothing to remove. */
+  /**
+   * Removes an instance explicitly (§9.3 rule 6). Returns false when there is nothing to remove:
+   * a handle never issued, one an Instant application took, or one already ended.
+   */
   removeEffect(handle: EffectHandle): boolean {
     const inst = this.instances.get(handle);
     if (!inst || inst.state === 'ended') return false;

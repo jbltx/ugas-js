@@ -38,8 +38,8 @@ describe('GameplayController', () => {
       { Name: 'Hit', DurationPolicy: 'Instant', Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -30 }] },
       { Name: 'Weak', DurationPolicy: 'HasDuration', Duration: 2, Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -10 }] },
     ] });
-    expect(gc.applyEffect('Hit')).toEqual({ outcome: 'applied', handle: null });
-    gc.applyEffect('Weak');
+    expect(gc.applyEffect('Hit')).toEqual({ outcome: 'applied', handle: 1 }); // an Instant takes a number (§9.9)
+    expect(gc.applyEffect('Weak')).toEqual({ outcome: 'applied', handle: 2 });
     expect([gc.currentValue('Health'), gc.baseValue('Health')]).toEqual([60, 70]);
     gc.advance(2);
     expect(gc.currentValue('Health')).toBe(70);
@@ -144,7 +144,7 @@ describe('a modifier on an attribute the controller does not register is skipped
 
   test('Instant: the other modifiers apply, nothing throws', () => {
     const gc = new GameplayController({ attributes: hp, effects: [{ Name: 'Burn', DurationPolicy: 'Instant', Modifiers: mods }] });
-    expect(gc.applyEffect('Burn')).toEqual({ outcome: 'applied', handle: null });
+    expect(gc.applyEffect('Burn')).toEqual({ outcome: 'applied', handle: 1 });
     expect(gc.baseValue('Health')).toBe(95);
   });
 
@@ -207,4 +207,50 @@ test('RunInSequence: a Snapshot magnitude is captured when the application is qu
   gc.advance(2);
   expect(gc.currentValue('Damage')).toBe(0);
   expect(seq(gc, 'Snap').at(-1)).toBe('expired@4');
+});
+
+describe('effect handles: one sequence, Instant included (§9.1, §9.9)', () => {
+  const make = () => new GameplayController({ attributes: hp, effects: [
+    { Name: 'Hit', DurationPolicy: 'Instant', Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -1 }] },
+    { Name: 'Gated', DurationPolicy: 'Instant', ApplicationRequiredTags: ['State.Never'], Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -1 }] },
+    { Name: 'Buff', DurationPolicy: 'Infinite', ExecutionPolicy: 'RunInMerge', Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -1 }] },
+    { Name: 'Weak', DurationPolicy: 'Infinite', Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -1 }] },
+  ] });
+
+  test('an Instant takes the next number, between other applications; its event carries it', () => {
+    const gc = make();
+    expect(gc.applyEffect('Weak').handle).toBe(1);
+    expect(gc.applyEffect('Hit')).toEqual({ outcome: 'applied', handle: 2 });
+    expect(gc.applyEffect('Weak').handle).toBe(3);
+    expect(gc.applyEffect('Hit').handle).toBe(4);
+    expect(gc.events.filter((e) => e.effect === 'Hit').map((e) => [e.event, e.handle])).toEqual([['applied', 2], ['applied', 4]]);
+    expect(gc.captureState().nextEffectHandle).toBe(5);
+  });
+
+  test('a failed Instant takes no number', () => {
+    const gc = make();
+    expect(gc.applyEffect('Gated')).toEqual({ outcome: 'rejected', handle: null });
+    expect(gc.applyEffect('Hit').handle).toBe(1);
+  });
+
+  test('a merge returns the merged-into handle and takes no number', () => {
+    const gc = make();
+    expect(gc.applyEffect('Buff')).toEqual({ outcome: 'applied', handle: 1 });
+    expect(gc.applyEffect('Buff')).toEqual({ outcome: 'merged', handle: 1 });
+    expect(gc.applyEffect('Hit').handle).toBe(2);
+  });
+
+  test("removeEffect on an Instant's handle removes nothing, like a stale or never-issued handle", () => {
+    const gc = make();
+    const weak = gc.applyEffect('Weak').handle!;
+    const hit = gc.applyEffect('Hit').handle!;
+    const health = gc.currentValue('Health');
+    const events = gc.events.length;
+    expect(gc.removeEffect(hit)).toBe(false);
+    expect(gc.removeEffect(99)).toBe(false);
+    expect(gc.removeEffect(weak)).toBe(true);
+    expect(gc.removeEffect(weak)).toBe(false);
+    expect(gc.currentValue('Health')).toBe(health + 1);
+    expect(gc.events.length).toBe(events + 1);
+  });
 });

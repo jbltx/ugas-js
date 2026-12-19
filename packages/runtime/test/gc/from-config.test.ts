@@ -32,10 +32,10 @@ describe('controllerFromConfig: arena', () => {
     const gc = controllerFromConfig(game, 'PlayerCharacter');
     expect(gc.applyEffect('FireballCooldown_5s').outcome).toBe('applied');
     expect(gc.tagCount('Cooldown.Ability.Fireball')).toBe(1);
-    expect(gc.applyEffect('ManaCostEffect_25')).toEqual({ outcome: 'applied', handle: null });
+    expect(gc.applyEffect('ManaCostEffect_25')).toEqual({ outcome: 'applied', handle: 3 });
     expect(gc.currentValue('Mana')).toBe(75);
     const goblin = controllerFromConfig(game, 'Goblin'); // no SpellcastingSet: the Mana modifier changes nothing (§9.1)
-    expect(goblin.applyEffect('ManaCostEffect_25')).toEqual({ outcome: 'applied', handle: null });
+    expect(goblin.applyEffect('ManaCostEffect_25')).toEqual({ outcome: 'applied', handle: 2 });
     expect(() => gc.applyEffect('Nope')).toThrow(/unknown effect "Nope"/);
   });
 

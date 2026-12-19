@@ -490,8 +490,12 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
               const n = typeof effect === 'string' ? effect : effect.name;
               throw new Error(`Region "${region.name}" applying ${n} to "${inst.id}": ${e instanceof Error ? e.message : String(e)}`);
             }
-            // A rejected application is not retried until the next entry; an Instant one leaves no handle.
-            if (result.handle !== null) handles.push(result.handle);
+            // A rejected application is not retried until the next entry. An Instant one leaves no
+            // instance, so its handle is not kept: there is nothing to remove on exit.
+            const handle = result.handle;
+            if (handle === null) return;
+            if (result.outcome === 'applied' && !inst.gc.activeEffects().some((e) => e.handle === handle)) return;
+            handles.push(handle);
           };
           for (const effect of region.effects) apply(effect);
           if (region.tagsEffect) apply(region.tagsEffect);
