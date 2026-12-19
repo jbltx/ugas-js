@@ -3,7 +3,7 @@ import { AnchorStore } from './anchors.ts';
 import { SceneRefusedError } from './errors.ts';
 import {
   checkPlayer, checkRawValue, InputRouter, moveKeys, RawInput, type RawValue,
-  type ActionEdge, type BindingConflict, type BindingInfo, type BindingOverride, type MoveKeys, type RemapOptions,
+  type ActionEdge, type BindingInfo, type BindingOverride, type DeviceInput, type MoveKeys, type RemapOptions, type RemapResult,
 } from './input.ts';
 import type { ViewerPort } from './port.ts';
 import { containsPoint, type RegionShape } from './region-geometry.ts';
@@ -81,21 +81,37 @@ export interface World extends ViewerPort {
    * inputs together (§11.10 "Vector inputs").
    */
   setRawInput(input: string, value: number | readonly number[], player?: number): void;
-  /** The bindings of an action, remaps included (§11.8 `GetBindingsForAction`). */
-  bindingsForAction(action: string): BindingInfo[];
   /**
-   * §11.8 `RemapBinding`: every rebindable binding of `action` that uses `oldInput` uses `newInput`
-   * instead, from the next update, for every local player. Returns the other bindings of the same set
-   * that use `newInput`; with `conflict: 'swap'` they take `oldInput`. Throws, changing nothing, on a
-   * remap the runtime does not accept.
+   * §11.8 `GetBindingsForAction`: a player's bindings of an action (player 0 by default), in `set`
+   * only when given, its remaps included as last asked for.
    */
-  remapBinding(action: string, oldInput: string, newInput: string, options?: RemapOptions): BindingConflict[];
-  /** §11.8 `ResetToDefaults`: the bindings of `set` take their authored inputs again, from the next update. */
-  resetBindings(set: string): void;
-  /** The remaps, as plain data a host can store (§11.8 `SaveMappings` is the host's). */
-  getBindingOverrides(): BindingOverride[];
-  /** Gives back stored remaps, in place of the current ones, from the next update. Throws, changing nothing, on a bad entry. */
-  setBindingOverrides(overrides: readonly BindingOverride[]): void;
+  bindingsForAction(action: string, options?: { set?: string; player?: number }): BindingInfo[];
+  /**
+   * §11.8 `RemapBinding` for local player `options.player` (0 by default): every rebindable binding
+   * of `action` (in `options.set` only, when given) that uses `oldInput` uses `newInput` instead. An
+   * input is a `DeviceInput` or the name of a catalogued input. The result is decided at the call;
+   * the bindings change at the next update, in call order with the input calls. A refused call
+   * changes nothing and says why. Throws only on a bad player or mode.
+   */
+  remapBinding(action: string, oldInput: string | DeviceInput, newInput: string | DeviceInput, options?: RemapOptions): RemapResult;
+  /** §11.8 `ResetToDefaults`: a player's remaps in `set` are dropped, in every platform's mapping, from the next update. */
+  resetBindings(set: string, player?: number): void;
+  /** §11.8 `SaveMappings`: a player's remaps, as plain data a host can store, each naming its slot by content. */
+  getBindingOverrides(player?: number): BindingOverride[];
+  /**
+   * §11.8 `LoadMappings`: saved remaps replace a player's remaps, from the next update. An entry
+   * whose slot no longer exists or is not rebindable, or whose input is no longer valid, is dropped
+   * silently.
+   */
+  setBindingOverrides(overrides: readonly BindingOverride[], player?: number): void;
+  /**
+   * §11.9 "A player changes GC": local player `player` controls instance `id` from the next update,
+   * or nothing with null, in call order with the input calls. Its actions that are on turn off with
+   * no `OnReleased`, its holds and buffer are dropped, and an input already held stays off until
+   * released. Abilities active on the old instance go on. Throws on a bad player, an unknown
+   * instance, or an instance another player controls.
+   */
+  setPlayerInstance(player: number, id: string | null): void;
 }
 
 /** A region entry or exit, reported after its applications or its removals (§17.4). */
@@ -290,7 +306,14 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
    * Outside calls since the last advance, in call order (§11.10 rule 1): raw input changes, each of
    * one player, and binding changes (§11.8). Processed at the next instant.
    */
-  let pending: ({ player: number; input: string; value: RawValue } | { overrides: BindingOverride[] })[] = [];
+  let pending: (
+    | { player: number; input: string; value: RawValue }
+    | { player: number; table: ReturnType<InputRouter['remapTable']> }
+    | { player: number; control: Instance | null }
+  )[] = [];
+  /** Who controls each instance once the pending calls are processed: checked at call time. */
+  const plannedOwner = new Map<Instance, number>();
+  for (const inst of instances) if (inst.player !== undefined) plannedOwner.set(inst, inst.player);
 
   /** Attempts, in grant order and with no target, every grant whose InputID is the action's Name. */
   function fire(inst: Instance, action: string): { bound: boolean; activated: boolean } {
@@ -327,9 +350,9 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
 
   /**
    * Routes the recorded calls at the current instant, as outside calls (§11.9, §11.10 rule 1): every
-   * player's buffer is drained, then the calls are processed in call order, each input change by its
-   * player, each binding change for every player; then each player's update ends. Players in
-   * ascending index wherever they are taken one by one.
+   * player's buffer is drained, then the calls are processed in call order, each by its player (an
+   * input change, a binding change, a change of GC); then each player's update ends. Players in
+   * ascending index wherever they are taken one by one (§11.10 "Several local players").
    */
   function processInput(): void {
     const calls = pending;
@@ -338,15 +361,42 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
     for (const pl of all) drainBuffer(pl);
     for (const pl of all) router.beginUpdate(time, () => activeSetsOf(pl.inst), routeEdge(pl), pl.index);
     for (const c of calls) {
-      if ('overrides' in c) {
-        router.applyOverrides(c.overrides);
-        for (const pl of all) router.rebound(() => activeSetsOf(pl.inst), routeEdge(pl), pl.index);
-        continue;
+      const pl = playerOf(c.player);
+      if ('table' in c) {
+        router.applyOverrides(c.table, pl.index);
+        if (pl.inst) router.rebound(() => activeSetsOf(pl.inst), routeEdge(pl), pl.index);
+      } else if ('control' in c) {
+        changeInstance(pl, c.control);
+      } else if (pl.inst) {
+        router.change(c.input, c.value, () => activeSetsOf(pl.inst), routeEdge(pl), pl.index);
+      } else {
+        router.setRaw(c.input, c.value, pl.index);
       }
-      const pl = players.get(c.player);
-      if (pl?.inst) router.change(c.input, c.value, () => activeSetsOf(pl.inst), routeEdge(pl), pl.index);
     }
-    for (const pl of all) router.endUpdate(() => activeSetsOf(pl.inst), routeEdge(pl), pl.index);
+    for (const pl of live()) router.endUpdate(() => activeSetsOf(pl.inst), routeEdge(pl), pl.index);
+  }
+
+  /**
+   * §11.9 "A player changes GC": the player's actions that are on turn off on the old instance (no
+   * `OnReleased`, a `WaitInputRelease` completes), holds are dropped and the buffer is cleared; then
+   * its sets come from the new instance's tags, and an input already held stays off until released.
+   * Abilities active on the old instance are not cancelled.
+   */
+  function changeInstance(pl: LocalPlayer, next: Instance | null): void {
+    const old = pl.inst;
+    if (old === (next ?? undefined)) return;
+    if (old) router.release(() => activeSetsOf(old), routeEdge(pl), pl.index);
+    pl.buffered = [];
+    if (old) {
+      old.player = undefined;
+      old.controlled = false;
+    }
+    pl.inst = next ?? undefined;
+    if (next) {
+      next.player = pl.index;
+      next.controlled = true;
+      router.control(time, () => activeSetsOf(next), routeEdge(pl), pl.index);
+    }
   }
 
   /**
@@ -601,22 +651,41 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
       pending.push({ player, input: name, value });
       snapshot = null;
     },
-    bindingsForAction(action) {
-      return router.bindingsForAction(action);
+    bindingsForAction(action, options = {}) {
+      return router.bindingsForAction(action, options.set, options.player ?? 0);
     },
-    remapBinding(action, oldInput, newInput, options) {
-      const { overrides, conflicts } = router.planRemap(action, oldInput, newInput, options);
-      pending.push({ overrides });
-      return conflicts;
+    remapBinding(action, oldInput, newInput, options = {}) {
+      const player = options.player ?? 0;
+      const result = router.planRemap(action, oldInput, newInput, { ...options, player });
+      if (result.applied) {
+        playerOf(player);
+        pending.push({ player, table: router.remapTable(player) });
+      }
+      return result;
     },
-    resetBindings(set) {
-      pending.push({ overrides: router.planReset(set) });
+    resetBindings(set, player = 0) {
+      router.planReset(set, player);
+      playerOf(player);
+      pending.push({ player, table: router.remapTable(player) });
     },
-    getBindingOverrides() {
-      return router.bindingOverrides();
+    getBindingOverrides(player = 0) {
+      return router.bindingOverrides(player);
     },
-    setBindingOverrides(overrides) {
-      pending.push({ overrides: router.planOverrides(overrides) });
+    setBindingOverrides(overrides, player = 0) {
+      router.planOverrides(overrides, player);
+      playerOf(player);
+      pending.push({ player, table: router.remapTable(player) });
+    },
+    setPlayerInstance(player, id) {
+      checkPlayer(player, 'setPlayerInstance');
+      const next = id === null ? null : byId.get(id);
+      if (next === undefined) throw new Error(`setPlayerInstance: unknown instance "${id}"`);
+      const owner = next && plannedOwner.get(next);
+      if (next && owner !== undefined && owner !== player) throw new Error(`setPlayerInstance: instance "${id}" is controlled by player ${owner}`);
+      for (const [inst, p] of plannedOwner) if (p === player) plannedOwner.delete(inst);
+      if (next) plannedOwner.set(next, player);
+      playerOf(player);
+      pending.push({ player, control: next });
     },
   };
 }
