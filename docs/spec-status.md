@@ -8,7 +8,7 @@ The pin is `@ugas/spec` `1.0.0-draft.23`. Nothing is vendored: the conformance c
 
 ## Released and not implemented yet
 
-- §9.5 rule 4, in full: a calculation with `Predictable: false` that the check before the speculative commit does not find (one reached otherwise than through the node's Cost, Cooldown or apply tasks) throws `not-implemented` under a `PredictionClient`; the request is unwound, not sent on as an unpredicted one.
+- §9.5 rule 4, two edges: a non-predictable calculation applied under a `PredictionClient` by no predicted request (an attempt the authority started, a host's own application while the client speculates) still throws `not-implemented`, as there is no request to unwind. And the effect event logs keep what an unwound speculation logged. See [runtime-notes.md](runtime-notes.md).
 
 ## Followed and released
 

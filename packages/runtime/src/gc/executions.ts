@@ -53,9 +53,11 @@ export interface ExecutionCalculation {
   /** Attributes read from the target (§9.5 `TargetCaptureDefinitions`). Default none. */
   targetCaptures?: readonly AttributeCapture[];
   /**
-   * Whether it may run inside a client-side prediction (§9.5 rule 4). Default true. This runtime
-   * refuses to apply an effect with a non-predictable calculation while a `PredictionClient`
-   * speculates (`not-implemented`): it does not abort prediction to the authority.
+   * Whether it may run inside a client-side prediction (§9.5 rule 4). Default true. A
+   * `PredictionClient` sends a request that applies one to the authority unpredicted: found before
+   * the speculative commit, or later, when the request's speculation is unwound first; found once
+   * the request stands, the request is predicted no more. Applied by no predicted request under a
+   * `PredictionClient`, it throws `not-implemented`.
    */
   predictable?: boolean;
   execute(source: CapturedAttributes, target: CapturedAttributes, context: ExecutionContext): readonly ModifierResult[];

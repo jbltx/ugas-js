@@ -220,7 +220,7 @@ describe('the seam (§15.5)', () => {
     expect(gc.captureState()).toEqual(before);
   });
 
-  test('applied under speculation anyway (a host applying it itself), it throws not-implemented before drawing', () => {
+  test('applied under a speculation no request owns (a host setting it itself), it throws not-implemented before drawing', () => {
     const gc = make('1', { Roll: { ...roll, predictable: false } });
     gc.speculation = { overlay: () => {} };
     let code: string | undefined;

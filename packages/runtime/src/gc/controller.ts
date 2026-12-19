@@ -455,6 +455,19 @@ export class ControllerGroup {
     this.cueLog.push({ controller, cue });
   }
 
+  /** @internal The next key of the ordering sequence, to unwind back to (see `unwindOrder`). */
+  orderMark(): number {
+    return this.sequence;
+  }
+
+  /**
+   * @internal Gives back the keys taken since `mark`: an unwound prediction took them for state that
+   * is gone, so the next ones are those a client that never predicted it takes (§9.5 rule 4).
+   */
+  unwindOrder(mark: number): void {
+    this.sequence = Math.min(mark, this.sequence);
+  }
+
   /** @internal The length of the cue log, to unwind back to (see `unwindCues`). */
   cueMark(): number {
     return this.cueLog.length;
@@ -516,6 +529,12 @@ export interface Speculation {
   overlay(attempt: number, target: GameplayController, def: EffectDefinition): void;
   /** True while replaying what was already shown (§13.8.5): no cue is recorded. */
   quiet?: boolean;
+  /**
+   * Called, instead of the application, when an effect with a calculation that is not predictable
+   * is applied (§9.5 rule 4), with the attempt whose Commit or task makes the application when one
+   * does: the caller unwinds the speculation and must not return.
+   */
+  nonPredictable?(def: EffectDefinition, attempt: number | undefined): never;
 }
 
 export interface AbilityEvent { event: 'activated' | 'rejected' | 'ended' | 'cancelled'; ability: string; at: number }
@@ -857,7 +876,7 @@ export class GameplayController {
       this.speculation.overlay(attempt, target, def);
       return;
     }
-    target.applyEffect(def, { source: this, level, ...(sourceAbility !== undefined && { sourceAbility }), activation: { stream } });
+    target.applyEffect(def, { source: this, level, ...(sourceAbility !== undefined && { sourceAbility }), activation: { stream, attempt } });
   }
 
   // ----------------------------------------------------------- checkpoint
@@ -1132,9 +1151,12 @@ export class GameplayController {
     // fails the application, which changes nothing.
     if (instigator && !sameInstant(instigator.now, now)) return this.reject(def, now);
     const calcs = this.calculationsOf(def);
-    // §9.5 rule 4: this runtime does not abort a prediction for a calculation that cannot be predicted.
-    if (this.speculation && calcs.some((c) => c.calc.predictable === false))
-      throw new UgasError('not-implemented', `effect ${JSON.stringify(def.name)}: a calculation with Predictable false cannot run under a PredictionClient; this runtime does not fall back to the authority (§9.5 rule 4)`);
+    // §9.5 rule 4: a calculation that cannot be predicted, found while speculating, aborts the
+    // prediction; the client unwinds it. Where nothing can unwind it (a step, a cancellation), it is refused.
+    if (this.speculation && calcs.some((c) => c.calc.predictable === false)) {
+      this.speculation.nonPredictable?.(def, options.activation?.attempt);
+      throw new UgasError('not-implemented', `effect ${JSON.stringify(def.name)}: a calculation with Predictable false cannot run under a PredictionClient; this runtime does not fall back to the authority outside a request's prediction (§9.5 rule 4)`);
+    }
     // §9.5 rule 3: the applier draws the seed of an effect with Executions before the §9.1 tests,
     // whatever their result: from the activation's stream for a Commit or a task, else from this
     // controller's stream. The one place every application draws it.
@@ -1224,6 +1246,11 @@ export class GameplayController {
   /** The activation stream of the active attempt named `attemptId` (§9.5 rule 3); undefined when it holds none or is not active. */
   attemptStream(attemptId: string): DeterministicRng | undefined {
     return this.abilities.attemptStream(attemptId);
+  }
+
+  /** @internal The attempt ID (§8.8.1) of the running attempt numbered `attempt`; undefined when it has none. */
+  attemptIdOf(attempt: number): string | undefined {
+    return this.abilities.attemptIdOf(attempt);
   }
 
   /** The effect stream an active or queued instance holds (§9.5 rule 3); undefined when it holds none. */

@@ -815,6 +815,11 @@ export class AbilitySystem {
   }
 
   // ------------------------------------------------------------ checkpoint (§13.8.3)
+  /** The attempt ID of the attempt numbered `id` that is still running; undefined when it has none. */
+  attemptIdOf(id: number): string | undefined {
+    return this.active.find((a) => a.id === id)?.attemptId;
+  }
+
   /** The activation stream of the active attempt named `attemptId` (§9.5 rule 3); undefined when none holds one. */
   attemptStream(attemptId: string): DeterministicRng | undefined {
     return this.active.find((a) => a.attemptId === attemptId && a.state === 'active')?.stream;
