@@ -196,17 +196,22 @@ function inlineCalculations(s: CoreScenario): { scenario: CoreScenario; calculat
     const x = e as Entity;
     if (!x || typeof x !== 'object' || !Array.isArray(x.Executions)) return e;
     rolls = rolls || x.Executions.length > 0;
+    if (x.DurationPolicy !== 'Instant' && x.Period === undefined)
+      bad(`effect ${JSON.stringify(x.Name)}: Executions on an effect neither Instant nor periodic`);
     return { ...x, Executions: x.Executions.map((entry: Entity, i: number) => {
       const r = entry?.Roll as RollSpec | undefined;
       if (!r || Object.keys(entry).length !== 1) return bad(`effect ${JSON.stringify(x.Name)}: Executions[${i}] is not a Roll`);
       if (typeof r.Attribute !== 'string' || ![r.Min, r.Max, r.Scale].every((n) => typeof n === 'number' && Number.isFinite(n)))
         bad(`effect ${JSON.stringify(x.Name)}: Executions[${i}].Roll needs Attribute, Min, Max and Scale`);
+      if (!Number.isInteger(r.Min) || !Number.isInteger(r.Max) || r.Min >= r.Max)
+        bad(`effect ${JSON.stringify(x.Name)}: Executions[${i}].Roll needs integer Min below Max`);
       const name = `Roll ${JSON.stringify([r.Attribute, r.Min, r.Max, r.Scale])}`;
       calculations[name] ??= rollCalculation(r);
       return { CalculatorClass: name };
     }) } as Json;
   });
   const seed = s.world.seed;
+  if (seed !== undefined && (s.world.controllers || s.world.scene)) bad('world.seed needs one controller: a world with controllers or a scene has none');
   if (seed !== undefined && !isValidSeed(seed)) bad(`world.seed must be an unsigned 64-bit decimal, got ${JSON.stringify(seed)}`);
   if (rolls && seed === undefined) bad('world.seed is required when an effect of the world has Executions');
   return { scenario: { ...s, world: { ...s.world, effects } }, calculations };
