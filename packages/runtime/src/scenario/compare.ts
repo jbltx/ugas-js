@@ -34,7 +34,7 @@ export function expectedValue(exp: CoreExpectation): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   const e = exp as unknown as Record<string, unknown>;
   for (const k of ['current', 'base', 'tags', 'all_tags', 'count', 'outcome', 'reason', 'sequence', 'affordable', 'active', 'removed', 'effects', 'grants',
-    'issues_grant_handles', 'list', 'copies', 'activation_order', 'capture_timestamp', 'last_handles'])
+    'issues_grant_handles', 'list', 'copies', 'activation_order', 'capture_timestamp', 'last_handles', 'stream'])
     if (e[k] !== undefined) out[k] = e[k];
   return out;
 }
@@ -217,6 +217,8 @@ function judgeSaved(exp: Extract<CoreExpectation, { check: 'saved' }>, doc: unkn
       if (want === null ? got !== null : !intEqual(got, want)) diff(`last_handles.${key}`, want, got);
     }
   }
+  // The controller stream (§14.3.6): State and Draws exactly, Profile and Increment not.
+  if (exp.stream !== undefined) judgeStream('stream', exp.stream, doc.Stream, diff);
   if (exp.base) {
     const bases = new Map(doc.AttributeSets.flatMap((set) => set.Attributes.map((a) => [a.Name, a.BaseValue] as const)));
     for (const [name, w] of Object.entries(exp.base)) if (!numbersEqual(bases.get(name), w, tol)) diff(`base.${name}`, w, bases.get(name));
@@ -243,7 +245,11 @@ function judgeSaved(exp: Extract<CoreExpectation, { check: 'saved' }>, doc: unkn
       for (const field of RECORD_FIELDS) {
         const key = field === 'QueueIndex' ? 'ExecutionPolicyState' : field;
         const want = field === 'QueueIndex' ? (w.QueueIndex === undefined ? undefined : { QueueIndex: w.QueueIndex }) : w[field];
-        if (want === undefined) {
+        if (key === 'Stream') {
+          // Left out asserts nothing; null: the record has none.
+          if (want === null) { if (Object.hasOwn(g, key)) diff(`effects[${i}].Stream`, null, g[key]); }
+          else if (want !== undefined) judgeStream(`effects[${i}].Stream`, want, g[key], diff);
+        } else if (want === undefined) {
           if (Object.hasOwn(g, key)) diff(`effects[${i}].${key}`, null, g[key]);
         } else if (key === 'GrantHandles') {
           // A count: the handle numbers are the runtime's.
@@ -253,6 +259,17 @@ function judgeSaved(exp: Extract<CoreExpectation, { check: 'saved' }>, doc: unkn
       }
     });
   }
+}
+
+/**
+ * A saved stream (§9.5.1, §14.3.6) against `{ State, Draws }`: `State` as decimal text and `Draws`
+ * as an integer, both exactly; `Profile` and `Increment` are not compared.
+ */
+function judgeStream(path: string, want: unknown, got: unknown, diff: (path: string, want: unknown, got: unknown) => void): void {
+  const w = want as { State?: unknown; Draws?: unknown };
+  if (!isObj(got)) { diff(path, want, got ?? null); return; }
+  if (got.State !== w.State) diff(`${path}.State`, w.State, got.State);
+  if (!intEqual(got.Draws, w.Draws as number)) diff(`${path}.Draws`, w.Draws, got.Draws);
 }
 
 /** Two grant lists: the same entries in the same order, each with the same keys and values. */

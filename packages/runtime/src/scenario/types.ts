@@ -4,6 +4,9 @@ import type { SaveRefusalReason } from '../errors.ts';
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
+/** A saved stream as a `saved` check writes it (§9.5.1): `State` decimal text, `Draws` the raw words drawn. */
+export interface SavedStream { State: string; Draws: number }
+
 /** One scenario of conformance/core or conformance/engine. */
 export interface CoreScenario {
   id: string;
@@ -131,6 +134,12 @@ export type CoreExpectation =
       copies?: boolean; activation_order?: boolean; capture_timestamp?: number | null;
       /** The `LastEffectHandle` / `LastGrantHandle` written, as numbers; null: absent; a key left out asserts nothing. */
       last_handles?: { effect?: number | null; grant?: number | null };
+      /**
+       * The snapshot's `Stream`, the controller stream (§14.3.6): `State` and `Draws`, compared
+       * exactly. A record of `effects` may hold `Stream` in the same shape, or null (it has none);
+       * left out, either asserts nothing.
+       */
+      stream?: SavedStream;
       /** The document is observed and checked as any saved document; it asserts no key (the advance pass). */
       report?: true }
   /** Every grant of the controller in grant order (§8.1), at one moment. */
