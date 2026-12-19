@@ -20,6 +20,8 @@ function world(opts: {
   placements?: [string, string];
   /** Create the world even when the load reports issues (a game loaded past them). */
   ignoreIssues?: boolean;
+  /** The host's `inputComponents` world option (§11.4). */
+  inputComponents?: Record<string, number>;
 }): World {
   const [pExtra, qExtra] = opts.placements ?? ['    PlayerIndex: 0\n', ''];
   const files = [
@@ -34,7 +36,7 @@ function world(opts: {
   ];
   const { game, issues } = loadGame([{ path: 'game.yaml', text: files.join('\n') }]);
   if (issues.length && !opts.ignoreIssues) throw new Error(JSON.stringify(issues));
-  return createWorld(game);
+  return createWorld(game, undefined, opts.inputComponents ? { inputComponents: opts.inputComponents } : {});
 }
 const action = (name: string, trigger: string) => doc('input_action', `Name: ${name}\nValueType: Digital\nTriggerBehavior: ${trigger}\n`);
 const set = (name: string, actions: string[], extra = '') => doc('input_action_set', `Name: ${name}\nActions: [${actions.join(', ')}]\n${extra}`);
@@ -1694,8 +1696,6 @@ describe('remapping (§11.8)', () => {
     expect(fixed.remapBinding('Act', 'Key.Space', { device: 'Keyboard', input: 'Gamepad.FaceBottom' })).toEqual(refused('InvalidInput'));
     expect(fixed.remapBinding('Act', 'Key.Space', { device: 'Joystick', input: 'Button1' })).toEqual(refused('InvalidInput'));
     expect(fixed.remapBinding('Act', 'Key.Space', 'Gamepad.LeftStick')).toEqual(refused('ComponentMismatch'));
-    // Raw input is read by name: a custom input named like a stick reports two components too.
-    expect(fixed.remapBinding('Act', 'Key.Space', { device: 'Custom', customDeviceName: 'W', input: 'Mouse.Axis' })).toEqual(refused('ComponentMismatch'));
     // Report mode still lists a conflict that is not rebindable.
     expect(fixed.remapBinding('Act', 'Key.Space', 'Key.E').conflicts).toEqual([ref(1)]);
     expect(fixed.getBindingOverrides()).toHaveLength(1);
@@ -1795,7 +1795,6 @@ describe('remapping (§11.8)', () => {
       entry('Act', 'Key.Space', kb('Key.Nope')), // not a valid input
       entry('Act', 'Key.Space', 'Gamepad.LeftStick'), // not a device input object
       entry('Act', 'Key.Space', { device: 'Gamepad', input: 'Gamepad.LeftStick' }), // two components for one
-      entry('Act', 'Key.Space', { device: 'Custom', customDeviceName: 'W', input: 'Mouse.Axis' }), // read as two components
       null,
       good,
     ] as never);
@@ -2503,5 +2502,89 @@ describe('a vector Device Input on a one-component binding (§11.4, §11.5)', ()
     w.setRawInput('Gamepad.RightStick', [0.75, 0]);
     w.advance(0.1);
     expect(hits(w)).toBe(1);
+  });
+});
+
+describe('inputs outside the catalogue report what the host declares (§11.4)', () => {
+  const pad = (input: string) => `      - { Device: Custom, CustomDeviceName: Pad, Input: ${input} }\n`;
+  /** `Move` (Axis2D, bound to `Count`) on the given inputs, and `Act` (Digital) on Key.Space. */
+  const game = (moveInputs: string, inputComponents?: Record<string, number>, ignoreIssues = false) => world({
+    actions: doc('input_action', 'Name: Move\nValueType: Axis2D\nTriggerBehavior: WhileHeld\n') + '\n' + action('Act', 'OnPressed'),
+    sets: set('Main', ['Move', 'Act']),
+    mappings: doc('input_mapping', `ActionSet: Main\nPlatform: PC\nBindings:\n  - Action: Move\n    Inputs:\n${moveInputs}  - Action: Act\n    Inputs:\n      - { Device: Keyboard, Input: Key.Space }\n`),
+    grants: '  - AbilityClass: Count\n    InputID: Move\n',
+    ignoreIssues, ...(inputComponents && { inputComponents }),
+  });
+  const custom = (input: string) => ({ device: 'Custom', customDeviceName: 'Pad', input });
+
+  test('a custom input declared with 2 components is a vector input of an Axis2D binding', () => {
+    const w = game(pad('MyPad.Stick'), { 'MyPad.Stick': 2 });
+    expect(w.getSnapshot().refusedBindings).toEqual([]);
+    w.setRawInput('MyPad.Stick', [0.25, -0.5]);
+    expect(w.getSnapshot().actions.Move).toEqual([0.25, -0.5]);
+    w.setRawInput('MyPad.Stick.X', 0.5);
+    expect(w.getSnapshot().actions.Move).toEqual([0.5, -0.5]);
+  });
+
+  test('undeclared, it reports one component, whatever its name: one alone on an Axis2D binding is data-refused', () => {
+    for (const name of ['MyPad.Stick', 'Gamepad.LeftStick', 'Mouse.Axis']) {
+      const w = game(pad(name), undefined, true);
+      expect(w.getSnapshot().refusedBindings.map((r) => [r.action, r.code, r.reason])).toEqual([
+        ['Move', 'data-refused', 'a Axis2D binding needs 2 single-axis inputs or one input that reports a 2D vector (§11.5)'],
+      ]);
+    }
+    // Two undeclared custom inputs are X and Y.
+    const w = game(pad('MyPad.Stick') + pad('Gamepad.RightStick'));
+    w.setRawInput('MyPad.Stick', 0.5);
+    w.setRawInput('Gamepad.RightStick', -1);
+    expect(w.getSnapshot().actions.Move).toEqual([0.5, -1]);
+  });
+
+  test('a declared vector input on a Digital binding is data-refused, as a catalogued stick is', () => {
+    const w = world({
+      actions: action('Act', 'OnPressed'), sets: set('Main', ['Act']),
+      mappings: doc('input_mapping', `ActionSet: Main\nPlatform: PC\nBindings:\n  - Action: Act\n    Inputs:\n${pad('MyPad.Stick')}`),
+      ignoreIssues: true, inputComponents: { 'MyPad.Stick': 2 },
+    });
+    expect(w.getSnapshot().refusedBindings.map((r) => [r.code, r.reason])).toEqual([
+      ['data-refused', 'MyPad.Stick reports a 2D vector; a Digital binding reads one component, such as MyPad.Stick.X (§11.4, §11.5)'],
+    ]);
+  });
+
+  test('a remap between a catalogue stick and a declared 2-component input applies; to an undeclared one is ComponentMismatch', () => {
+    const w = game('      - { Device: Gamepad, Input: Gamepad.LeftStick }\n', { 'MyPad.Stick': 2 });
+    expect(w.remapBinding('Move', 'Gamepad.LeftStick', custom('MyPad.Other')).reason).toBe('ComponentMismatch');
+    expect(w.remapBinding('Move', 'Gamepad.LeftStick', custom('Gamepad.RightStick')).reason).toBe('ComponentMismatch');
+    expect(w.remapBinding('Move', 'Gamepad.LeftStick', custom('MyPad.Stick')).applied).toBe(true);
+    w.setRawInput('MyPad.Stick', [1, 0]);
+    w.advance(0.1);
+    expect(w.getSnapshot().actions.Move).toEqual([1, 0]);
+    // And back from the declared input to a catalogue stick.
+    const back = game(pad('MyPad.Stick'), { 'MyPad.Stick': 2 });
+    expect(back.remapBinding('Move', custom('MyPad.Stick'), 'Gamepad.RightStick').applied).toBe(true);
+    expect(back.remapBinding('Act', 'Key.Space', custom('MyPad.Stick')).reason).toBe('ComponentMismatch');
+    expect(back.remapBinding('Act', 'Key.Space', custom('MyPad.Button')).applied).toBe(true);
+  });
+
+  test('a saved remap whose input no longer reports the same count is dropped at load', () => {
+    const saved = [{ actionSet: 'Main', platform: 'PC', action: 'Move', from: { device: 'Gamepad', input: 'Gamepad.LeftStick' }, to: custom('MyPad.Stick') }];
+    const declared = game('      - { Device: Gamepad, Input: Gamepad.LeftStick }\n', { 'MyPad.Stick': 2 });
+    declared.setBindingOverrides(saved);
+    expect(declared.getBindingOverrides()).toEqual(saved);
+    const undeclared = game('      - { Device: Gamepad, Input: Gamepad.LeftStick }\n');
+    undeclared.setBindingOverrides(saved);
+    expect(undeclared.getBindingOverrides()).toEqual([]);
+    const three = game('      - { Device: Gamepad, Input: Gamepad.LeftStick }\n', { 'MyPad.Stick': 3 });
+    three.setBindingOverrides(saved);
+    expect(three.getBindingOverrides()).toEqual([]);
+  });
+
+  test('a bad declaration throws at creation; a catalogued input keeps its count', () => {
+    expect(() => game(pad('X'), { 'Gamepad.LeftStick': 1 })).toThrow(/"Gamepad.LeftStick" is a catalogued input .* reports 2 components; it cannot be declared with 1/);
+    expect(() => game(pad('X'), { 'Key.Space': 2 })).toThrow(/"Key.Space" is a catalogued input/);
+    for (const n of [0, 4, 1.5, '2']) expect(() => game(pad('X'), { 'MyPad.Stick': n as number })).toThrow(/integer count of components from 1 to 3/);
+    expect(() => game(pad('X'), [] as never)).toThrow(/expected an object/);
+    // Declaring a catalogued input with its own count is allowed and changes nothing.
+    expect(game('      - { Device: Gamepad, Input: Gamepad.LeftStick }\n', { 'Gamepad.LeftStick': 2, 'Key.Space': 1 }).getSnapshot().refusedBindings).toEqual([]);
   });
 });

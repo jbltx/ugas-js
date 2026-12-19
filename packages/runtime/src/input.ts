@@ -421,11 +421,37 @@ function validInput(d: DeviceInput): boolean {
 
 const sameInput = (a: DeviceInput, b: DeviceInput) => a.device === b.device && a.input === b.input && a.customDeviceName === b.customDeviceName;
 
+/** The count a catalogued input reports (§11.4), or undefined for an input outside the catalogue. */
+const catalogueComponents = (device: string, input: string): number | undefined =>
+  CATALOGUE.get(device)?.has(input) ? (VECTOR_INPUTS.has(input) ? 2 : 1) : undefined;
+
+/** The count a catalogued input name reports on any device, or undefined: for checking a host's declarations. */
+const catalogueNameComponents = (input: string): number | undefined => {
+  for (const [device, inputs] of CATALOGUE) if (inputs.has(input)) return catalogueComponents(device, input);
+  return undefined;
+};
+
 /**
- * How many components a Device Input reports (§11.4): two for a stick or `Mouse.Axis`, one otherwise.
- * Raw input is keyed by the input's name, so a `Custom` input with one of those names reads as one too.
+ * Checks a host's declarations of how many components its own inputs report (§11.4: inputs outside
+ * the catalogue are the title's, and the host bridges them). Throws on a count that is not an
+ * integer from 1 to 3, or on a catalogued input declared with another count than the catalogue's.
  */
-const components = (d: DeviceInput) => (VECTOR_INPUTS.has(d.input) ? 2 : 1);
+export function checkInputComponents(decl: unknown, where: string): ReadonlyMap<string, number> {
+  const out = new Map<string, number>();
+  if (decl === undefined) return out;
+  if (typeof decl !== 'object' || decl === null || Array.isArray(decl)) throw new Error(`${where}: expected an object of input name -> component count`);
+  for (const [name, n] of Object.entries(decl)) {
+    if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || n > 3) {
+      throw new Error(`${where}: "${name}" must report an integer count of components from 1 to 3, got ${JSON.stringify(n)}`);
+    }
+    const listed = catalogueNameComponents(name);
+    if (listed !== undefined && listed !== n) {
+      throw new Error(`${where}: "${name}" is a catalogued input (§11.4) that reports ${listed} component${listed === 1 ? '' : 's'}; it cannot be declared with ${n}`);
+    }
+    out.set(name, n);
+  }
+  return out;
+}
 
 /** An authored `{ Device, Input, CustomDeviceName }`. */
 const authoredInput = (x: any): DeviceInput => ({
@@ -541,8 +567,16 @@ export class InputRouter {
   /** Slot key -> its binding and slot. */
   private readonly slotOf = new Map<string, { s: BindingSource; slot: number | CompositeSlot }>();
 
-  /** `holdOrder`: ordering keys for holds (§10.7 "began waiting"); the world passes its group's sequence. */
-  constructor(game: Game, holdOrder?: () => number) {
+  /** The host's declared component counts of inputs outside the catalogue (§11.4). */
+  private readonly declaredComponents: ReadonlyMap<string, number>;
+
+  /**
+   * `holdOrder`: ordering keys for holds (§10.7 "began waiting"); the world passes its group's sequence.
+   * `inputComponents`: how many components each input outside the catalogue reports, as the host
+   * bridges it (§11.4); an input it declares nothing for reports one.
+   */
+  constructor(game: Game, holdOrder?: () => number, inputComponents?: Readonly<Record<string, number>>) {
+    this.declaredComponents = checkInputComponents(inputComponents, 'inputComponents');
     let n = 0;
     this.order = holdOrder ?? (() => n++);
     for (const a of Object.values(game.byType.input_action ?? {})) {
@@ -597,6 +631,14 @@ export class InputRouter {
         for (const slot of s.slots) this.slotOf.set(slotKey(s, slot), { s, slot });
       });
     }
+  }
+
+  /**
+   * How many components a Device Input reports (§11.4): the catalogue's count for a catalogued input
+   * (two for a stick or `Mouse.Axis`), else the host's declaration, else one. Never read from the name.
+   */
+  private components(d: DeviceInput): number {
+    return catalogueComponents(d.device, d.input) ?? this.declaredComponents.get(d.input) ?? 1;
   }
 
   /**
@@ -682,9 +724,10 @@ export class InputRouter {
         // A vector Device Input on a one-component binding never gives a value: an authoring error.
         // Its component inputs (`Gamepad.LeftStick.X`) are valid there.
         const vectorInput = oneComponent && [...(b.Inputs ?? []), ...Object.values(b.CompositeInputs ?? {})]
-          .map((i: any) => i.Input as string).find((i) => VECTOR_INPUTS.has(i));
+          .map(authoredInput).find((i) => this.components(i) > 1);
         if (vectorInput) {
-          refuse('data-refused', `${vectorInput} reports a 2D vector; a ${valueType} binding reads one component, such as ${vectorInput}.X (§11.4, §11.5)`);
+          const n = this.components(vectorInput);
+          refuse('data-refused', `${vectorInput.input} reports a ${n}D vector; a ${valueType} binding reads one component, such as ${vectorInput.input}.X (§11.4, §11.5)`);
           return;
         }
         const priority = b.Priority ?? 0;
@@ -695,16 +738,15 @@ export class InputRouter {
         let vector: Binding['vector'];
         if (dims) {
           // §11.5 "Axis binding": one input per component, or one input that reports the vector.
-          if (inputs.length === 1 && dims === 2 && VECTOR_INPUTS.has(inputs[0])) {
-            const [x, y] = [`${inputs[0]}.X`, `${inputs[0]}.Y`];
-            inputs = [inputs[0], x, y];
-            vector = { read: (get) => [get(x), get(y)], steps: vsteps };
+          if (inputs.length === 1 && this.components(authoredInput(b.Inputs[0])) === dims) {
+            const parts = [...'XYZ'.slice(0, dims)].map((c) => `${inputs[0]}.${c}`);
+            inputs = [inputs[0], ...parts];
+            vector = { read: (get) => parts.map(get), steps: vsteps };
           } else if (inputs.length === dims) {
             const own = inputs;
             vector = { read: (get) => own.map(get), steps: vsteps };
           } else if (inputs.length) {
-            const custom = (b.Inputs ?? []).some((i: { Device?: string }) => i.Device === 'Custom');
-            refuse(custom ? 'not-implemented' : 'data-refused', `a ${valueType} binding needs ${dims} single-axis inputs or one input that reports a ${dims}D vector (§11.5)${custom ? '; this runtime reads no vector from a Custom device' : ''}`);
+            refuse('data-refused', `a ${valueType} binding needs ${dims} single-axis inputs or one input that reports a ${dims}D vector (§11.5)`);
             inputs = [];
           }
           const depth = Object.keys(compositeSlots).filter((s) => s === 'Forward' || s === 'Backward');
@@ -846,7 +888,7 @@ export class InputRouter {
       for (const slot of s.slots) if (sameInput(this.inputOf(table, s, slot), from)) matches.push({ s, slot });
     }
     if (!matches.length) return refuse('NoMatch');
-    if (components(from) !== components(to)) return refuse('ComponentMismatch');
+    if (this.components(from) !== this.components(to)) return refuse('ComponentMismatch');
     const sets = new Set(matches.map((m) => m.s.set));
     const conflicts: Slot[] = [];
     for (const s of this.sources) {
@@ -893,7 +935,7 @@ export class InputRouter {
       if (typeof o !== 'object' || o === null) continue;
       const e = o as Record<string, unknown>;
       const from = deviceInput(e.from), to = deviceInput(e.to);
-      if (!from || !to || !validInput(to) || components(from) !== components(to)) continue;
+      if (!from || !to || !validInput(to) || this.components(from) !== this.components(to)) continue;
       if (e.platform !== undefined && typeof e.platform !== 'string') continue;
       const platform = (e.platform as string | undefined) ?? null;
       const trial = new Map(table);

@@ -128,6 +128,12 @@ export interface WorldOptions {
   group?: ControllerGroup;
   /** Called at each region entry and exit, including those of the evaluation at load. */
   onRegion?: (e: RegionEvent) => void;
+  /**
+   * How many components (1 to 3) each Device Input outside the catalogue reports as the host
+   * bridges it (§11.4): `{ 'MyPad.Stick': 2 }`. An input declared nothing for reports one; a
+   * catalogued input keeps its catalogue count and cannot be declared with another (throws).
+   */
+  inputComponents?: Readonly<Record<string, number>>;
 }
 
 function tagsEffect(name: string, tags: readonly string[]): EffectDefinition {
@@ -289,7 +295,7 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
   // the placement with its `PlayerIndex`. A player with none receives no input; nor does an
   // instance no player controls. Player 0 always exists; another exists once it has a placement
   // or an input call.
-  const router = new InputRouter(game, () => group.nextOrder());
+  const router = new InputRouter(game, () => group.nextOrder(), options.inputComponents);
   const players = new Map<number, LocalPlayer>();
   const playerOf = (index: number): LocalPlayer => {
     let pl = players.get(index);
