@@ -279,7 +279,7 @@ describe('series S: every document a save entry writes validates, and so does th
 });
 
 describe('a world save with grants held by effect instances (§9.8, §14.2, §14.6)', () => {
-  const S = 'https://ugas.jbltx.com/v1.0.0-draft.24/schemas';
+  const S = 'https://ugas.jbltx.com/v1.0.0-draft.25/schemas';
   const doc = (schema: string, body: string) => `---\n$schema: ${S}/${schema}.json\n${body}`;
   const game = () => {
     const { game, issues } = loadGame([{ path: 'g.yaml', text: [
