@@ -265,7 +265,7 @@ describe('area application (§17.3)', () => {
     expect(other.gcs[1]!.activeEffects()).toEqual([]);
   });
 
-  test('under prediction a non-predictable calculation on another target reaches the late-find hook before anything is drawn or shown (§9.5 rule 4)', () => {
+  test('under prediction a non-predictable calculation on another target reaches the late-find hook once its seed is drawn, before anything is shown (§9.5 rule 4)', () => {
     const secret: ExecutionCalculation = { predictable: false, execute: () => [] };
     const group = new ControllerGroup({ calculations: { Secret: secret } });
     const effects = [hit({ Shape: 'Sphere', Radius: 10 }, { Modifiers: [], Executions: [{ CalculatorClass: 'Secret' }] })];
@@ -278,7 +278,10 @@ describe('area application (§17.3)', () => {
     expect(() => me.applyEffect('Blast', { activation: { stream, attempt: 7 } })).toThrow('unwound');
     expect(found).toEqual([7]);
     expect(shown).toEqual([]);
-    expect(stream.save().draws).toBe(0);
+    // The seed is drawn first, whatever the application's result (§9.5 rule 3).
+    const one = new DeterministicRng('5', 0);
+    one.derive();
+    expect(stream.save()).toEqual(one.save());
     // The single-target path of a task (applyToOther) reaches it too; with no hook it is refused.
     const single = normalizeEffect({ Name: 'Peek', DurationPolicy: 'Instant', Executions: [{ CalculatorClass: 'Secret' }] });
     expect(() => me.applyToOther(other, single, 1, 8, undefined, stream)).toThrow('unwound');
@@ -286,7 +289,9 @@ describe('area application (§17.3)', () => {
     me.speculation = { overlay: (_n, t) => { shown.push(t); } };
     expect(errorCode((() => { try { me.applyToOther(other, single, 1, 9, undefined, stream); } catch (e) { return e; } })())).toBe('not-implemented');
     expect(shown).toEqual([]);
-    expect(stream.save().draws).toBe(0);
+    one.deriveSeed();
+    one.deriveSeed();
+    expect(stream.save()).toEqual(one.save());
     expect(other.baseValue('Health')).toBe(100);
   });
 

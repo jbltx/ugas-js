@@ -220,13 +220,16 @@ describe('the seam (§15.5)', () => {
     expect(gc.captureState()).toEqual(before);
   });
 
-  test('applied under a speculation no request owns (a host setting it itself), it throws not-implemented before drawing', () => {
+  test('applied under a speculation no request owns (a host setting it itself), it throws not-implemented once its seed is drawn', () => {
     const gc = make('1', { Roll: { ...roll, predictable: false } });
     gc.speculation = { overlay: () => {} };
     let code: string | undefined;
     try { gc.applyEffect('Hit'); } catch (e) { code = errorCode(e); }
     expect(code).toBe('not-implemented');
-    expect(gc.controllerStreamState().draws).toBe(0);
+    // The seed is drawn before the find (§9.5 rule 3); nothing else.
+    const one = new DeterministicRng('1', 0);
+    one.derive();
+    expect(gc.controllerStreamState()).toEqual(one.save());
   });
 
   test('the default Seed is the controller number in its group', () => {

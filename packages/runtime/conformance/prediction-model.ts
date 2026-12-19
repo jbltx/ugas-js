@@ -21,8 +21,12 @@
 //   raw words the host draws from the node's stream in the client's `onApply`, each time the node
 //   is applied. `rolls` holds those words for every node whose stream the client still holds.
 // - `predictable: false`: a request with no seed. `local_failure`: the last node also applies an
-//   effect the runtime refuses (`data-refused`); `late_nonpredictable`: one it does not implement
-//   (an `Executions` field, `not-implemented`); the client unwinds the request on either.
+//   effect the runtime refuses (`data-refused`), and the client unwinds the request.
+// - `late_nonpredictable`: the last node also applies `Late`, whose Execution Calculation `Secret`
+//   has `Predictable: false` (§9.5 rule 4). That node's ability is granted from its definition and
+//   not resolvable by name, so the client's check before commit cannot read it: the find comes
+//   while predicting, and the client's late path (`LateNonPredictable`) unwinds the request and
+//   sends it unpredicted. That path reports `predict:B, unwind:B`: what happened.
 // - `tick_draws`: Regen is applied with an effect stream, the stream of (`tick_seed`, Sub 0)
 //   (`ApplyOptions.stream`), and each of its executions draws `tick_draws` raw words from it in
 //   the controller's `onExecution`. `period.stream` is that instance's stream in a checkpoint; a
@@ -30,7 +34,7 @@
 // - An authoritative `state` becomes a ControllerCheckpoint; the observed state is read back from
 //   `captureState()`.
 import { errorCode, type RuntimeErrorCode } from '../src/errors.ts';
-import { activationOwnedTagsEffect } from '../src/gc/abilities.ts';
+import { activationOwnedTagsEffect, normalizeAbility } from '../src/gc/abilities.ts';
 import type { ControllerCheckpoint, EffectInstanceState } from '../src/gc/checkpoint.ts';
 import { ControllerGroup, GameplayController } from '../src/gc/controller.ts';
 import { PredictionClient, type ActivationRequest } from '../src/gc/prediction.ts';
@@ -69,10 +73,11 @@ export function runPredictionFixture(f: BehaviorFixture): BehaviorObservation[] 
     ['Hit', { Name: 'Hit', DurationPolicy: 'Instant', Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -1 }] }],
     ['HitAuthorityOnly', { Name: 'HitAuthorityOnly', DurationPolicy: 'Instant', EffectTags: ['Gameplay.Effect.AuthoritativeOnly'], Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -1 }] }],
     ['Broken', { Name: 'Broken', DurationPolicy: 'HasDuration' }], // refused by the spec: no Duration
-    ['Calc', { Name: 'Calc', DurationPolicy: 'Instant', Executions: [{}] }], // not implemented: an Execution Calculation
+    ['Late', { Name: 'Late', DurationPolicy: 'Instant', Executions: [{ CalculatorClass: 'Secret' }] }], // Secret: Predictable false
     ['Regen', { Name: 'Regen', DurationPolicy: 'Infinite', Period: { Period: period || 1 }, Modifiers: [{ Attribute: 'Mana', Operation: 'Add', Magnitude: tick }], ...(tickDraws && { Executions: [{ CalculatorClass: 'Draws' }] }) }],
   ]);
   const abilities = new Map<string, Obj>();
+  const hidden = new Set<string>(); // abilities granted from their definition, not resolvable by name
   const cooldownTag = (label: string) => `Cooldown.N${label.replace(':', '.S')}`;
   const ownedTag = (label: string) => `Active.N${label.replace(':', '.S')}`;
   const held = new Map<string, string>(); // effect name -> the tag it grants
@@ -100,10 +105,11 @@ export function runPredictionFixture(f: BehaviorFixture): BehaviorObservation[] 
         Tasks: [
           ...(node.target ? [{ Type: 'ApplyEffectToTarget', Params: { EffectClass: node.authority_only ? 'HitAuthorityOnly' : 'Hit' } }] : []),
           ...(flags.local ? [{ Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Broken' } }] : []),
-          ...(flags.late ? [{ Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Calc' } }] : []),
+          ...(flags.late ? [{ Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Late' } }] : []),
           { Type: 'WaitGameplayEvent', Params: { EventTag: 'Event.Never' } },
         ],
       });
+      if (flags.late) hidden.add(name);
     }
     return name;
   };
@@ -125,16 +131,17 @@ export function runPredictionFixture(f: BehaviorFixture): BehaviorObservation[] 
   // The enemy shares the group, so an attempt's target is named in a checkpoint by its group id.
   // `Draws` draws `tick_draws` words from the instance's effect stream at each execution and writes nothing.
   const group = new ControllerGroup({ monotonicClock: 'host', calculations: {
+    Secret: { predictable: false, execute: () => [] },
     Draws: { execute: (_s, _t, c) => { for (let i = 0; i < tickDraws; i++) c.rng.nextFloat(); return []; } },
   } });
   const gc = new GameplayController({
     group,
     attributes: [{ Name: 'Mana', BaseValue: (init.mana as number | undefined) ?? 100 }],
-    resolveEffect: (n) => effects.get(n), resolveAbility: (n) => abilities.get(n),
+    resolveEffect: (n) => effects.get(n), resolveAbility: (n) => (hidden.has(n) ? undefined : abilities.get(n)),
   });
   const enemy = new GameplayController({ group, attributes: [{ Name: 'Health', BaseValue: 100 }] });
   const handles = new Map<string, number>();
-  for (const name of abilities.keys()) handles.set(name, gc.grantAbility(name)!);
+  for (const [name, def] of abilities) handles.set(name, gc.grantAbility(hidden.has(name) ? normalizeAbility(def) : name)!);
   if (period) {
     const regen = gc.applyEffect('Regen').handle!;
     if (tickDraws) {

@@ -207,6 +207,10 @@ export class PredictionClient {
   /** Attempt IDs of locally cancelled nodes (§8.8.5). */
   private readonly cancelled = new Set<string>();
   private current = '';
+  /** The Base being predicted by `predict`, not journaled yet; NaN otherwise. */
+  private predicting = NaN;
+  /** While `rebuild` runs: the Bases an update incorporated, still in the journal but not replayed. */
+  private incorporating: ReadonlySet<number> = new Set();
   private readonly onApply: ((node: AppliedNode) => void) | undefined;
   /** The activation stream of each node applied in the current speculation, by attempt ID. */
   private readonly streams = new Map<string, DeterministicRng>();
@@ -343,6 +347,8 @@ export class PredictionClient {
         if (name === undefined) continue;
         let def;
         try { def = this.gc.effectDefinition(name); } catch { continue; }
+        // Refused as AuthoritativeOnly (§13.7), it runs no calculation: not a dependency.
+        if (def.authoritativeOnly) continue;
         if ((def.executions ?? []).some((c) => this.gc.group.calculation(c)?.predictable === false)) return true;
       }
     }
@@ -367,9 +373,11 @@ export class PredictionClient {
     const cues = this.gc.group.cueMark();
     const order = this.gc.group.orderMark();
     let subs: number[];
+    this.predicting = req.base;
     try {
       subs = this.speculate(() => this.apply(req, undefined, false), false, true);
     } catch (e) {
+      this.predicting = NaN;
       // Data the runtime refuses partway: the request is unwound to the state before its root.
       const mutated = this.gc.events.length !== logged;
       this.gc.restoreState(before, { keepOrder: true });
@@ -385,15 +393,14 @@ export class PredictionClient {
       if (e instanceof LateNonPredictable) {
         // Nor the ordering keys it took: they belong to state that is gone.
         this.gc.group.unwindOrder(order);
-        // §9.5 rule 4, §13.4: a non-predictable calculation the check above missed. The speculation is
-        // unwound as above and the request goes to the authority unpredicted, once, as if the check
-        // had found it: no prediction is counted and no grant is taken as missing.
-        // Spec gap: §13.4 asks to unwind "the affected speculation" without saying whether a find in
-        // a dependent node leaves the root and the other nodes predicted. The whole request is
-        // unwound and sent unpredicted: the most conservative reading.
+        // §9.5 rule 4, §13.4: a non-predictable calculation the check above missed. The whole request
+        // is unwound (the activation that found it and its dependants must be; the other activations
+        // of the request may be) and goes to the authority unpredicted, once, as if the check had
+        // found it: no prediction is counted and no grant is taken as missing.
         this.frameActions -= n;
         this.noGrant.clear();
-        this.events.push({ type: 'authority', base: req.base });
+        if (mutated) this.events.push({ type: 'predict', base: req.base });
+        this.events.push({ type: 'unwind', base: req.base });
         return;
       }
       if (!isDataErrorCode(errorCode(e))) throw e;
@@ -401,15 +408,33 @@ export class PredictionClient {
       this.events.push({ type: 'unwind', base: req.base });
       return;
     }
+    this.predicting = NaN;
     if (subs.length) this.record({ kind: 'request', base: req.base, subs, since: { ms: this.now, frame: this.frame } });
+  }
+
+  /**
+   * Whether `attemptId` names an activation this client can unwind for a late find (§13.4): a node
+   * of the request being predicted, or of a journaled request the current replay does not take
+   * from State. Any other activation (an incorporated Base going on from State, an attempt the
+   * authority started) is stopped where it is instead (§13.4 rule 5).
+   */
+  private unwindable(attemptId: string | undefined): boolean {
+    if (attemptId === undefined) return false;
+    const base = Number(attemptId.split(':')[0]);
+    if (!this.requests.get(base)?.nodes.some((n) => predictedAttemptId(base, n.sub) === attemptId)) return false;
+    if (base === this.predicting) return true;
+    return !this.incorporating.has(base) && this.journal.some((r) => r.actions.some((a) => a.kind === 'request' && a.base === base));
   }
 
   private speculate<T>(run: () => T, quiet = false, unwindable = false): T {
     this.gc.speculation = {
       // Only a request's prediction or replay can be unwound for a late non-predictable find (§9.5 rule 4).
       ...(unwindable && {
-        nonPredictable: (def: EffectDefinition, attempt: number | undefined): never => {
-          throw new LateNonPredictable(def, attempt === undefined ? undefined : this.gc.attemptIdOf(attempt));
+        nonPredictable: (def: EffectDefinition, attempt: number | undefined): 'stop' => {
+          const id = attempt === undefined ? undefined : this.gc.attemptIdOf(attempt);
+          // §13.4 rule 5: an activation that is not in the journal is stopped, nothing is unwound.
+          if (attempt !== undefined && !this.unwindable(id)) return 'stop';
+          throw new LateNonPredictable(def, id);
         },
       }),
       // An AuthoritativeOnly application is not shown either (§13.7).
@@ -437,6 +462,11 @@ export class PredictionClient {
    */
   private quietly(run: () => void, unwindable = false, before = this.looping()): void {
     this.speculate(run, true, unwindable);
+    this.reconcile(before);
+  }
+
+  /** The `Add` and `Remove` looping cues from `before` to now (see `quietly`). */
+  private reconcile(before: ReturnType<PredictionClient['looping']>): void {
     for (const m of this.gc.group.controllers) {
       const was = before.get(m) ?? new Map();
       const now = m.loopingCues();
@@ -456,15 +486,37 @@ export class PredictionClient {
 
   /**
    * The Base of the journaled request whose predicted attempt made a late non-predictable
-   * application. Not one (the application has no predicted attempt: a host applying an effect by
-   * hand, an attempt the authority started): `not-implemented`, as there is no request to unwind.
+   * application. An application with no activation at all (the host applying an effect by hand
+   * under prediction) has no request to unwind and no attempt to stop: `not-implemented`, once
+   * `undo` has put the controller back as it was before the call.
    */
-  private owning(e: unknown): number {
+  private owning(e: unknown, undo: () => void): number {
     if (!(e instanceof LateNonPredictable)) throw e;
-    const base = e.attemptId === undefined ? NaN : Number(e.attemptId.split(':')[0]);
-    if (!this.journal.some((r) => r.actions.some((a) => a.kind === 'request' && a.base === base)))
-      throw new UgasError('not-implemented', `effect ${JSON.stringify(e.def.name)}: a calculation with Predictable false applied under a PredictionClient by no predicted request; this runtime does not fall back to the authority for it (§9.5 rule 4)`);
-    return base;
+    if (e.attemptId === undefined) {
+      undo();
+      throw new UgasError('not-implemented', `effect ${JSON.stringify(e.def.name)}: a calculation with Predictable false applied under a PredictionClient by no activation; this runtime does not fall back to the authority for it (§9.5 rule 4)`);
+    }
+    return Number(e.attemptId.split(':')[0]);
+  }
+
+  /** What `undo` restores: the controller's state, cue log, ordering sequence and the client's stream copies. */
+  private mark(): () => void {
+    const state = this.gc.captureState();
+    const cues = this.gc.group.cueMark();
+    const order = this.gc.group.orderMark();
+    const streams = new Map(this.streams);
+    const overlays = new Set(this.overlayLabels);
+    const cancelled = new Set(this.cancelled);
+    return () => {
+      this.gc.restoreState(state, { keepOrder: true });
+      this.gc.group.unwindCues(cues);
+      this.gc.group.unwindOrder(order);
+      this.streams.clear();
+      for (const [id, rng] of streams) this.streams.set(id, this.gc.attemptStream(id) ?? rng);
+      this.overlayLabels = overlays;
+      this.cancelled.clear();
+      for (const id of cancelled) this.cancelled.add(id);
+    };
   }
 
   /**
@@ -475,9 +527,9 @@ export class PredictionClient {
    * Spec gap: rule 4 says to unwind speculation and preserve the request, not what to do with a
    * request already sent predicted. It is left to its authoritative result, never resubmitted.
    */
-  private unpredict(base: number, looping: ReturnType<PredictionClient['looping']>): void {
+  private unpredict(base: number, looping: ReturnType<PredictionClient['looping']>, loud?: Action): void {
     this.dropFromJournal(base);
-    this.rebuild(this.installed, this.checkpointFrame, new Set(), looping);
+    this.rebuild(this.installed, this.checkpointFrame, new Set(), looping, loud);
   }
 
   private dropFromJournal(base: number): void {
@@ -488,11 +540,27 @@ export class PredictionClient {
   /**
    * Installs `state` and replays the journal on it without cues of its own (§13.8.5): a step if its
    * frame is after `checkpointFrame`, a request unless it is `incorporated`. A request found late
-   * to be non-predictable (§9.5 rule 4) leaves the journal and the replay starts again.
+   * to be non-predictable (§9.5 rule 4) leaves the journal and the replay starts again. `loud` is
+   * the step whose cues were withdrawn when it found late: it is replayed with its cues (those of
+   * what stays predicted, once), after the looping cues are reconciled up to its start.
    */
-  private rebuild(state: ControllerCheckpoint, checkpointFrame: number, incorporated: ReadonlySet<number>, looping = this.looping()): void {
+  private rebuild(state: ControllerCheckpoint, checkpointFrame: number, incorporated: ReadonlySet<number>, looping = this.looping(), loud?: Action): void {
     const events = this.events.length;
+    const undo = this.mark();
+    this.incorporating = incorporated;
+    try {
+      this.replayJournal(state, checkpointFrame, incorporated, looping, events, loud, () => {
+        undo();
+        this.events.length = events;
+      });
+    } finally {
+      this.incorporating = new Set();
+    }
+  }
+
+  private replayJournal(state: ControllerCheckpoint, checkpointFrame: number, incorporated: ReadonlySet<number>, looping: ReturnType<PredictionClient['looping']>, events: number, loud: Action | undefined, undo: () => void): void {
     for (let from = state; ;) {
+      const cues = this.gc.group.cueMark();
       this.overlayLabels.clear();
       this.streams.clear();
       // Installed at the local game time the first replayed step started from, so the replayed
@@ -518,7 +586,8 @@ export class PredictionClient {
                 try {
                   subs = this.apply(req, a.subs, true);
                 } catch (e) {
-                  if (!(e instanceof LateNonPredictable)) throw e;
+                  // Found in another request's activation (a wait it set off): that one goes, below.
+                  if (!(e instanceof LateNonPredictable) || (e.attemptId !== undefined && Number(e.attemptId.split(':')[0]) !== a.base)) throw e;
                   // §9.5 rule 4, §13.4: found while the request is replayed: its replay is unwound
                   // and it leaves the journal (see `unpredict`). Spec gap: as there, the request was
                   // sent predicted already; it is not sent again.
@@ -536,8 +605,19 @@ export class PredictionClient {
                 }
                 if (subs.length) actions.push({ ...a, subs });
               } else if (rec.frame > checkpointFrame) {
-                this.gc.advanceUntil(a.simEnd);
-                this.gc.flush();
+                const speculation = this.gc.speculation!;
+                if (a === loud) {
+                  this.reconcile(looping);
+                  speculation.quiet = false;
+                }
+                try {
+                  this.gc.advanceUntil(a.simEnd);
+                  this.gc.flush();
+                } finally {
+                  speculation.quiet = true;
+                }
+                // Its own cues were sent: the looping cues are reconciled from its end only.
+                if (a === loud) for (const m of this.gc.group.controllers) looping.set(m, m.loopingCues());
                 this.events.push({ type: 'replay-step', frame: rec.frame });
                 actions.push(a);
               }
@@ -547,7 +627,8 @@ export class PredictionClient {
         }, true, looping);
       } catch (e) {
         // Found in a replayed step: that request leaves the journal, and the replay starts again.
-        const base = this.owning(e);
+        this.gc.group.unwindCues(cues);
+        const base = this.owning(e, undo);
         this.events.length = events;
         this.dropFromJournal(base);
         continue;
@@ -654,15 +735,19 @@ export class PredictionClient {
     const simStart = this.gc.time;
     const looping = this.looping();
     const cues = this.gc.group.cueMark();
+    const undo = this.mark();
     try {
       this.speculate(() => this.gc.advance(dt), false, true);
     } catch (e) {
       // §9.5 rule 4: a task of a predicted attempt reached a non-predictable calculation. The
       // step's cues go; the step is journaled and the speculation rebuilt without that request.
-      const base = this.owning(e);
+      // An activation not in the journal was stopped instead (§13.4 rule 5) and threw nothing.
+      const base = this.owning(e, undo);
       this.gc.group.unwindCues(cues);
-      this.record({ kind: 'step', dt, simStart, simEnd: simStart + dt, since });
-      this.unpredict(base, looping);
+      const step: Action = { kind: 'step', dt, simStart, simEnd: simStart + dt, since };
+      this.record(step);
+      // The step is replayed with its cues (§13.8.5): those of what stays predicted go out once.
+      this.unpredict(base, looping, step);
       return;
     }
     this.record({ kind: 'step', dt, simStart, simEnd: this.gc.time, since });
@@ -690,6 +775,7 @@ export class PredictionClient {
   cancel(base: number): void {
     const req = this.requests.get(base);
     if (!req) return;
+    const undo = this.mark();
     for (const n of req.nodes) {
       const id = predictedAttemptId(base, n.sub);
       this.cancelled.add(id);
@@ -703,8 +789,9 @@ export class PredictionClient {
       }, false, true);
     } catch (e) {
       // §9.5 rule 4: what the cancellation set off reached a non-predictable calculation in a
-      // predicted attempt. Its cues go; the speculation is rebuilt without that request.
-      const owner = this.owning(e);
+      // predicted attempt. Its cues go; the speculation is rebuilt without that request. An
+      // activation not in the journal was stopped instead (§13.4 rule 5) and threw nothing.
+      const owner = this.owning(e, undo);
       this.gc.group.unwindCues(cues);
       this.unpredict(owner, looping);
     }

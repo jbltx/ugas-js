@@ -779,7 +779,8 @@ describe('PredictionClient: a non-predictable calculation found late (§9.5 rule
   const unpredicted = () => world({ maxActions: 0 });
   const seen = (w: ReturnType<typeof world>) => ({
     state: JSON.stringify(w.gc.captureState()), stream: w.gc.controllerStreamState(), cues: w.group.drainCues().map(({ cue: c }) => `${c.type} ${c.cue} ${c.at}`),
-    events: w.client.events, request: w.client.request(1), journal: w.client.journalBases(), overlays: w.client.overlays(), rng: w.client.stream(1, 0),
+    // The reference never predicted: its events start `authority` where this one's start `predict, unwind`.
+    events: w.client.events.filter((e) => e.type !== 'authority' && e.type !== 'predict' && e.type !== 'unwind'), request: w.client.request(1), journal: w.client.journalBases(), overlays: w.client.overlays(), rng: w.client.stream(1, 0),
   });
   // The authority's result: the activation run on its own state.
   function authority(nodes: string[]) {
@@ -797,7 +798,7 @@ describe('PredictionClient: a non-predictable calculation found late (§9.5 rule
     const req = { base: 1, seed: '42', nodes: [{ sub: 0, parent: null, ability: 'Hidden' }] };
     expect(a.client.submit(structuredClone(req))).toBeUndefined();
     b.client.submit(structuredClone(req));
-    expect(a.client.events).toEqual([{ type: 'authority', base: 1 }, { type: 'send', base: 1 }]);
+    expect(a.client.events).toEqual([{ type: 'predict', base: 1 }, { type: 'unwind', base: 1 }, { type: 'send', base: 1 }]);
     expect(a.gc.currentValue('Mana')).toBe(100);
     expect(seen(a)).toEqual(seen(b));
     const state = authority(['Hidden']);
@@ -820,7 +821,7 @@ describe('PredictionClient: a non-predictable calculation found late (§9.5 rule
     const req = { base: 1, seed: '42', nodes: [{ sub: 0, parent: null, ability: 'Fire' }, { sub: 1, parent: 0, ability: 'Hidden' }] };
     expect(() => a.client.submit(structuredClone(req))).not.toThrow();
     b.client.submit(structuredClone(req));
-    expect(a.client.events).toEqual([{ type: 'authority', base: 1 }, { type: 'send', base: 1 }]);
+    expect(a.client.events).toEqual([{ type: 'predict', base: 1 }, { type: 'unwind', base: 1 }, { type: 'send', base: 1 }]);
     expect(a.gc.currentValue('Mana')).toBe(100);
     expect(a.client.stream(1, 1)).toBeUndefined();
     expect(seen(a)).toEqual(seen(b));
@@ -918,13 +919,14 @@ describe('PredictionClient: a non-predictable calculation found late (§9.5 rule
     expect(keyless(a)).toBe(keyless(b));
   });
 
-  test('applied by an attempt no request predicted (one the authority started) in a step: still not-implemented', () => {
+  test('applied by an attempt no request predicted (one the authority started) in a step: the attempt stops (§13.4 rule 5)', () => {
     const a = world();
     a.gc.tryActivateAbility(a.gc.grantedAbilities().find((g) => g.ability === 'Delayed')!.handle);
     a.client.submit(node(1, 'Fire', '42'));
-    let code: string | undefined;
-    for (let i = 0; i < 3 && !code; i++) try { a.client.step(16, 0.5); } catch (e) { code = errorCode(e); }
-    expect(code).toBe('not-implemented');
+    for (let i = 0; i < 3; i++) expect(() => a.client.step(16, 0.5)).not.toThrow();
+    expect(a.client.journalBases()).toEqual([1]);
+    expect(a.gc.currentValue('Mana')).toBe(90);
+    expect(a.gc.captureState().abilities.active.find((x) => x.attemptId === undefined)).toMatchObject({ cursor: 1 });
   });
 });
 

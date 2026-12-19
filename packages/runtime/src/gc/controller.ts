@@ -571,9 +571,11 @@ export interface Speculation {
   /**
    * Called, instead of the application, when an effect with a calculation that is not predictable
    * is applied (§9.5 rule 4), with the attempt whose Commit or task makes the application when one
-   * does: the caller unwinds the speculation and must not return.
+   * does. Either it throws, and the caller unwinds the speculation, or it returns `'stop'` for an
+   * attempt that cannot be unwound (§13.4 rule 5): the application is not made and the attempt runs
+   * no further task, cleanup tasks included, while what it did before stands.
    */
-  nonPredictable?(def: EffectDefinition, attempt: number | undefined): never;
+  nonPredictable?(def: EffectDefinition, attempt: number | undefined): 'stop';
 }
 
 export interface AbilityEvent { event: 'activated' | 'rejected' | 'ended' | 'cancelled'; ability: string; at: number }
@@ -991,9 +993,9 @@ export class GameplayController {
     }
     if (this.speculation && target !== this) {
       // A predicted application to a GC the client does not own still draws its seed (§13.8.4),
-      // once a calculation that cannot be predicted is ruled out (§9.5 rule 4).
-      this.refuseNonPredictable(def, attempt);
+      // then counts as a find of a calculation that cannot be predicted (§9.5 rule 4).
       if (def.executions && stream) stream.deriveSeed();
+      if (this.refuseNonPredictable(def, attempt)) return;
       this.speculation.overlay(attempt, target, def);
       return;
     }
@@ -1255,10 +1257,11 @@ export class GameplayController {
     for (const t of hits) {
       if (instigator.speculation && t !== instigator) {
         // Under prediction an application to another controller is shown, not made, and still
-        // draws its seed (§13.8.4, §17.3 rule 7). A calculation that cannot be predicted is found
-        // first, as on the predicting controller (§9.5 rule 4).
-        instigator.refuseNonPredictable(def, options.activation?.attempt);
+        // draws its seed (§13.8.4, §17.3 rule 7), then counts as a find of a calculation that
+        // cannot be predicted, as on the predicting controller (§9.5 rule 4). A stopped attempt
+        // makes no further application, so the remaining targets get none.
         if (def.executions && stream) stream.deriveSeed();
+        if (instigator.refuseNonPredictable(def, options.activation?.attempt)) break;
         instigator.speculation.overlay(options.activation?.attempt ?? -1, t, def);
         targets.push({ target: t, result: null });
         continue;
@@ -1269,14 +1272,18 @@ export class GameplayController {
   }
 
   /**
-   * §9.5 rule 4: a calculation that cannot be predicted, found while speculating, aborts the
-   * prediction; the client unwinds it. Where nothing can unwind it (a step, a cancellation), it is
-   * refused. Every application under a speculation reaches this before it draws or shows anything,
-   * on this controller or on another one.
+   * §9.5 rule 4: an application of an effect with a calculation that cannot be predicted, found
+   * while speculating, whatever its result, once its seed is drawn and unless it is refused as
+   * AuthoritativeOnly (§13.7: none of its calculations runs). The client either unwinds the
+   * speculation (the hook throws) or stops the attempt (§13.4 rule 5): then true, the application
+   * is not made and the attempt runs no further task. Without a hook, it is refused.
    */
-  private refuseNonPredictable(def: EffectDefinition, attempt: number | undefined, calcs?: { calc: ExecutionCalculation }[]): void {
-    if (!this.speculation || !(calcs ?? this.calculationsOf(def)).some((c) => c.calc.predictable === false)) return;
-    this.speculation.nonPredictable?.(def, attempt);
+  private refuseNonPredictable(def: EffectDefinition, attempt: number | undefined, calcs?: { calc: ExecutionCalculation }[]): boolean {
+    if (!this.speculation || def.authoritativeOnly || !(calcs ?? this.calculationsOf(def)).some((c) => c.calc.predictable === false)) return false;
+    if (this.speculation.nonPredictable?.(def, attempt) === 'stop') {
+      if (attempt !== undefined) this.abilities.stop(attempt);
+      return true;
+    }
     throw new UgasError('not-implemented', `effect ${JSON.stringify(def.name)}: a calculation with Predictable false cannot run under a PredictionClient; this runtime does not fall back to the authority outside a request's prediction (§9.5 rule 4)`);
   }
 
@@ -1294,7 +1301,6 @@ export class GameplayController {
     // fails the application, which changes nothing.
     if (instigator && !sameInstant(instigator.now, now)) return this.reject(def, now);
     const calcs = this.calculationsOf(def);
-    this.refuseNonPredictable(def, options.activation?.attempt, calcs);
     // §9.5 rule 3: the applier draws the seed of an effect with Executions before the §9.1 tests,
     // whatever their result: from the activation's stream for a Commit or a task, else from this
     // controller's stream. The one place every application draws it.
@@ -1307,6 +1313,9 @@ export class GameplayController {
     const source = instigator ?? this;
     const level = levelOf(options.level);
     if (this.speculation && def.authoritativeOnly) return this.reject(def, now);
+    // §9.5 rule 4: found after the seed and the AuthoritativeOnly refusal, before the §9.1 tests.
+    // A stopped attempt's application is not made: nothing is logged.
+    if (this.refuseNonPredictable(def, options.activation?.attempt, calcs)) return { outcome: 'rejected', handle: null };
 
     // Application tag tests (§9.1), for every policy; a failed application changes nothing.
     if (!def.requiredTags.every((t) => this.tags.matches(t)) || def.blockedTags.some((t) => this.tags.matches(t)))
@@ -1825,10 +1834,13 @@ export class GameplayController {
   private execute(inst: Instance, at: number): void {
     // A live magnitude is evaluated, an OnExecution capture read and every calculation run at each
     // execution (§9.4.2, §9.5), all before the write starts. Then the effect's Modifiers, then the
-    // results, calculations in declaration order. An instance without a stream runs no calculation (§13.8.6).
+    // results, calculations in declaration order. An instance without a stream runs no calculation
+    // (§13.8.6), nor, on a predicting client, one whose effect has a calculation that cannot be
+    // predicted: none of its calculations runs and nothing is drawn.
     const resolved = periodicWrites(inst.modifiers).map((m) => this.resolve(m));
-    const results = inst.stream
-      ? this.runCalculations(this.calculationsOf(inst.def), { def: inst.def, level: inst.level, source: inst.source, captures: inst.captures ?? {}, stream: inst.stream, ...(inst.sourceLast && { sourceLast: inst.sourceLast }) }, at)
+    const calcs = this.calculationsOf(inst.def);
+    const results = inst.stream && !(this.speculation && calcs.some((c) => c.calc.predictable === false))
+      ? this.runCalculations(calcs, { def: inst.def, level: inst.level, source: inst.source, captures: inst.captures ?? {}, stream: inst.stream, ...(inst.sourceLast && { sourceLast: inst.sourceLast }) }, at)
       : [];
     this.attributes.write([...resolved, ...results]);
     this.emit('executed', inst.def.name, at, inst.handle);
