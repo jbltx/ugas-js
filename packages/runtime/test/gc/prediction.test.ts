@@ -780,7 +780,8 @@ describe('PredictionClient: a non-predictable calculation found late (§9.5 rule
   const seen = (w: ReturnType<typeof world>) => ({
     state: JSON.stringify(w.gc.captureState()), stream: w.gc.controllerStreamState(), cues: w.group.drainCues().map(({ cue: c }) => `${c.type} ${c.cue} ${c.at}`),
     // The reference never predicted: its events start `authority` where this one's start `predict, unwind`.
-    events: w.client.events.filter((e) => e.type !== 'authority' && e.type !== 'predict' && e.type !== 'unwind'), request: w.client.request(1), journal: w.client.journalBases(), overlays: w.client.overlays(), rng: w.client.stream(1, 0),
+    // From the first `send` on, the logs are compared exactly.
+    events: w.client.events.slice(w.client.events.findIndex((e) => e.type === 'send')), request: w.client.request(1), journal: w.client.journalBases(), overlays: w.client.overlays(), rng: w.client.stream(1, 0),
   });
   // The authority's result: the activation run on its own state.
   function authority(nodes: string[]) {
@@ -808,8 +809,8 @@ describe('PredictionClient: a non-predictable calculation found late (§9.5 rule
     }
     expect(a.gc.currentValue('Mana')).toBeLessThan(90);
     expect(seen(a)).toEqual(seen(b));
-    // The next request is predicted as usual: the frame's action count was given back.
-    const c = world();
+    // The next request is predicted as usual: the frame's action count was given back (one action a frame).
+    const c = world({ maxActions: 1 });
     c.client.submit({ base: 1, seed: '42', nodes: [{ sub: 0, parent: null, ability: 'Hidden' }] });
     c.client.submit({ base: 2, seed: '43', nodes: [{ sub: 0, parent: null, ability: 'Fire' }] });
     expect(c.client.events.at(-2)).toEqual({ type: 'predict', base: 2 });
