@@ -2,7 +2,7 @@
 # Registered only by controllers that cast. The goblins of the arena do not have it,
 # so an effect that spends Mana changes nothing on them (§9.1).
 
-$schema: https://ugas.jbltx.com/v1.0.0-draft.22/schemas/attribute_set.json
+$schema: https://ugas.jbltx.com/v1.0.0-draft.23/schemas/attribute_set.json
 Name: SpellcastingSet
 Attributes:
   - Name: Mana

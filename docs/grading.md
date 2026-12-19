@@ -22,7 +22,7 @@ const result = gradeScenarioDir('games/duel', scenario, { step: 1 / 60, trace: t
 
 A `pack` scenario is built from the given data, not from the spec's genre packs. `pack.name` is not used. An inline `world` scenario ignores the data.
 
-It grades every part of the pinned format: levels and curves (`level`, `world.curves`, the data's `curve` entities), scenes, regions and movement, and saves, restores and loads of a controller (series S, §14).
+It grades every part of the pinned format: levels and curves (`level`, `world.curves`, the data's `curve` entities), scenes, regions and movement, saves, restores, loads and advances of a controller (series S, §14), with random streams and the advance pass's `"report": true` checks, and random draws (`world.seed`, inline `Roll`, series D).
 
 It also grades the grant and ability parts (`world.grants`, `world.abilities`, `grant`, `trigger` and `ungrant` entries, the `grants` and `ungrant` checks, `grants` in a `saved` check). See [conformance.md](conformance.md#grant-scenarios).
 

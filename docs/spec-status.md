@@ -4,23 +4,24 @@ Which `@ugas/spec` version is pinned, what of it the runtime follows, and what i
 
 ## Spec status
 
-The pin is `@ugas/spec` `1.0.0-draft.22`. Nothing is vendored: the conformance corpora and the arena example come from the installed package. `games/arena/entities/` is a copy of the package's arena example files, unchanged, with its `DamageByLevel` curve.
+The pin is `@ugas/spec` `1.0.0-draft.23`. Nothing is vendored: the conformance corpora and the arena example come from the installed package. `games/arena/entities/` is a copy of the package's arena example files, unchanged, with its `DamageByLevel` curve.
 
 ## Released and not implemented yet
 
 - `Area` on an effect is still refused.
-- §9.5 rule 4: a calculation with `Predictable: false` that the check before the speculative commit does not find (one reached otherwise than through the node's Cost, Cooldown or apply tasks) throws `not-implemented` under a `PredictionClient`; the request is unwound, not sent on as an unpredicted one.
+- §9.5 rule 4, in full: a calculation with `Predictable: false` that the check before the speculative commit does not find (one reached otherwise than through the node's Cost, Cooldown or apply tasks) throws `not-implemented` under a `PredictionClient`; the request is unwound, not sent on as an unpredicted one.
 
 ## Followed and released
 
-- Execution Calculations and their streams (§9.5, §9.5.1, §14.3.6, §15.5, §18.6): calculations a host registers by `CalculatorClass`, the controller stream of each GC, activation streams derived at Commit, and the effect stream the applier draws before the §9.1 tests. The order inside one execution (every calculation runs before anything is written; the `Modifiers`, then the results; a result is written as an Instant modifier) follows a maintainer decision that is not text yet. The scenario driver reads `world.seed` and inline `Roll` calculations as the maintainers described series D, before its PR. See [runtime-notes.md](runtime-notes.md).
+- Execution Calculations and their streams (§9.5, §9.5.1, §14.3.6, §15.5, §18.6): calculations a host registers by `CalculatorClass`, the controller stream of each GC, activation streams derived at Commit, and the effect stream the applier draws before the §9.1 tests. See [runtime-notes.md](runtime-notes.md).
+- What draft.23 released (§5.2, §9.1, §9.5, §13.7, §14.3.6): one execution is one Base Value write, every calculation runs before anything is written, the `Modifiers` in authored order then the results, each written as an Instant modifier, re-clamped and clamped once in dependency order; no seed for an application naming a GC on another clock; a capture of an Attribute its side does not register fails test 3; a `Source` capture with no instigator reads the target; a `RunInMerge` merge takes the `OnApplication` captures again and keeps its first stream; a durational effect with `Executions` and no `Period` draws a seed; a refused `AuthoritativeOnly` effect has drawn its seed on the client. In the core format: `world.seed` and inline `Roll` (series D), streams in saves (`stream`, a record's `Stream`, `S69` to `S76`), and `"report": true` for the advance pass. `gradeScenario` grades all of them.
 - Abilities granted by an effect (§8.1, §8.3, §8.6, §9.8, §14): grants while an instance runs, grant handles and grant order, `removeAbility`, `tryActivateAbilityByName`, `GrantHandles` in saves. See [runtime-notes.md](runtime-notes.md#effect-grants).
 - A request names the grant it activates by its handle (§8.8.1): `grant` on `startAsyncActivation` and on a prediction `RequestNode`. Naming only the ability is a convenience resolved to a handle before the request exists.
-- [jbltx/ugas#246](https://github.com/jbltx/ugas/pull/246) (§9.8 rule 1, §8.8.1), followed, unreleased: notifications of an application come after the whole application; a request always carries a grant handle, and a by-name activation with no grant fails Granted locally and sends nothing.
+- [jbltx/ugas#246](https://github.com/jbltx/ugas/pull/246) (§9.8 rule 1, §8.8.1), released in draft.21: notifications of an application come after the whole application; a request always carries a grant handle, and a by-name activation with no grant fails Granted locally and sends nothing.
 - Destroying a GC (§4.3, §4.5, §8.6), a supplied target that no longer exists (§10), and the offline advance of a save (§14.5), with records that start or expire in the gap and the kept `SourceLastValues` a load and an advance require (§14.3.2, §14.4.1). See [runtime-notes.md](runtime-notes.md#destruction) and [persistence.md](persistence.md).
 - Effect grants under prediction (§13.7, §13.8): a predicted application makes no grant, a predicted removal removes grants and cancels their attempts inside the speculation, and an installed State brings the grants each instance holds.
 
-These were followed on spec `main` before draft.18 to draft.22 shipped them.
+These were followed on spec `main` before draft.18 to draft.23 shipped them.
 
 - [jbltx/ugas#175](https://github.com/jbltx/ugas/pull/175) (§8.3, §8.4, §8.6, §10.7, §10.8): block and cancel tags act on other grants only, a cancel reaches every attempt in activation order, a bad cost or cooldown is refused at grant, a `WaitAny` child can wait and the first to complete at once stops the rest, `WaitDelay` 0 is no wait.
 - [jbltx/ugas#177](https://github.com/jbltx/ugas/pull/177) (§17.2): the GC identifier is creation order.
@@ -41,5 +42,5 @@ These were followed on spec `main` before draft.18 to draft.22 shipped them.
 - Effect handles (§9.1, §9.9), decided after [jbltx/ugas#230](https://github.com/jbltx/ugas/pull/230) and now in the §9.9 text: every successful application takes the next effect handle, Instant included. A merge takes none and returns the handle it merged into.
 - The startup effects rename (§4.6, §18.2). A controller's startup effects are `StartupEffects`, entries `{EffectClass, Level?}`; the old `ActiveEffects` key is refused. A placement's `StartupEffects` entries are `{EffectClass, Level?}` objects, applied at `Level` (1 when absent). The core format's `configuration.startup_effects` replaces `active_effects`.
 - State persistence (§14): a controller's `GCSnapshot` and a world save, with the six refusals of §14.4.1. A load validates the document against the package's `gc_snapshot.json` or `world_save.json`. Series S passes, and the grading API grades it. See [persistence.md](persistence.md).
-- Player control after a world load (§14.6, §11.9) follows a maintainer decision that is not text yet: each placement in the world with a `PlayerIndex` is the GC that player controls, and the load is a change of GC for every player.
+- Player control after a world load (§14.6, §11.9), text since draft.21: each placement in the world with a `PlayerIndex` is the GC that player controls, and the load is a change of GC for every player.
 - Generated effects take no handle (§9.9, §9.7). The `OwnedTags`, `StartupTags`, `ActivationOwnedTags` and region `GrantedTags` effects take handles below zero, one sequence per controller, so authored applications get the numbers the text gives them.

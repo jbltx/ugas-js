@@ -1,8 +1,9 @@
 // Series D (random draws) as the spec maintainers described it: `world.seed` and inline `Roll`
-// calculations, driven through the scenario driver. The format schema the public `gradeScenario`
-// pins does not know them yet.
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+// calculations, driven through the scenario driver and graded by the public `gradeScenario`.
 import { describe, expect, test } from 'vitest';
+import type { Game } from '../src/game.ts';
+import { gradeScenario } from '../src/index.ts';
+import { loadCore } from '../conformance/run.ts';
 import { DeterministicRng } from '../src/gc/rng.ts';
 import { compareCore } from '../src/scenario/compare.ts';
 import { playCoreScenario, type Play } from '../src/scenario/driver.ts';
@@ -124,16 +125,17 @@ describe('saved: stream and Stream', () => {
   });
 });
 
-// The pinned package does not ship these yet: set UGAS_SPEC_CORE to the `conformance/core` folder of a
-// spec checkout that has them to run this; without it the block is skipped.
-const SPEC_CORE = process.env.UGAS_SPEC_CORE ?? '';
-describe.skipIf(!SPEC_CORE || !existsSync(SPEC_CORE))('the spec scenarios S69 to S76 and D01 to D08', () => {
+describe('the spec scenarios S69 to S76 and D01 to D08', () => {
   test('play and compare with no problems', () => {
-    const files = readdirSync(SPEC_CORE).filter((f) => /^(S69|S7[0-6]|D0[1-8])-.*\.json$/.test(f));
-    expect(files).toHaveLength(16);
-    for (const f of files) {
-      const s = JSON.parse(readFileSync(`${SPEC_CORE}/${f}`, 'utf8')) as CoreScenario;
-      expect([f, compareCore(s, play(s).observations)]).toEqual([f, []]);
+    const scenarios = loadCore().filter((x) => /^(S69|S7[0-6]|D0[1-8])-/.test(x.id));
+    expect(scenarios).toHaveLength(16);
+    for (const s of scenarios) expect([s.id, compareCore(s, play(s).observations)]).toEqual([s.id, []]);
+  });
+
+  test('gradeScenario grades each of them: the pinned format knows world.seed, Roll and saved.stream', () => {
+    for (const s of loadCore().filter((x) => /^(S69|S7[0-6]|D0[1-8])-/.test(x.id))) {
+      const r = gradeScenario({} as Game, s);
+      expect([s.id, r.status, r.pass]).toEqual([s.id, 'graded', true]);
     }
   });
 });

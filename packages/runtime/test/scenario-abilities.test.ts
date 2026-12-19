@@ -1,7 +1,7 @@
-// The scenario driver's ability parts (conformance/core/README.md on spec main, "Ability
+// The scenario driver's ability parts (conformance/core/README.md, "Ability
 // activation"): `world.abilities` written inline, the `trigger` and `ungrant` entries, the
-// `ungrant` check, `activate` by handle and by name, and `active` with no grant. The corpus
-// scenarios E37 to E52 are not in the installed package yet, so the scenarios here are small and inline.
+// `ungrant` check, `activate` by handle and by name, and `active` with no grant. The package
+// plays E37 to E52; the scenarios here are small and inline.
 import { describe, expect, test } from 'vitest';
 import { compareCore } from '../src/scenario/compare.ts';
 import { playCoreScenario, type Play } from '../src/scenario/driver.ts';
