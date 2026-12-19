@@ -140,3 +140,23 @@ describe('controllerFromConfig: a refused grant (§4.3)', () => {
       .toEqual([{ ability: 'GA_Block', code: 'data-refused', reason: 'unknown ability "GA_Block"' }]);
   });
 });
+
+describe('controllerFromConfig: effect grants (§9.8 rule 7)', () => {
+  const S = 'https://ugas.jbltx.com/v1.0.0-draft.20/schemas';
+  const doc = (schema: string, body: string) => `---\n$schema: ${S}/${schema}.json\n${body}`;
+  test('an effect entry whose ability is refused is reported once at load, with its effect; applications report nothing again', () => {
+    const { game, issues } = loadGame([{ path: 'g.yaml', text: [
+      doc('attribute_set', 'Name: Stats\nAttributes:\n  - Name: Hits\n    DefaultBaseValue: 0\n'),
+      doc('gameplay_ability', 'Name: Ok\n'),
+      doc('gameplay_ability', 'Name: Far\nTasks:\n  - Type: Teleport\n'),
+      doc('gameplay_effect', 'Name: Gear\nDurationPolicy: Infinite\nGrantedAbilities:\n  - AbilityClass: Far\n  - AbilityClass: Ok\n'),
+      doc('gameplay_controller', 'Name: Hero\nOwnerActor: { ActorType: PlayerState }\nAttributeSets:\n  - Name: Stats\nStartupEffects:\n  - EffectClass: Gear\n'),
+    ].join('\n') }]);
+    expect(issues).toEqual([]);
+    const gc = controllerFromConfig(game, 'Hero');
+    expect(gc.refusedGrants().map((r) => [r.ability, r.code, r.effect])).toEqual([['Far', 'not-implemented', 'Gear']]);
+    gc.applyEffect('Gear');
+    expect(gc.refusedGrants()).toHaveLength(1);
+    expect(gc.grantedAbilities().map((g) => [g.handle, g.ability])).toEqual([[1, 'Ok'], [2, 'Ok']]);
+  });
+});

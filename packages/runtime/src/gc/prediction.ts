@@ -45,11 +45,34 @@
 // and is never rolled back; the ordering sequence only grows, and a restore takes fresh keys.
 import { errorCode, isDataErrorCode, UgasError, type PredictionErrorCode } from '../errors.ts';
 import type { ControllerCheckpoint } from './checkpoint.ts';
+import type { AbilityHandle } from './abilities.ts';
 import type { GameplayController } from './controller.ts';
 import { DeterministicRng, isValidSeed, RNG_PROFILE } from './rng.ts';
 
-/** One node of an activation request: `sub` its index, `parent` an earlier node's `sub` (null for the root). */
-export interface RequestNode { sub: number; parent: number | null; ability: string; target?: string }
+/**
+ * One node of an activation request: `sub` its index, `parent` an earlier node's `sub` (null for
+ * the root). `grant` names the grant the node activates by its handle (§8.8.1); a handle that is no
+ * grant of `ability` makes the node ineligible (Granted). Without it, `submit` resolves it before the
+ * request is kept: a predicted node attempts the grants of `ability` in grant order and records the
+ * one that activated; none activated, the first; not predicted, the first grant whose §8.3 checks
+ * pass on the client's state, else the first. A root with no grant of `ability`: `submit` makes no
+ * request (`SubmitRefusal`). A dependent with none, and its descendants, are left out (`SubmitDropped`). From then on the request
+ * names that handle, on a replay too.
+ */
+/**
+ * A request sent without some of its declared nodes (§8.8.1): each by-name dependent of an ability
+ * the controller holds no grant of failed the Granted check locally and is no node, nor is any
+ * descendant of it. `dropped` lists their Subs; the others keep their declared Subs.
+ */
+export interface SubmitDropped { failed: 'Granted'; dropped: number[] }
+
+/**
+ * A `submit` refused locally: its root (`sub` 0) names, by name, an ability the controller holds
+ * no grant of, so it fails the Granted check and no request is made (§8.8.1).
+ */
+export interface SubmitRefusal { failed: 'Granted'; sub: number }
+
+export interface RequestNode { sub: number; parent: number | null; ability: string; grant?: AbilityHandle; target?: string }
 
 /**
  * An activation request (§13.4): one per independent input, sent once with all its nodes. `base`
@@ -71,7 +94,7 @@ export interface PredictionUpdate {
   checkpointFrame: number;
   /** The highest Base B such that every Base <= B of the epoch is terminal; 0 for none. */
   resolvedThrough: number;
-  /** Per request, whether each node (by `sub`) was accepted. */
+  /** Per request, whether each listed node was accepted, in the request's order (`request(base)`). */
   outcomes: { base: number; accepted: boolean[] }[];
   /** Bases the checkpoint represents that have no outcome in this update (`IncludedBases`). A Base with an outcome is incorporated without being listed. */
   includedBases: number[];
@@ -153,6 +176,10 @@ export class PredictionClient {
   private nextBase = 1;
   private frameActions = 0;
   private readonly requests = new Map<number, ActivationRequest>();
+  /** Each kept request as `submit` was given it, for retransmissions: by-name nodes get a handle and some are left out. */
+  private readonly declared = new Map<number, string>();
+  /** Nodes by name an attempt found no grant for while predicting: they and their descendants are no nodes. */
+  private readonly noGrant = new Set<number>();
   private readonly terminal = new Map<number, boolean[]>();
   private journal: JournalRecord[] = [];
   /** The last authoritative state (at first: the controller as given), installed when speculation is discarded. */
@@ -188,6 +215,15 @@ export class PredictionClient {
   }
 
   /** The Bases the journal holds, in journal order. */
+  /**
+   * The request of this Base as it goes on the wire (§13.4), a copy: every node names its grant by
+   * its handle (§8.8.1), including a node sent by ability name. Undefined for an unknown Base.
+   */
+  request(base: number): ActivationRequest | undefined {
+    const r = this.requests.get(base);
+    return r && (JSON.parse(JSON.stringify(r)) as ActivationRequest);
+  }
+
   journalBases(): number[] {
     return this.journal.flatMap((r) => r.actions.flatMap((a) => (a.kind === 'request' ? [a.base] : [])));
   }
@@ -219,16 +255,17 @@ export class PredictionClient {
    * watermark is ignored; a known Base with the same payload is a retransmission (ignored), with
    * another throws `request-identity-reused`.
    */
-  submit(req: ActivationRequest): void {
-    if (req.base <= this.watermark) return;
+  submit(req: ActivationRequest): SubmitRefusal | SubmitDropped | undefined {
+    if (req.base <= this.watermark) return undefined;
     const payload = JSON.parse(JSON.stringify({
-      base: req.base, nodes: req.nodes.map((n) => ({ sub: n.sub, parent: n.parent, ability: n.ability, target: n.target ?? null })),
+      base: req.base, nodes: req.nodes.map((n) => ({ sub: n.sub, parent: n.parent, ability: n.ability, ...(n.grant !== undefined && { grant: n.grant }), target: n.target ?? null })),
       seed: req.seed ?? null, rngProfile: req.rngProfile ?? RNG_PROFILE,
     })) as ActivationRequest;
     const known = this.requests.get(req.base);
     if (known) {
-      if (!same(known, payload)) fail('request-identity-reused', `submit: Base ${req.base} reused with a different payload`);
-      return;
+      // The same request as declared, whichever grants its by-name nodes were resolved to.
+      if (this.declared.get(req.base) !== JSON.stringify(payload)) fail('request-identity-reused', `submit: Base ${req.base} reused with a different payload`);
+      return undefined;
     }
     if (req.base !== this.nextBase || req.base > 0xffffffff) fail('invalid-base', `submit: Base ${req.base} is not the next one (${this.nextBase})`);
     if (this.requests.size >= this.limits.maxRequests) fail('request-budget-exhausted', `submit: ${this.requests.size} requests already known`);
@@ -238,10 +275,38 @@ export class PredictionClient {
       if (i === 0 ? n.parent !== null : n.parent === null || !seen.has(n.parent)) fail('invalid-parent', `submit: node ${i} has parent ${n.parent}`);
       seen.add(n.sub);
     });
+    // A by-name activation of an ability the controller holds no grant of fails the Granted check
+    // locally (§8.8.1). A root: no request is made (no Base, no journal, nothing to send). A
+    // dependent: it adds no node and takes no Sub, and its descendants never run, so they are no
+    // nodes either. The root and the other nodes go, with their declared Subs.
+    const held = (ability: string) => this.gc.grantedAbilities().some((g) => g.ability === ability);
+    const root = payload.nodes[0]!;
+    if (root.grant === undefined && !held(root.ability)) return { failed: 'Granted', sub: 0 };
+    const dropped = new Set<number>();
+    for (const n of payload.nodes)
+      if ((n.parent !== null && dropped.has(n.parent)) || (n.grant === undefined && !held(n.ability))) dropped.add(n.sub);
+    const declared = JSON.stringify(payload);
+    payload.nodes = payload.nodes.filter((n) => !dropped.has(n.sub));
     this.nextBase++;
     this.requests.set(req.base, payload);
+    this.declared.set(req.base, declared);
+    this.noGrant.clear();
     this.predict(payload);
+    // A grant an earlier node's prediction removed: that node found none, and goes as above.
+    for (const n of payload.nodes) if (n.parent !== null && this.noGrant.has(n.parent)) this.noGrant.add(n.sub);
+    for (const sub of this.noGrant) dropped.add(sub);
+    payload.nodes = payload.nodes.filter((n) => !dropped.has(n.sub));
+    // The request names a grant by its handle, always (§8.8.1). A node not predicted: the first
+    // grant whose §8.3 checks pass on the client's state, tested without activating; none
+    // passing, the first.
+    for (const n of payload.nodes) {
+      if (n.grant !== undefined) continue;
+      const grants = this.gc.grantedAbilities().filter((g) => g.ability === n.ability);
+      const target = n.target == null ? undefined : this.resolveTarget(n.target);
+      n.grant = (grants.find((g) => this.gc.checkAbilityActivation(g.handle, target) === undefined) ?? grants[0]!).handle;
+    }
     this.events.push({ type: 'send', base: req.base });
+    return dropped.size ? { failed: 'Granted', dropped: [...dropped].sort((a, b) => a - b) } : undefined;
   }
 
   private predict(req: ActivationRequest): void {
@@ -322,18 +387,39 @@ export class PredictionClient {
     }
   }
 
+  /** The grant a node activates (§8.8.1), or null when it names none the controller holds. */
+  private grantOf(node: RequestNode): AbilityHandle | null {
+    const grants = this.gc.grantedAbilities().filter((g) => g.ability === node.ability);
+    return grants.some((g) => g.handle === node.grant) ? node.grant! : null;
+  }
+
   /** Activates the request's nodes (only `allowed` ones on a replay); a child needs its parent applied. */
   private apply(req: ActivationRequest, allowed: number[] | undefined, replay: boolean): number[] {
     const applied: number[] = [];
     for (const node of req.nodes) {
       if (allowed && !allowed.includes(node.sub)) continue;
+      // Below a node that found no grant: no node, no event (submit leaves them out).
+      if (!replay && node.parent !== null && this.noGrant.has(node.parent)) { this.noGrant.add(node.sub); continue; }
       let ok = node.parent === null || applied.includes(node.parent);
       // Started again on every application (§9.5.1): a replay draws the same words.
       const rng = new DeterministicRng(req.seed!, node.sub);
       if (ok) {
-        const handle = this.gc.grantedAbilities().find((g) => g.ability === node.ability)?.handle ?? null;
         this.current = predictedAttemptId(req.base, node.sub);
-        ok = this.gc.tryActivateAbility(handle, node.target == null ? undefined : this.resolveTarget(node.target), { attemptId: this.current, stream: rng }).activated;
+        const target = node.target == null ? undefined : this.resolveTarget(node.target);
+        if (node.grant === undefined) {
+          // Sent by name: the grants of the ability in grant order, locally; the request is for
+          // the one that activated (§8.3, §8.8.1).
+          ok = false;
+          const grants = this.gc.grantedAbilities().filter((x) => x.ability === node.ability);
+          // No grant now (an earlier node's prediction removed it): no node (§8.8.1).
+          if (!grants.length && !replay) { this.noGrant.add(node.sub); continue; }
+          for (const g of grants) {
+            ok = this.gc.tryActivateAbility(g.handle, target, { attemptId: this.current, stream: rng }).activated;
+            if (ok) { node.grant = g.handle; break; }
+          }
+          // None activated: the first grant.
+          if (!ok) node.grant = grants[0]!.handle;
+        } else ok = this.gc.tryActivateAbility(this.grantOf(node), target, { attemptId: this.current, stream: rng }).activated;
       }
       if (!ok) {
         this.events.push({ type: 'ineligible', base: req.base, sub: node.sub });
@@ -441,6 +527,7 @@ export class PredictionClient {
     this.epoch = epoch;
     if (owner !== undefined) this.owner = owner;
     this.requests.clear();
+    this.declared.clear();
     this.terminal.clear();
     this.cancelled.clear();
     this.revision = this.watermark = 0;
@@ -468,8 +555,10 @@ export class PredictionClient {
         const req = this.requests.get(group.base);
         if (resolved.has(group.base) || !req) return 'outcome-group-unknown-or-duplicate';
         if (group.accepted.length !== req.nodes.length) return 'outcome-partial';
+        // One outcome per listed node, in order; a Sub left out of the request has none.
+        const at = new Map(req.nodes.map((n, i) => [n.sub, i]));
         for (const [i, n] of req.nodes.entries())
-          if (group.accepted[i] && n.parent !== null && !group.accepted[n.parent]) return 'outcome-dependency';
+          if (group.accepted[i] && n.parent !== null && !group.accepted[at.get(n.parent)!]) return 'outcome-dependency';
         const known = this.terminal.get(group.base);
         if (known && !same(known, group.accepted)) return 'outcome-changed';
         resolved.set(group.base, [...group.accepted]);
@@ -493,6 +582,7 @@ export class PredictionClient {
     for (const base of [...this.requests.keys()]) {
       if (base > u.resolvedThrough) continue;
       this.requests.delete(base);
+    this.declared.delete(base);
       this.terminal.delete(base);
     }
     // A record stays while its Base is above the watermark or the checkpoint holds the attempt active.

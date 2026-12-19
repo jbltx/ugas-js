@@ -53,9 +53,14 @@ export interface EffectInstanceState {
    * none. An authoritative State may leave it out (§13.8.6): the instance then runs no calculation.
    */
   stream?: RngState;
+  /**
+   * The handles of the grants a running instance holds (§9.8), in declaration order; absent when it
+   * holds none. A checkpoint written before effects granted has none.
+   */
+  grants?: number[];
 }
 
-/** One ability grant. `ability` is a registered ability's `Name`, or the whole definition. */
+/** One ability grant. Which instance holds it is on the instance (`EffectInstanceState.grants`). `ability` is a registered ability's `Name`, or the whole definition. */
 export interface GrantState { handle: number; ability: string | AbilityDefinition; level: number; inputId?: string }
 
 /** What a waiting task waits for; `began` is its ordering key, `due` a delay's due time. */

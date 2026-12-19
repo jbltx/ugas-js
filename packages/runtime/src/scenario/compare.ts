@@ -33,7 +33,7 @@ const intEqual = (actual: unknown, expected: number) =>
 export function expectedValue(exp: CoreExpectation): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   const e = exp as unknown as Record<string, unknown>;
-  for (const k of ['current', 'base', 'tags', 'all_tags', 'count', 'outcome', 'reason', 'sequence', 'affordable', 'active', 'effects'])
+  for (const k of ['current', 'base', 'tags', 'all_tags', 'count', 'outcome', 'reason', 'sequence', 'affordable', 'active', 'effects', 'grants'])
     if (e[k] !== undefined) out[k] = e[k];
   return out;
 }
@@ -109,6 +109,10 @@ export function judgeCoreExpectation(exp: CoreExpectation, obs: unknown, tol: To
     case 'scene':
       exact('loaded', exp.loaded, obs.loaded);
       break;
+    case 'grants':
+      // The whole list in grant order; handle numbers never appear (README, "grants").
+      if (!grantsEqual(exp.grants, obs.grants)) diff('grants', exp.grants, obs.grants);
+      break;
     case 'saved':
       judgeSaved(exp, obs.document, tol, diff, problems, sets);
       break;
@@ -125,7 +129,7 @@ export function judgeCoreExpectation(exp: CoreExpectation, obs: unknown, tol: To
  * `ActivationOrder` and `SourceLastValues` are never compared. `QueueIndex` is written flat.
  */
 const RECORD_FIELDS = ['EffectClass', 'DurationPolicy', 'Level', 'InstigatorGC', 'SourceAbility', 'RemainingDuration',
-  'PeriodicState', 'QueueIndex', 'CapturedAttributes', 'SetByCallerMagnitudes', 'Stream'] as const;
+  'PeriodicState', 'QueueIndex', 'CapturedAttributes', 'SetByCallerMagnitudes', 'Stream', 'GrantHandles'] as const;
 /** Integer record fields, compared exactly; every other number within the tolerance. */
 const INTEGER_FIELDS = new Set(['Level', 'ExecutionCount', 'QueueIndex']);
 
@@ -165,6 +169,17 @@ function judgeSaved(exp: Extract<CoreExpectation, { check: 'saved' }>, doc: unkn
     const bases = new Map(doc.AttributeSets.flatMap((set) => set.Attributes.map((a) => [a.Name, a.BaseValue] as const)));
     for (const [name, w] of Object.entries(exp.base)) if (!numbersEqual(bases.get(name), w, tol)) diff(`base.${name}`, w, bases.get(name));
   }
+  // Grant order is ascending Handle (§8.1, §14.2), and a record's GrantHandles are in declaration order.
+  const handles = doc.GrantedAbilities.map((g) => Number(g.Handle));
+  if (handles.some((h, i) => i > 0 && h <= handles[i - 1]!)) diff('document.GrantedAbilities', 'grant order (ascending Handle)', handles);
+  for (const r of doc.ActiveEffects as unknown as { Handle: string; GrantHandles?: string[] }[]) {
+    const held = (r.GrantHandles ?? []).map(Number);
+    if (held.some((h, i) => i > 0 && h <= held[i - 1]!)) diff(`document.ActiveEffects[${r.Handle}].GrantHandles`, 'ascending', held);
+  }
+  if (exp.grants) {
+    const got = doc.GrantedAbilities.map(({ Handle: _, ...g }) => g);
+    if (!grantsEqual(exp.grants, got)) diff('grants', exp.grants, got);
+  }
   if (exp.effects) {
     const got = doc.ActiveEffects as unknown as Record<string, unknown>[];
     if (got.length !== exp.effects.length) {
@@ -178,10 +193,25 @@ function judgeSaved(exp: Extract<CoreExpectation, { check: 'saved' }>, doc: unkn
         const want = field === 'QueueIndex' ? (w.QueueIndex === undefined ? undefined : { QueueIndex: w.QueueIndex }) : w[field];
         if (want === undefined) {
           if (Object.hasOwn(g, key)) diff(`effects[${i}].${key}`, null, g[key]);
+        } else if (key === 'GrantHandles') {
+          // A count: the handle numbers are the runtime's.
+          const n = Array.isArray(g[key]) ? (g[key] as unknown[]).length : undefined;
+          if (n !== want) diff(`effects[${i}].GrantHandles`, want, n);
         } else if (!valuesEqual(want, g[key], tol, key)) diff(`effects[${i}].${key}`, want, g[key]);
       }
     });
   }
+}
+
+/** Two grant lists: the same entries in the same order, each with the same keys and values. */
+function grantsEqual(want: readonly unknown[], got: unknown): boolean {
+  if (!Array.isArray(got) || got.length !== want.length) return false;
+  return want.every((w, i) => {
+    const g: unknown = got[i];
+    if (!isObj(w) || !isObj(g)) return false;
+    const wk = Object.keys(w), gk = Object.keys(g);
+    return wk.length === gk.length && wk.every((k) => Object.hasOwn(g, k) && (k === 'level' || k === 'Level' ? intEqual(g[k], w[k] as number) : g[k] === w[k]));
+  });
 }
 
 /** Differences between one core expectation and its observation; empty means pass. */

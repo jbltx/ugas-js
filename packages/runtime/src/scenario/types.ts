@@ -17,7 +17,9 @@ export interface CoreScenario {
    * are the controllers.
    */
   world?: { attributes?: Json[]; effects: Json[]; owned_tags?: string[]; controllers?: InlineController[]; curves?: Json[];
-    configurations?: InlineConfiguration[]; scene?: { [key: string]: Json } };
+    configurations?: InlineConfiguration[]; scene?: { [key: string]: Json };
+    /** The configuration's `GrantedAbilities` (§4.6): made at creation, in listed order. */
+    grants?: GrantEntry[] };
   /** `scene`: a scene entity's `Name` in the pack, or a scene written inline. */
   pack?: { name: string; controller?: string; controllers?: Json[]; scene?: string | { [key: string]: Json }; [key: string]: Json | undefined };
   /**
@@ -39,10 +41,30 @@ export interface CoreScenario {
      * (§14.4): accepted, or refused with a reason of §14.4.1 and nothing changed. Needs `id`
      * (series S).
      */
-    load?: Json }[];
+    load?: Json;
+    /**
+     * A grant by title code (`GrantAbility`, §4.5) of this ability, at `level` (1 when absent) and
+     * bound to `input`; `ungrant_at` removes it with `RemoveAbility` on the handle it returned.
+     */
+    grant?: string; input?: string; ungrant_at?: number;
+    /** With `activate`: one grant of the ability, named without a handle number. */
+    handle?: GrantRef }[];
   duration: number;
   expect: CoreExpectation[];
 }
+
+/** One `GrantedAbilities` entry (§4.6, §9.8). */
+export interface GrantEntry { AbilityClass: string; Level?: number; InputID?: string }
+
+/**
+ * One grant an `activate` entry names: held by the instance an `apply` entry created (its
+ * `entry`-th grant of the ability, from 0), made by a `grant` entry, or the `position`-th grant
+ * of the ability in grant order (§8.1).
+ */
+export type GrantRef = { held_by: string; entry?: number } | { grant: string } | { position: number };
+
+/** One grant as a `grants` check lists it: `held_by` is the id of the application whose instance holds it. */
+export interface ObservedGrant { ability: string; level: number; input?: string; held_by?: string }
 
 /** A controller of an inline world with several controllers (engine part "Several controllers"). */
 export interface InlineController { id: string; attributes: Json[]; owned_tags?: string[] }
@@ -67,7 +89,11 @@ export type CoreExpectation =
    * The snapshot a `save` entry wrote (§14.2, §14.3; series S): `base` compares its Base
    * Values, `effects` its whole `ActiveEffects` list, record by record (`QueueIndex` written flat).
    */
-  | { check: 'saved'; save: string; base?: Record<string, number>; effects?: { [key: string]: Json }[] }
+  | { check: 'saved'; save: string; base?: Record<string, number>; effects?: { [key: string]: Json }[];
+      /** The document's `GrantedAbilities`, compared without `Handle`. */
+      grants?: { [key: string]: Json }[] }
+  /** Every grant of the controller in grant order (§8.1), at one moment. */
+  | { check: 'grants'; controller?: string; at?: number; after?: string; before?: string; grants: ObservedGrant[] }
   /** What a `load` entry did (§14.4, §14.4.1; series S): `reason` when refused. */
   | { check: 'load'; id: string; outcome: LoadOutcome; reason?: LoadRefusalReason };
 
@@ -94,6 +120,8 @@ export interface CoreObservation {
   sequence?: { event: string; at: number }[];
   affordable?: boolean;
   loaded?: boolean;
+  /** `grants`: every grant in grant order. */
+  grants?: ObservedGrant[];
   /** `saved`: the `GCSnapshot` the save wrote, as JSON. */
   document?: Json;
 }

@@ -72,6 +72,7 @@ function coreObservations(s: CoreScenario): CoreObservation[] {
       case 'scene': return { loaded: e.loaded };
       case 'saved': throw new Error('the pinned corpus has no saved check');
       case 'load': return { outcome: e.outcome, ...(e.reason && { reason: e.reason }) };
+      case 'grants': return { grants: clone(e.grants) };
     }
   });
 }

@@ -66,6 +66,20 @@ describe('a save this runtime writes validates against the schema', () => {
     expect(() => checkSnapshot(s)).not.toThrow();
   });
 
+  test('grants held by effect instances: GrantHandles on a running record, none on a waiting one (§14.3)', () => {
+    const gc = new GameplayController({
+      group: new ControllerGroup(), abilities, attributes: [{ Name: 'Power', BaseValue: 10 }, { Name: 'Health', BaseValue: 50 }],
+      effects: [...effects, { Name: 'Stance', DurationPolicy: 'HasDuration', Duration: 2, ExecutionPolicy: 'RunInSequence', GrantedAbilities: [{ AbilityClass: 'Zap', InputID: 'Fire' }, { AbilityClass: 'Zap', Level: 2 }] }],
+    });
+    gc.grantAbility('Zap');
+    gc.applyEffect('Stance');
+    gc.applyEffect('Stance');
+    const s = snap(gc);
+    expect(s.ActiveEffects.map((r) => r.GrantHandles)).toEqual([['2', '3'], undefined]);
+    expect(schemaErrors(gcSchema, s)).toEqual([]);
+    expect(() => checkSnapshot(s)).not.toThrow();
+  });
+
   test('a RunInSequence queue: the running record and the waiting ones', () => {
     const gc = make();
     for (let i = 0; i < 3; i++) gc.applyEffect('Chain');
@@ -262,5 +276,46 @@ describe('series S: every document a save entry writes validates, and so does th
       'expect[0] saved: effects[0].RemainingDuration: expected 7, got 7.5',
       'expect[0] saved: effects[0].PeriodicState: expected null, got {"PeriodElapsed":0.5,"ExecutionCount":2}',
     ]);
+  });
+});
+
+describe('a world save with grants held by effect instances (§9.8, §14.2, §14.6)', () => {
+  const S = 'https://ugas.jbltx.com/v1.0.0-draft.20/schemas';
+  const doc = (schema: string, body: string) => `---\n$schema: ${S}/${schema}.json\n${body}`;
+  const game = () => {
+    const { game, issues } = loadGame([{ path: 'g.yaml', text: [
+      doc('gameplay_tag', 'Tags:\n  - Tag: Event.Go\n'),
+      doc('attribute_set', 'Name: Stats\nAttributes:\n  - Name: Hits\n    DefaultBaseValue: 0\n'),
+      doc('gameplay_ability', 'Name: Ok\n'),
+      doc('gameplay_ability', 'Name: Keep\nTasks:\n  - Type: WaitGameplayEvent\n    Params: { EventTag: Event.Go }\n  - Type: RemoveEffectFromOwner\n    Params: { EffectClass: Temp }\n'),
+      doc('gameplay_effect', 'Name: Gear\nDurationPolicy: Infinite\nGrantedAbilities:\n  - AbilityClass: Ok\n    Level: 2\n'),
+      doc('gameplay_effect', 'Name: Temp\nDurationPolicy: Infinite\nGrantedAbilities:\n  - AbilityClass: Ok\n'),
+      doc('gameplay_controller', 'Name: Hero\nOwnerActor: { ActorType: PlayerState }\nAttributeSets:\n  - Name: Stats\nGrantedAbilities:\n  - AbilityClass: Keep\nStartupEffects:\n  - EffectClass: Gear\n  - EffectClass: Temp\n'),
+      doc('scene', 'Name: T\nPlacements:\n  - Controller: Hero\n    InstanceId: p\n    Position: [0, 0, 0]\n'),
+    ].join('\n') }]);
+    expect(issues, JSON.stringify(issues)).toEqual([]);
+    return game;
+  };
+
+  test('an instance the as-if-cancelled state leaves out goes with its grants; the save validates and loads back', () => {
+    const w = createWorld(game());
+    const gc = w.controller('p');
+    expect(gc.grantedAbilities().map((g) => [g.handle, g.ability, g.sourceEffect?.effect])).toEqual([[1, 'Keep', undefined], [2, 'Ok', 'Gear'], [3, 'Ok', 'Temp']]);
+    expect(gc.tryActivateAbilityByName('Keep').activated).toBe(true);
+    const s = text(w.save());
+    expect(schemaErrors(worldSchema, s)).toEqual([]);
+    const snap = s.Instances[0]!.Snapshot;
+    expect(snap.GrantedAbilities).toEqual([{ AbilityClass: 'Keep', Level: 1, Handle: '1' }]);
+    expect(snap.ActiveEffects.map((r) => [r.EffectClass, r.GrantHandles])).toEqual([['Gear', ['2']]]);
+    expect(snap.LastGrantHandle).toBe('3');
+    expect(gc.grantedAbilities()).toHaveLength(3); // the live world goes on unchanged
+    const fresh = createWorld(game());
+    fresh.load(s);
+    expect(fresh.controller('p').grantedAbilities()).toEqual([
+      { handle: 1, ability: 'Keep', level: 1, active: false },
+      { handle: 2, ability: 'Ok', level: 2, active: false, sourceEffect: { handle: 1, effect: 'Gear' } },
+    ]);
+    expect(fresh.controller('p').applyEffect('Temp').handle).toBe(3);
+    expect(fresh.controller('p').grantedAbilities().at(-1)).toMatchObject({ handle: 4, sourceEffect: { handle: 3, effect: 'Temp' } });
   });
 });

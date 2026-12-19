@@ -6,16 +6,20 @@ Which `@ugas/spec` version is pinned, what of it the runtime follows, and what i
 
 The pin is `@ugas/spec` `1.0.0-draft.20`. Nothing is vendored: the conformance corpora and the arena example come from the installed package. `games/arena/entities/` is a copy of the package's arena example files, unchanged, with its `DamageByLevel` curve.
 
-Nothing the runtime follows is ahead of the pin.
+Ahead of the pin: the scenario driver plays the grant scenarios of spec main (`H01` to `H14`, `S45` to `S53`, unreleased). They join the baseline at the next pin bump. See [conformance.md](conformance.md#grant-scenarios-on-spec-main).
 
 ## Released and not implemented yet
 
-- Abilities granted by an effect (§8.1, §9.8, §13.7). An effect with `GrantedAbilities` is still refused (`not-implemented`). The released schema no longer has `RemoveOnEffectRemoval`.
 - `Executions` and `Area` on an effect are still refused. So the controller stream of a GC (§9.5 rule 5, §18.6), activation streams drawn from it when there is no `PredictionKey`, and the effect stream drawn by the applier before the §9.1 tests are not implemented. `PredictionClient` hands each node its activation stream, and an effect's seed is `deriveSeed()` on it.
-- An asynchronous activation request names a grant by its handle (§8.8.1). `startAsyncActivation` still names the ability and takes its first current grant.
-- `TryActivateAbilityByName` and `RemoveAbility` (§4.5, §8.1, §8.3), and destroying a GC (§4.5, §8.6). Grant handles already ascend, and `grantedAbilities()` lists grants in grant order. A supplied target that no longer exists (§10): the runtime never destroys a GC, and an ability in progress on a GC kept outside the world still targets an instance a world load replaced ([persistence.md](persistence.md#world-save-146)).
+- Offline progression of a save (§14, "gap"): a record that starts or expires in the gap.
+- Destroying a GC (§4.3, §4.5, §8.6). A supplied target that no longer exists (§10): the runtime never destroys a GC, and an ability in progress on a GC kept outside the world still targets an instance a world load replaced ([persistence.md](persistence.md#world-save-146)).
 
 ## Followed and released
+
+- Abilities granted by an effect (§8.1, §8.3, §8.6, §9.8, §14): grants while an instance runs, grant handles and grant order, `removeAbility`, `tryActivateAbilityByName`, `GrantHandles` in saves. See [runtime-notes.md](runtime-notes.md#effect-grants).
+- A request names the grant it activates by its handle (§8.8.1): `grant` on `startAsyncActivation` and on a prediction `RequestNode`. Naming only the ability is a convenience resolved to a handle before the request exists.
+- [jbltx/ugas#246](https://github.com/jbltx/ugas/pull/246) (§9.8 rule 1, §8.8.1), followed, unreleased: notifications of an application come after the whole application; a request always carries a grant handle, and a by-name activation with no grant fails Granted locally and sends nothing.
+- Effect grants under prediction (§13.7, §13.8): a predicted application makes no grant, a predicted removal removes grants and cancels their attempts inside the speculation, and an installed State brings the grants each instance holds.
 
 These were followed on spec `main` before draft.18 to draft.20 shipped them.
 

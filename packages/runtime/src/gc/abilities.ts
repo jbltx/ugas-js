@@ -208,15 +208,23 @@ export interface ActivationResult {
 
 export interface GrantOptions { level?: number; inputId?: string }
 
-export interface GrantedAbility { handle: AbilityHandle; ability: string; level: number; inputId?: string; active: boolean }
+/** The effect instance that holds a grant (§9.8, `AbilitySpec.SourceEffect`): its handle and its effect's `Name`. */
+export interface GrantHolder { handle: number; effect: string }
+
+/** One grant, as `GetGrantedAbilities` lists it (§4.5). `sourceEffect`: the instance that holds it; absent when none does. */
+export interface GrantedAbility { handle: AbilityHandle; ability: string; level: number; inputId?: string; active: boolean; sourceEffect?: GrantHolder }
 
 /**
  * A grant the runtime refused (§4.3): the ability, whether this runtime does not implement it or the
  * specification refuses it, and the reason. The controller exists without the ability.
  */
-export interface RefusedGrant { ability: string; code: DataErrorCode; reason: string }
+export interface RefusedGrant {
+  ability: string; code: DataErrorCode; reason: string;
+  /** The effect whose `GrantedAbilities` entry names the ability (§9.8 "A refused grant"); absent for any other grant. */
+  effect?: string;
+}
 
-interface Grant { handle: AbilityHandle; def: AbilityDefinition; level: number; inputId?: string }
+interface Grant { handle: AbilityHandle; def: AbilityDefinition; level: number; inputId?: string; holder?: GrantHolder }
 
 /** What one waiting task is waiting for. A `WaitAny` is the union of its children's conditions. */
 interface Wait {
@@ -252,8 +260,16 @@ interface Attempt {
 export interface AsyncActivationRequest {
   /** The immutable attempt ID, distinct from the grant handle; the request's identity. */
   attemptId: string;
-  /** The ability, by name: the first current grant of it is the one activated. */
+  /** The ability, by name. */
   ability: string;
+  /**
+   * The grant the request activates, by its handle (§8.8.1). A handle that is no grant of `ability`
+   * fails the Granted check. Without it, a convenience resolved before the request exists: the
+   * grants of the ability in grant order, the first that passes the §8.3 checks is the one; with
+   * none passing, the request is for the last one tried and reports its failure, and with no grant
+   * of the ability it fails the Granted check.
+   */
+  grant?: AbilityHandle;
   /** `TimeoutMs`: real time in milliseconds on the group's monotonic clock; finite and above zero. Default: the controller's `defaultTimeoutMs`. */
   timeoutMs?: number;
 }
@@ -301,6 +317,8 @@ export interface AsyncValidationOptions {
 interface AsyncRequest {
   id: string;
   ability: string;
+  /** The handle the request named, when it named one. */
+  named?: AbilityHandle;
   timeoutMs: number;
   deadline: number;
   /** Start order on this controller, shared with synchronous activations (`Attempt.id`). */
@@ -361,7 +379,17 @@ export class AbilitySystem {
    * Grants an ability. A `Cooldown` effect that is not durational or grants no `Cooldown.*` tag, or a
    * `Cost` effect that is not `Instant`, is an authoring error: the grant is refused with the reason (§8.3).
    */
-  grant(def: AbilityDefinition, options: GrantOptions = {}): AbilityHandle {
+  grant(def: AbilityDefinition, options: GrantOptions = {}, holder?: GrantHolder): AbilityHandle {
+    this.checkGrant(def, options);
+    const g: Grant = { handle: this.nextHandle++, def, level: options.level ?? 1 };
+    if (options.inputId !== undefined) g.inputId = options.inputId;
+    if (holder) g.holder = holder;
+    this.grants.set(g.handle, g);
+    return g.handle;
+  }
+
+  /** Throws the refusal `grant` would make (§4.3, §8.3); takes no handle and changes nothing. */
+  checkGrant(def: AbilityDefinition, options: GrantOptions = {}): void {
     const refuse = (why: string): never => {
       throw new UgasError('data-refused', `ability ${JSON.stringify(def.name)} cannot be granted: ${why} (§8.3)`);
     };
@@ -390,24 +418,25 @@ export class AbilitySystem {
       if (cost.durationPolicy !== 'Instant')
         refuse(`Cost ${JSON.stringify(def.cost)} must be Instant, not ${JSON.stringify(cost.durationPolicy)}`);
     }
-    const g: Grant = { handle: this.nextHandle++, def, level };
-    if (options.inputId !== undefined) g.inputId = options.inputId;
-    this.grants.set(g.handle, g);
-    return g.handle;
   }
 
-  /** Removes a grant; its active attempts are cancelled and its pending ones retired first (§8.6 case 5, §8.8.1). */
-  ungrant(handle: AbilityHandle): boolean {
+  /**
+   * `RemoveAbility` (§4.5): removes a grant no effect instance holds; its active attempts are
+   * cancelled and its pending ones retired first (§8.6 case 5, §8.8.1). False, changing nothing,
+   * for an unknown handle or a grant an instance holds (§9.8 rule 5).
+   */
+  remove(handle: AbilityHandle): boolean {
     return this.ungrantAll([handle]) > 0;
   }
 
   /**
-   * Removes several grants at once (owner teardown is all of them). Their attempts, active or
-   * pending, are retired in the order they were started, across the grants: an active one is
-   * cancelled (§8.6), a pending one terminalizes as `Cancelled` (§8.8.2). Returns how many grants went.
+   * Removes several grants at once. Their attempts, active or pending, are retired in the order
+   * they were started, across the grants: an active one is cancelled (§8.6), a pending one
+   * terminalizes as `Cancelled` (§8.8.2). A grant an instance holds is skipped unless `held` (the
+   * instance's own removal, §9.8 rule 4). Returns how many grants went.
    */
-  ungrantAll(handles: readonly AbilityHandle[]): number {
-    const gone = new Set(handles.map((h) => this.grants.get(h)).filter((g): g is Grant => !!g));
+  ungrantAll(handles: readonly AbilityHandle[], held = false): number {
+    const gone = new Set(handles.map((h) => this.grants.get(h)).filter((g): g is Grant => !!g && (held || !g.holder)));
     const retiring: { started: number; retire: () => void }[] = [];
     for (const a of this.active)
       if (gone.has(a.grant)) retiring.push({ started: a.id, retire: () => { if (a.state === 'active') this.end(a, true); } });
@@ -419,11 +448,32 @@ export class AbilitySystem {
     return gone.size;
   }
 
+  /** Every grant in grant order: ascending handle (§8.1). */
   list(): GrantedAbility[] {
-    return [...this.grants.values()].map((g) => ({
+    return this.inOrder().map((g) => ({
       handle: g.handle, ability: g.def.name, level: g.level, ...(g.inputId !== undefined && { inputId: g.inputId }),
-      active: this.isActive(g.handle),
+      active: this.isActive(g.handle), ...(g.holder && { sourceEffect: { ...g.holder } }),
     }));
+  }
+
+  private inOrder(): Grant[] {
+    return [...this.grants.values()].sort((a, b) => a.handle - b.handle);
+  }
+
+  /**
+   * `TryActivateAbilityByName` (§8.3): the grants of the ability in grant order, stopping at the
+   * first that activates. Each failed attempt reports its own failure. No grant of it: the Granted
+   * check fails once. When none activates, the result is the last attempt's.
+   */
+  tryActivateByName(name: string, target?: GameplayController): ActivationResult {
+    const handles = this.inOrder().filter((g) => g.def.name === name).map((g) => g.handle);
+    let result: ActivationResult = { activated: false, failed: 'Granted' };
+    for (const h of handles) {
+      // A grant an earlier attempt removed fails Granted, as any removed grant does.
+      result = this.tryActivate(h, target);
+      if (result.activated) return result;
+    }
+    return result;
   }
 
   isActive(handle: AbilityHandle): boolean {
@@ -454,6 +504,12 @@ export class AbilitySystem {
   }
 
   /** §8.3 checks 2 to 8 in order; the first that fails, or undefined. `current` is excluded from the pending conflict (§8.4). */
+  /** The §8.3 checks of a grant, with nothing activated or changed; `Granted` for an unknown handle. */
+  checkOnly(handle: AbilityHandle, target?: GameplayController): ActivationCheck | undefined {
+    const grant = this.grants.get(handle);
+    return grant ? this.check(grant, target) : 'Granted';
+  }
+
   private check(grant: Grant, target?: GameplayController, current?: AsyncRequest): ActivationCheck | undefined {
     const def = grant.def;
     const gc = this.owner;
@@ -526,20 +582,30 @@ export class AbilitySystem {
     if (!positiveFinite(timeoutMs)) throw new UgasError('invalid-timeout', `attempt ${JSON.stringify(request.attemptId)}: timeoutMs must be finite and above zero, got ${timeoutMs} (§8.8.1)`);
     const known = this.requests.get(request.attemptId);
     if (known) {
-      if (known.ability !== request.ability || known.timeoutMs !== timeoutMs)
+      if (known.ability !== request.ability || known.named !== request.grant || known.timeoutMs !== timeoutMs)
         throw new UgasError('request-identity-reused', `attempt ${JSON.stringify(request.attemptId)} is known with another payload (§8.8.1)`);
       return this.status(known);
     }
     if (this.requests.size >= this.maxAttemptIds)
       throw new UgasError('request-budget-exhausted', `attempt ${JSON.stringify(request.attemptId)}: the controller already knows ${this.maxAttemptIds} attempt IDs`);
-    const grant = [...this.grants.values()].find((g) => g.def.name === request.ability);
     const r: AsyncRequest = {
       id: request.attemptId, ability: request.ability, timeoutMs, deadline: this.owner.group.monotonicMs + timeoutMs,
       started: this.nextAttempt++, key: this.order(), phase: 'PendingConfirmation',
     };
-    if (grant) r.grant = grant;
+    if (request.grant !== undefined) r.named = request.grant;
+    // A request names one grant (§8.8.1). By name, the grant is resolved first: the grants of the
+    // ability in grant order (§8.3), the first that passes the checks, else the last one tried.
+    let failed: ActivationCheck | undefined = 'Granted';
+    if (request.grant !== undefined) {
+      const g = this.grants.get(request.grant);
+      if (g && g.def.name === request.ability) { r.grant = g; failed = this.check(g, undefined, r); }
+    } else
+      for (const g of this.inOrder().filter((x) => x.def.name === request.ability)) {
+        r.grant = g;
+        failed = this.check(g, undefined, r);
+        if (!failed) break;
+      }
     this.requests.set(r.id, r);
-    const failed = grant ? this.check(grant, undefined, r) : 'Granted';
     if (failed) this.terminalize(r, 'Rejected', failed);
     else this.log('pending', r);
     return this.status(r);
@@ -697,7 +763,7 @@ export class AbilitySystem {
   /** @internal The abilities part of `GameplayController.captureState`. */
   captureState(ref: { ability(def: AbilityDefinition): string | AbilityDefinition; id(gc: GameplayController): number }): ControllerCheckpoint['abilities'] {
     return {
-      grants: [...this.grants.values()].map((g) => ({
+      grants: this.inOrder().map((g) => ({
         handle: g.handle, ability: ref.ability(g.def), level: g.level, ...(g.inputId !== undefined && { inputId: g.inputId }),
       })),
       nextHandle: this.nextHandle,
@@ -725,11 +791,17 @@ export class AbilitySystem {
    * every reference. `shift` moves delay due times; without `keepOrder` waits take fresh keys in the
    * order they began. Runs no task and emits nothing.
    */
-  restoreState(cp: ControllerCheckpoint['abilities'], ref: { ability(a: string | AbilityDefinition): AbilityDefinition; member(id: number): GameplayController }, shift: number, keepOrder: boolean): void {
+  restoreState(
+    cp: ControllerCheckpoint['abilities'],
+    ref: { ability(a: string | AbilityDefinition): AbilityDefinition; member(id: number): GameplayController; holder(grant: number): GrantHolder | undefined },
+    shift: number, keepOrder: boolean,
+  ): void {
     this.grants.clear();
-    for (const x of cp.grants) {
+    for (const x of [...cp.grants].sort((a, b) => a.handle - b.handle)) {
       const g: Grant = { handle: x.handle, def: ref.ability(x.ability), level: x.level };
       if (x.inputId !== undefined) g.inputId = x.inputId;
+      const holder = ref.holder(x.handle);
+      if (holder) g.holder = holder;
       this.grants.set(g.handle, g);
     }
     this.nextHandle = cp.nextHandle;

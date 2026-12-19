@@ -196,3 +196,36 @@ describe('asynchronous activation (§8.8 Path A)', () => {
     expect(trace()).toEqual(['pending:A', 'rejected:A']);
   });
 });
+
+describe('a request names a grant by its handle (§8.8.1)', () => {
+  test('by name, the first grant in grant order that passes the checks is the one the request is for', () => {
+    const { gc, handles } = make();
+    const second = gc.grantAbility('Other')!;
+    // The first grant of Other is active, so it blocks itself; the second passes.
+    gc.tryActivateAbility(handles[1]!);
+    gc.startAsyncActivation({ attemptId: 'B', ability: 'Other' });
+    expect(gc.attempts().find((a) => a.attemptId === 'B')).toMatchObject({ phase: 'PendingConfirmation' });
+    gc.resolveAsyncValidation('B', true);
+    expect(gc.isAbilityActive(second)).toBe(true);
+  });
+
+  test('by name with no grant of the ability fails the Granted check', () => {
+    const { gc } = make();
+    expect(gc.startAsyncActivation({ attemptId: 'A', ability: 'Nothing' })).toMatchObject({ outcome: 'Rejected', rejected: 'Granted' });
+  });
+
+  test('with two grants of one ability, a request names one by its handle', () => {
+    const { gc, handles } = make();
+    const second = gc.grantAbility('Other')!;
+    gc.startAsyncActivation({ attemptId: 'A', ability: 'Other', grant: second });
+    gc.resolveAsyncValidation('A', true);
+    expect([gc.isAbilityActive(handles[1]!), gc.isAbilityActive(second)]).toEqual([false, true]);
+    // The same ID with another grant is another payload.
+    expect(thrown(() => gc.startAsyncActivation({ attemptId: 'A', ability: 'Other', grant: handles[1]! }))).toBe('request-identity-reused');
+  });
+
+  test('a handle that is not a grant of the named ability fails the Granted check', () => {
+    const { gc, handles } = make();
+    expect(gc.startAsyncActivation({ attemptId: 'A', ability: 'Spell', grant: handles[1]! })).toMatchObject({ outcome: 'Rejected', rejected: 'Granted' });
+  });
+});

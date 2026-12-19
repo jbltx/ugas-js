@@ -24,6 +24,8 @@ A `pack` scenario is built from the given data, not from the spec's genre packs.
 
 It grades every part of the pinned format: levels and curves (`level`, `world.curves`, the data's `curve` entities), scenes, regions and movement, and saves, restores and loads of a controller (series S, §14).
 
+The grant parts of spec main (`world.grants`, `grant` entries, the `grants` check, `grants` in a `saved` check) are played by the driver, but `gradeScenario` validates a scenario against the pinned `format.schema.json`, which does not know them yet. It refuses such a scenario with `scenario-invalid` until the next pin bump. See [conformance.md](conformance.md#grant-scenarios-on-spec-main).
+
 The result:
 
 - `status`: `graded`, `unsupported` or `error`. `pass` is true only when graded and every check passes.

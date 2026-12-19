@@ -14,7 +14,7 @@ export {
   type AttributeDefinition, type Bound, type Operation, type ResolvedModifier,
 } from './gc/attributes.ts';
 export { TagContainer, tagAndParents } from './gc/tags.ts';
-export { normalizeEffect, type DurationPolicy, type EffectDefinition, type ExecutionPolicy } from './gc/effects.ts';
+export { normalizeEffect, type DurationPolicy, type EffectAbilityGrant, type EffectDefinition, type ExecutionPolicy } from './gc/effects.ts';
 export {
   GameplayController, OWNED_TAGS_EFFECT, sameInstant, TIME_RESOLUTION,
   type ApplyResult, type ControllerOptions, type ActiveCue, type CueEvent, type CueType, type EffectEvent, type EffectEventKind, type EffectHandle, type Outcome,
@@ -34,7 +34,7 @@ export {
   type AbilityDefinition, type AbilityHandle, type ActivationCheck, type ActivationResult, type Affiliation,
   type AsyncActivationRequest, type AsyncValidationOptions, type AttemptEvent, type AttemptOutcome, type AttemptPhase,
   type AttemptStatus, type RejectionReason,
-  type AttemptId, type GrantedAbility, type GrantOptions, type RefusedGrant, type TargetFilter, type TaskDefinition,
+  type AttemptId, type GrantedAbility, type GrantHolder, type GrantOptions, type RefusedGrant, type TargetFilter, type TaskDefinition,
 } from './gc/abilities.ts';
 export { ControllerGroup, defaultTeamModel } from './gc/controller.ts';
 export type { Relation, Speculation, TeamModel } from './gc/controller.ts';
@@ -61,7 +61,7 @@ export {
 export { errorCode, InvalidSavedStateError, isDataErrorCode, SceneRefusedError, UgasError, type DataErrorCode, type PredictionErrorCode, type RuntimeErrorCode, type SaveRefusalReason } from './errors.ts';
 export {
   PredictionClient, predictedAttemptId,
-  type ActivationRequest, type PredictionEvent, type PredictionOptions, type PredictionUpdate, type RequestNode, type UpdateResult,
+  type ActivationRequest, type PredictionEvent, type PredictionOptions, type PredictionUpdate, type RequestNode, type SubmitDropped, type SubmitRefusal, type UpdateResult,
 } from './gc/prediction.ts';
 export type { ControllerState, RunTrace, TraceEvent, TraceState } from './scenario/driver.ts';
 export {

@@ -269,3 +269,76 @@ describe('speculation hooks', () => {
     expect(a.baseValue('Health')).toBe(150);
   });
 });
+
+describe('grants held by effect instances (§9.8, §13.8.3)', () => {
+  const grantEffects = [
+    { Name: 'Kit', DurationPolicy: 'HasDuration', Duration: 4, GrantedAbilities: [{ AbilityClass: 'Watch', InputID: 'Use' }, { AbilityClass: 'Paid', Level: 2 }] },
+    { Name: 'Stance', DurationPolicy: 'HasDuration', Duration: 2, ExecutionPolicy: 'RunInSequence', GrantedAbilities: [{ AbilityClass: 'Watch' }] },
+    { Name: 'Cost', DurationPolicy: 'Instant', Modifiers: [mod('Power', 'Add', -1)] },
+  ];
+  const grantAbilities = [
+    { Name: 'Watch', Tasks: [{ Type: 'WaitGameplayEvent', Params: { EventTag: 'Event.Go' } }, { Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Cost' } }] },
+    { Name: 'Paid', Cost: 'Cost', Tasks: [{ Type: 'WaitGameplayEvent', Params: { EventTag: 'Event.Never' } }] },
+  ];
+  const build = () => new GameplayController({ attributes: [{ Name: 'Power', BaseValue: 10 }], effects: grantEffects, abilities: grantAbilities });
+  const steps = (gc: GameplayController) => {
+    gc.grantAbility('Watch');
+    gc.applyEffect('Kit');
+    gc.applyEffect('Stance');
+    gc.applyEffect('Stance');
+    gc.tryActivateAbility(2); // Kit's Watch
+    gc.advance(1);
+  };
+
+  test('a checkpoint carries the held grants on their instance; a restore brings back grants, holders and attempts', () => {
+    const gc = build();
+    steps(gc);
+    const cp = json(gc.captureState());
+    expect(cp.effects.map((e) => [e.effect, e.state, e.grants])).toEqual([['Kit', 'active', [2, 3]], ['Stance', 'active', [4]], ['Stance', 'queued', undefined]]);
+    const other = build();
+    other.restoreState(cp);
+    expect(other.grantedAbilities()).toEqual(gc.grantedAbilities());
+    expect(other.grantedAbilities()[1]).toEqual({ handle: 2, ability: 'Watch', level: 1, inputId: 'Use', active: true, sourceEffect: { handle: 1, effect: 'Kit' } });
+    // Both go on the same way: the attempt completes, the hand-over, then Kit's expiry.
+    for (const x of [gc, other]) { x.sendGameplayEvent('Event.Go'); x.advance(1); }
+    expect(other.grantedAbilities()).toEqual(gc.grantedAbilities());
+    expect(other.grantedAbilities().map((g) => g.handle)).toEqual([1, 2, 3, 5]);
+    for (const x of [gc, other]) x.advance(2);
+    expect(other.grantedAbilities()).toEqual(gc.grantedAbilities());
+    expect(other.currentValue('Power')).toBe(gc.currentValue('Power'));
+    expect(json(other.captureState())).toEqual(json(gc.captureState()));
+  });
+  test('the expiry of a restored instance cancels the restored attempt of its grant', () => {
+    const gc = build();
+    steps(gc);
+    const other = build();
+    other.restoreState(json(gc.captureState()));
+    other.advance(3);
+    expect(other.grantedAbilities().map((g) => g.ability)).toEqual(['Watch']);
+    expect(other.removeAbility(1)).toBe(true);
+  });
+  test('a checkpoint written before grants were held restores with none held', () => {
+    const gc = build();
+    gc.grantAbility('Watch');
+    const cp = json(gc.captureState());
+    for (const e of cp.effects) delete e.grants;
+    const other = build();
+    other.restoreState(cp);
+    expect(other.grantedAbilities()).toEqual([{ handle: 1, ability: 'Watch', level: 1, active: false }]);
+  });
+  test('an instance holding a grant the checkpoint does not have, or one held twice, is unresolved and changes nothing', () => {
+    const gc = build();
+    gc.applyEffect('Kit');
+    const cp = json(gc.captureState());
+    const bad = (mutate: (c: ControllerCheckpoint) => void) => {
+      const c = json(cp);
+      mutate(c);
+      const target = build();
+      const before = JSON.stringify(target.captureState());
+      expect(() => target.restoreState(c)).toThrow(expect.objectContaining({ code: 'checkpoint-unresolved' }));
+      expect(JSON.stringify(target.captureState())).toBe(before);
+    };
+    bad((c) => { c.effects[0]!.grants = [9]; });
+    bad((c) => { c.effects[0]!.grants = [1, 1]; });
+  });
+});

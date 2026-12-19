@@ -69,7 +69,12 @@ export interface EffectDefinition {
   authoritativeOnly?: boolean;
   /** `GameplayCues` (§12.2): cue tags, presentation only; absent when the effect lists none. */
   cues?: readonly string[];
+  /** `GrantedAbilities` (§9.8): one grant per entry while an instance runs; absent when the effect lists none. */
+  grantedAbilities?: readonly EffectAbilityGrant[];
 }
+
+/** One `GrantedAbilities` entry of an effect (§9.8 `AbilityGrant`), its `Level` defaulted to 1. */
+export interface EffectAbilityGrant { ability: string; level: number; inputId?: string }
 
 /** The `EffectTags` entry marking an effect only the server applies (§13.7). */
 export const AUTHORITATIVE_ONLY_TAG = 'Gameplay.Effect.AuthoritativeOnly';
@@ -77,9 +82,9 @@ export const AUTHORITATIVE_ONLY_TAG = 'Gameplay.Effect.AuthoritativeOnly';
 type Raw = Record<string, unknown>;
 
 const IGNORED = new Set(['$schema', 'EffectTags', 'Metadata']);
-const UNSUPPORTED = new Set(['Executions', 'Area', 'GrantedAbilities']);
+const UNSUPPORTED = new Set(['Executions', 'Area']);
 const KNOWN = new Set(['Name', 'DurationPolicy', 'Duration', 'Period', 'Modifiers', 'GrantedTags',
-  'ApplicationRequiredTags', 'ApplicationBlockedTags', 'ExecutionPolicy', 'MaxInstances', 'Priority', 'GameplayCues']);
+  'ApplicationRequiredTags', 'ApplicationBlockedTags', 'ExecutionPolicy', 'MaxInstances', 'Priority', 'GameplayCues', 'GrantedAbilities']);
 const OPERATIONS = new Set<Operation>(['Add', 'Multiply', 'AddPost', 'Override']);
 const DURATION_POLICIES = new Set<DurationPolicy>(['Instant', 'HasDuration', 'Infinite']);
 const EXECUTION_POLICIES = new Set<ExecutionPolicy>(['RunInParallel', 'RunInSequence', 'RunInMerge']);
@@ -191,6 +196,24 @@ export function normalizeEffect(raw: unknown): EffectDefinition {
     const n = raw.MaxInstances;
     if (typeof n !== 'number' || !Number.isInteger(n) || n < 1) fail('MaxInstances', 'must be a positive integer');
     def.maxInstances = n as number;
+  }
+
+  if (raw.GrantedAbilities !== undefined) {
+    // An Instant effect is never active, so it cannot grant (§9.8); the schema refuses the key.
+    if (durationPolicy === 'Instant') fail('GrantedAbilities', 'an Instant effect grants no ability (§9.8)');
+    const list = raw.GrantedAbilities;
+    if (!Array.isArray(list)) return fail('GrantedAbilities', 'must be a list');
+    const grants = list.map((g: unknown, i): EffectAbilityGrant => {
+      const field = `GrantedAbilities[${i}]`;
+      if (!isObj(g)) return fail(field, 'must be an object');
+      for (const k of Object.keys(g)) if (k !== 'AbilityClass' && k !== 'Level' && k !== 'InputID') fail(`${field}.${k}`, 'unknown field');
+      if (typeof g.AbilityClass !== 'string' || !g.AbilityClass) return fail(`${field}.AbilityClass`, 'must be an ability Name');
+      const level = g.Level ?? 1;
+      if (typeof level !== 'number' || !Number.isInteger(level) || level < 1) fail(`${field}.Level`, 'must be an integer >= 1');
+      if (g.InputID !== undefined && typeof g.InputID !== 'string') fail(`${field}.InputID`, 'must be a string');
+      return { ability: g.AbilityClass, level: level as number, ...(g.InputID !== undefined && { inputId: g.InputID as string }) };
+    });
+    if (grants.length) def.grantedAbilities = grants;
   }
 
   const mods = raw.Modifiers ?? [];
