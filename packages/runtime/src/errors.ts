@@ -17,6 +17,9 @@
  * - The `SaveRefusalReason`s: a save (§14) refused on load (§14.4.1), thrown as an
  *   `InvalidSavedStateError`. A refused load changes nothing.
  * - `capture-refused`: a capture requested while an operation is open (§14.2); it changes nothing.
+ * - `load-too-early`: a restore or a world load requested while an operation is open, or a world
+ *   load of a save whose scene (one the data has) is not the world's (§14.4). The call was made too
+ *   early: no reason of §14.4.1, not an invalid saved state. It changes nothing.
  * - `capture-unsupported`: state a save cannot name (an effect or ability given as an inline
  *   definition); it changes nothing.
  * - `instigator-without-identity`: a capture with a record whose instigator exists and has no
@@ -24,7 +27,7 @@
  * - The `PredictionErrorCode`s: a request or an authoritative update the prediction client
  *   (§13.4, §13.5) refuses; see `src/gc/prediction.ts`.
  */
-export type RuntimeErrorCode = DataErrorCode | 'invalid-timeout' | 'request-identity-reused' | 'request-budget-exhausted' | 'time-backwards' | 'checkpoint-unresolved' | SaveRefusalReason | 'capture-refused' | 'capture-unsupported' | 'instigator-without-identity' | PredictionErrorCode;
+export type RuntimeErrorCode = DataErrorCode | 'invalid-timeout' | 'request-identity-reused' | 'request-budget-exhausted' | 'time-backwards' | 'checkpoint-unresolved' | SaveRefusalReason | 'capture-refused' | 'load-too-early' | 'capture-unsupported' | 'instigator-without-identity' | PredictionErrorCode;
 /**
  * Why a load is refused (§14.4.1), in the order the checks run: a `Version` this runtime does not
  * read; a document that breaks a rule of its form; a name the data does not have; a record that

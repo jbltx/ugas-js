@@ -19,11 +19,12 @@ import {
   type SpawnPointSnapshot,
   type Vec3,
 } from './snapshot.ts';
-import { ControllerGroup, GameplayController, type EffectHandle } from './gc/controller.ts';
+import { ControllerGroup, GameplayController, OWNED_TAGS_EFFECT, type EffectHandle } from './gc/controller.ts';
 import type { EffectDefinition } from './gc/effects.ts';
 import { controllerFromConfig } from './gc/from-config.ts';
 import type { ExecutionCalculation } from './gc/executions.ts';
 import { loadWorld, saveWorld, type WorldInstance, type WorldSave, type WorldState } from './world-save.ts';
+import { checkLoadAllowed } from './persistence.ts';
 
 export const DEFAULT_MOVE_SPEED = 5;
 const IDENTITY: Quat = [0, 0, 0, 1];
@@ -146,11 +147,15 @@ export interface World extends ViewerPort {
    */
   save(options?: { captureTimestamp?: number }): WorldSave;
   /**
-   * Replaces the world's state with a save of the same scene (§14.6). Throws an
-   * `InvalidSavedStateError` (one of the §14.4.1 reasons) and changes nothing when it is refused.
-   * A load is a change of GC for every player (§11.9): it clears the router, pending input and
-   * buffer, and an input held now stays off until released; raw input and binding remaps are the
-   * host's and stay. It drops the cues not drained yet and emits none.
+   * Replaces the world with a save of its scene (§14.6). Every instance the save lists is a new
+   * controller (`controller(id)` gives it); every controller the world held ends, as a destroyed one
+   * (§4.3), with no event. Throws an `InvalidSavedStateError` (one of the §14.4.1 reasons) and
+   * leaves nothing of the load when it is refused; throws `load-too-early` and changes nothing while
+   * an operation is open, or for a save of another scene of the data. Listeners of `subscribeLoad`
+   * are told once when it completes. A load is a change of GC for every player (§11.9): it clears
+   * the router, pending input and buffer, and an input held now stays off until released; raw input
+   * and binding remaps are the host's and stay. It keeps the cues not drained yet, ahead of later
+   * ones, and emits none: `activeCues()` gives the looping cues of the loaded world.
    * After it, each placement left in the world with a `PlayerIndex` is the GC that player controls;
    * any other instance has no player. A host gives a reassigned player its GC again.
    * `options.elapsed`: seconds of tick time that passed offline since the save, advanced first
@@ -189,6 +194,14 @@ export interface WorldOptions {
    * every machine. A controller it gives none takes the runtime's default (`ControllerOptions.seed`).
    */
   seeds?: (instanceId: string) => string | undefined;
+  /**
+   * The identity of a GC the host keeps outside the world on its clock (a member of the world's group
+   * that is no instance), for `InstigatorGC` (§14.3.2, §14.6 rule 8), as `captureController`'s
+   * `actorId`. A save names such an instigator by it; a load resolves a name no instance of the save
+   * has to the outside GC it names. Undefined: the GC has no identity, and a save of a record it
+   * instigated on an instance throws `instigator-without-identity`.
+   */
+  actorId?: (gc: GameplayController) => string | undefined;
 }
 
 function tagsEffect(name: string, tags: readonly string[]): EffectDefinition {
@@ -301,6 +314,10 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
     };
   });
 
+  /** The declared position of the region whose GrantedTags effect is `effect` (§4.3 step 3). */
+  const regionIndex = new Map(regionList.map((r, i) => [regionTagsEffect(r.name), i] as const));
+  const regionRank = (effect: string) => regionIndex.get(effect);
+
   // 2. Placements, in declaration order, each with its controller and startup state (§18.2). All
   // their controllers share one group: one clock and order of events (§9.3 rule 4), and the
   // candidates of each other's spatial queries (§17.2). Anchors are the poses the world stores.
@@ -353,6 +370,7 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
     instances.push(inst);
     byId.set(id, inst);
     gc.onLeave = () => leaveWorld(inst);
+    gc.regionRank = regionRank;
   });
 
   // 3. Spawn points.
@@ -617,14 +635,26 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
   const idOf = new Map(instances.map((inst) => [inst.gc, inst.id] as const));
   let pendingCues: CueSnapshot[] = [];
   let tickCues: CueSnapshot[] = [];
+  const cuesOfGroup = (): CueSnapshot[] => group.drainCues().map(({ controller, cue }) => ({
+    tag: cue.cue, type: cue.type, instance: idOf.get(controller) ?? '',
+    source: cue.source ? idOf.get(cue.source) ?? null : null, effect: cue.effect, level: cue.level, at: cue.at,
+  }));
   function collectCues(): void {
-    tickCues = group.drainCues().map(({ controller, cue }) => ({
-      tag: cue.cue, type: cue.type, instance: idOf.get(controller) ?? '',
-      source: cue.source ? idOf.get(cue.source) ?? null : null, effect: cue.effect, level: cue.level, at: cue.at,
-    }));
+    tickCues = cuesOfGroup();
     pendingCues.push(...tickCues);
   }
   collectCues();
+
+  /**
+   * A controller's effects as the snapshot lists them. The generated ones have no rank (§9.7), so
+   * their place is fixed, the same in a world that loaded as in one that never saved: `OwnedTags`
+   * and `StartupTags` first, then every other in the order it became active, then each region's
+   * `GrantedTags` in declared order.
+   */
+  function listed(effects: readonly string[]): string[] {
+    const place = (e: string) => (e === OWNED_TAGS_EFFECT ? 0 : e === STARTUP_TAGS_EFFECT ? 1 : regionRank(e) === undefined ? 2 : 3);
+    return effects.map((e, i) => ({ e, i })).sort((a, b) => place(a.e) - place(b.e) || (place(a.e) === 3 ? regionRank(a.e)! - regionRank(b.e)! : a.i - b.i)).map((x) => x.e);
+  }
 
   function build(): Snapshot {
     // The mover reads each player's Move action (Axis2D): the value of its binding that is on, after
@@ -661,7 +691,7 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
         tags: [...gc.explicitTags().keys()].sort(),
         attributes,
         base,
-        effects: gc.activeEffects().map((e) => e.effect),
+        effects: listed(gc.activeEffects().map((e) => e.effect)),
         regions: regionList.filter((r) => r.members.has(inst.id)).map((r) => r.name),
         controlled: inst.controlled,
         intent,
@@ -698,8 +728,9 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
   });
   let ids = freeze(instances.map((i) => i.id));
 
+  const loadListeners = new Set<() => void>();
   const state: WorldState = {
-    game, scene: name, group, anchors, instances, regions: regionList,
+    game, scene: name, group, anchors, instances, regions: regionList, actorId: options.actorId, attemptIds: new Map(),
     isPlacement: (id) => placements.has(id),
     create(id, controller, team) {
       const p = placements.get(id);
@@ -724,6 +755,7 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
           player: p?.PlayerIndex, controlled: p?.PlayerIndex !== undefined, placement: !!p,
         };
         gc.onLeave = () => leaveWorld(inst);
+        gc.regionRank = regionRank;
         return inst;
       } finally {
         group.observer = observer;
@@ -766,12 +798,14 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
       for (const inst of instances) if (inst.player !== undefined) plannedOwner.set(inst, inst.player);
       for (const pl of players.values()) pl.buffered = [];
       router.reset(group.advancedTo);
-      // A load is not an application (§14.4): it emits no cue, and cues not drained yet are of the replaced state.
-      group.drainCues();
-      pendingCues = [];
+      // A load is not an application (§14.4): it emits no cue and takes none back. The cues sent
+      // before it stand, with their times, in order, ahead of any sent after it (§14.6 rule 12).
+      pendingCues.push(...cuesOfGroup());
       tickCues = [];
       snapshot = null;
       for (const l of [...listeners]) l();
+      // Once for the load, before any later operation (§14.6 rule 4).
+      for (const l of [...loadListeners]) l();
     },
   };
 
@@ -816,6 +850,8 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
     // Offline time (§14.5) is advanced first; a refused save changes nothing.
     load: (data, options) => {
       refuseUnloaded('load');
+      // Too early is decided before anything, the offline advance included (§14.4).
+      checkLoadAllowed(group);
       loadWorld(state, options === undefined ? data : advanceWorldSave(game, data, options.elapsed).save);
     },
     unload() {
@@ -849,6 +885,10 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
+    },
+    subscribeLoad(listener) {
+      loadListeners.add(listener);
+      return () => loadListeners.delete(listener);
     },
     advance(dt) {
       if (!(dt >= 0)) throw new Error(`advance: dt must be a non-negative number, got ${dt}`);

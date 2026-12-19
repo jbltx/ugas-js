@@ -8,7 +8,7 @@ import { forwardOf, overlapCone, overlapSphere } from './spatial.ts';
 import type { Quat } from '../snapshot.ts';
 import { DeterministicRng, isValidSeed, type RngState } from './rng.ts';
 import { captured, checkCalculation, checkResult, type ExecutionCalculation, type ModifierResult } from './executions.ts';
-import type { ControllerCheckpoint, EffectInstanceState, RestoreOptions } from './checkpoint.ts';
+import type { AsyncRequestState, ControllerCheckpoint, EffectInstanceState, RestoreOptions } from './checkpoint.ts';
 import {
   AbilitySystem, normalizeAbility,
   type AbilityDefinition, type AbilityHandle, type ActivationCheck, type ActivationResult, type GrantedAbility, type GrantOptions,
@@ -384,6 +384,24 @@ export class ControllerGroup {
     this.members.splice(0, this.members.length, ...list);
   }
 
+  /**
+   * @internal What a world load may consume before it is accepted (§14.4.1): the members, the
+   * controller numbers, the ordering sequence and the event and cue logs. `rewind` puts them back,
+   * so a refused load leaves nothing of the controllers it created.
+   */
+  mark(): { members: GameplayController[]; nextNumber: number; sequence: number; log: number; cues: number } {
+    return { members: [...this.members], nextNumber: this.nextNumber, sequence: this.sequence, log: this.log.length, cues: this.cueLog.length };
+  }
+
+  /** @internal Puts back what `mark` took (see there). */
+  rewind(m: ReturnType<ControllerGroup['mark']>): void {
+    this.members.splice(0, this.members.length, ...m.members);
+    this.nextNumber = m.nextNumber;
+    this.sequence = m.sequence;
+    this.log.length = Math.min(m.log, this.log.length);
+    this.cueLog.length = Math.min(m.cues, this.cueLog.length);
+  }
+
   /** Operations open now (§14.2): an application, execution, removal or expiry, a task run, and the callbacks inside them. */
   private open = 0;
 
@@ -541,6 +559,8 @@ export interface AbilityEvent { event: 'activated' | 'rejected' | 'ended' | 'can
 
 /** Name of the generated effect holding the owned tags; not a legal entity name. */
 export const OWNED_TAGS_EFFECT = '<OwnedTags>';
+/** Name of a placement's generated `StartupTags` effect (the world's `STARTUP_TAGS_EFFECT`). */
+const STARTUP_TAGS = '<StartupTags>';
 
 interface Instance {
   handle: EffectHandle;
@@ -680,6 +700,46 @@ export class GameplayController {
   onLeave?: () => void;
 
   /**
+   * @internal The rank of a region's `GrantedTags` effect among the regions of its world, by effect
+   * name: the order the regions are declared (§4.3 step 3, §17.4). Undefined for any other name.
+   */
+  regionRank?: (effect: string) => number | undefined;
+
+  /**
+   * @internal A world load ends this controller (§14.6 "Load"): it no longer exists, as a destroyed
+   * controller does not (§4.3), and holds nothing: no effect, grant or tag, its Attributes read as
+   * their Base Values. It ends with no event, no cleanup task, no end handler and no cue; its pending
+   * attempts are dropped with no outcome (§8.8.1); it leaves its group, and the references other
+   * groups' controllers hold to it are cut as at a destruction (§4.3 step 2). `onLeave` is not called.
+   */
+  endQuietly(): void {
+    if (this.lifecycle === 'destroyed') return;
+    for (const m of this.outsideHolders) m.detachFrom(new Set([this]));
+    this.outsideHolders.clear();
+    for (const inst of this.instances.values()) {
+      this.attributes.removeModifiers(inst.handle);
+      inst.state = 'ended';
+    }
+    this.instances.clear();
+    this.active = [];
+    this.queues.clear();
+    this.tags.clear();
+    this.abilities.endQuietly();
+    this.group.leave(this);
+    this.lifecycle = 'destroyed';
+  }
+
+  /** @internal Every attempt ID this controller knows (§8.8.1), a pending one dropped: for the controller of its identity a world load creates. */
+  knownAttemptIds(): AsyncRequestState[] {
+    return this.abilities.knownRequests();
+  }
+
+  /** @internal Takes the attempt IDs of the controller of the same identity a world load ended (§8.8.1): they stay used. */
+  adoptAttemptIds(list: readonly AsyncRequestState[]): void {
+    this.abilities.adoptRequests(list);
+  }
+
+  /**
    * Destroys the controller (§4.3 "Destruction Cleanup"). Requested while an operation is open (a
    * task, an end handler, an execution callback, an observer), it is carried out when the outermost
    * open operation completes, before the next event of the instant; until then the controller is
@@ -695,7 +755,8 @@ export class GameplayController {
    *    the Current Value its Attribute has now, and a supplied target that is this
    *    controller is not selected (§9.4.2, §9.9, §10.8);
    * 3. every effect instance on it is removed, as instances removed together (§9.6): the waiting ones,
-   *    then the running ones in activation order, generated ones included, each with its events and cues;
+   *    then the running ones in activation order, then the generated ones in their fixed order (each
+   *    region's `GrantedTags` in declared order, `StartupTags`, `OwnedTags`), each with its events and cues;
    * 4. the grants that remain are removed, in grant order;
    * 5. it leaves its group (and its world, through `onLeave`); held inputs are dropped.
    *
@@ -723,7 +784,12 @@ export class GameplayController {
       // From here no application names it as instigator: such a reference would never be cut.
       this.lifecycle = 'severed';
       // 3.
-      for (let left = this.live(); left.length; left = this.live()) this.removeTogether(left);
+      // The others first, as instances removed together; then the generated ones, which have no
+      // rank, in their fixed order: each region's GrantedTags in declared order, then StartupTags,
+      // then OwnedTags (§4.3 step 3, §9.7).
+      const generated = (i: Instance) => i.def.name.startsWith('<');
+      for (let left = this.live().filter((i) => !generated(i)); left.length; left = this.live().filter((i) => !generated(i))) this.removeTogether(left);
+      for (let left = this.live(); left.length; left = this.live()) this.removeNow(this.generatedInOrder(left)[0]!.handle);
       // 4.
       this.abilities.revokeAll();
       // 5.
@@ -745,6 +811,21 @@ export class GameplayController {
   /** @internal `holder` may now hold a reference to this controller. */
   heldBy(holder: GameplayController): void {
     if (holder.group !== this.group) this.outsideHolders.add(holder);
+  }
+
+  /**
+   * The generated instances in their fixed order (§4.3 step 3): each region's `GrantedTags` effect in
+   * the order the regions are declared, then the placement's `StartupTags`, then the configuration's
+   * `OwnedTags`; any other (none is left at a destruction) first, in activation order.
+   */
+  private generatedInOrder(list: readonly Instance[]): Instance[] {
+    const rank = (i: Instance): [number, number] => {
+      if (i.def.name === OWNED_TAGS_EFFECT) return [3, 0];
+      if (i.def.name === STARTUP_TAGS) return [2, 0];
+      const r = this.regionRank?.(i.def.name);
+      return r === undefined ? [0, i.order] : [1, r];
+    };
+    return [...list].sort((a, b) => { const x = rank(a), y = rank(b); return x[0] - y[0] || x[1] - y[1]; });
   }
 
   /** The instances that run or wait. */

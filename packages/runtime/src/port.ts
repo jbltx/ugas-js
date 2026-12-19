@@ -15,7 +15,7 @@ export interface ViewerPort {
    * setRawInput('Gamepad.LeftStick', [x, y]) (§11.10 "Vector inputs"); `player`: the local player it feeds (§11.9), 0 by default.
    */
   setRawInput(input: string, value: number | readonly number[], player?: number): void;
-  /** The cues triggered since the last call (or since load), in processing order; presentation only (§12). */
+  /** The cues triggered since the last call, in processing order, a world load's earlier ones kept; presentation only (§12). */
   drainCues(): CueSnapshot[];
   /** The looping cues that are on, each an `Add` at the current time with its count (§12.4 `GetActiveCues`); instances in placement order, each instance's cues in the order their first instances became active. */
   activeCues(): ActiveCueSnapshot[];
@@ -26,6 +26,13 @@ export interface ViewerPort {
    * when given (§14.5). A held input stays off until released (§11.9). Throws and changes nothing when refused.
    */
   load(data: unknown, options?: { elapsed: number }): void;
+  /**
+   * Called once each time a world load completes (§14.6), after the subscribers of `subscribe`; never
+   * for a refused load. The instances are new controllers: a host that holds a world's controllers
+   * takes them again, and a host that shows looping cues drains the cues, then reads `activeCues()`.
+   * Returns an unsubscribe function.
+   */
+  subscribeLoad(listener: () => void): () => void;
   /** Destroys an instance now (§4.3): it leaves the snapshot. Throws on an unknown id. */
   destroy(id: string): void;
   /** Unloads the scene (§18.3): every instance is destroyed in creation order, then the regions go; the snapshot holds nothing. */

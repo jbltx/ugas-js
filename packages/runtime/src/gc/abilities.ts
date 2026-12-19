@@ -2,7 +2,7 @@
 import { errorCode, rethrown, UgasError, type DataErrorCode } from '../errors.ts';
 import { sameInstant, type EffectHandle, type GameplayController } from './controller.ts';
 import type { EffectDefinition } from './effects.ts';
-import type { ControllerCheckpoint } from './checkpoint.ts';
+import type { AsyncRequestState, ControllerCheckpoint } from './checkpoint.ts';
 import { DeterministicRng } from './rng.ts';
 import { tagAndParents } from './tags.ts';
 import { nearest, overlapSphere, passesFilter, withinRange, type Affiliation } from './spatial.ts';
@@ -331,6 +331,17 @@ interface AsyncRequest {
   outcome?: AttemptOutcome;
   rejected?: RejectionReason;
   attempt?: Attempt;
+}
+
+/**
+ * @internal A known attempt ID as a restore or a world load leaves it (§8.8.1, §14.4): a pending
+ * attempt is dropped, with no outcome and no event; an active one ended with no event. The ID stays
+ * known (`Ended`): a request with it is a known ID, a result for it applies to nothing, and no
+ * deadline is delivered for it. It names no grant.
+ */
+export function dropRequest(r: AsyncRequestState): AsyncRequestState {
+  const { grant: _grant, ...rest } = r;
+  return { ...rest, phase: 'Ended' };
 }
 
 const positiveFinite = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x) && x > 0;
@@ -729,6 +740,48 @@ export class AbilitySystem {
     for (const x of retiring.sort((p, q) => p.started - q.started)) x.retire();
   }
 
+  /**
+   * @internal A world load ends the owner (§14.6): every attempt is dropped with no event and no
+   * task, every pending one with no outcome (§8.8.1), the grants and held inputs go. The known IDs
+   * stay known: `knownRequests` gives them to the controller of the same identity the load creates.
+   */
+  endQuietly(): void {
+    this.active = [];
+    for (const r of this.requests.values()) {
+      delete r.attempt;
+      delete r.grant;
+      if (r.phase !== 'Ended') r.phase = 'Ended';
+    }
+    this.grants.clear();
+    this.heldInputs.clear();
+  }
+
+  /** @internal Every known attempt ID as plain data, a pending one dropped (see `dropRequest`). */
+  knownRequests(): AsyncRequestState[] {
+    return [...this.requests.values()].map((r) => dropRequest({
+      id: r.id, ability: r.ability, timeoutMs: r.timeoutMs, deadline: r.deadline, started: r.started, key: r.key, phase: r.phase,
+      ...(r.named !== undefined && { named: r.named }), ...(r.outcome && { outcome: r.outcome }), ...(r.rejected && { rejected: r.rejected }),
+    }));
+  }
+
+  /**
+   * @internal The known attempt IDs of the GC of the same identity a world load ended (§8.8.1):
+   * they stay used, so a request with one of them is a known ID here, and a result for one applies
+   * to nothing. Added before any of this controller's own.
+   */
+  adoptRequests(list: readonly AsyncRequestState[]): void {
+    const own = [...this.requests.values()];
+    this.requests.clear();
+    for (const x of list) {
+      const r: AsyncRequest = { id: x.id, ability: x.ability, timeoutMs: x.timeoutMs, deadline: x.deadline, started: x.started, key: x.key, phase: 'Ended' };
+      if (x.named !== undefined) r.named = x.named;
+      if (x.outcome) r.outcome = x.outcome;
+      if (x.rejected) r.rejected = x.rejected;
+      this.requests.set(r.id, r);
+    }
+    for (const r of own) if (!this.requests.has(r.id)) this.requests.set(r.id, r);
+  }
+
   /** @internal Owner teardown (§4.3 step 3): every grant that remains is revoked, held ones included. */
   revokeAll(): void {
     this.ungrantAll(this.inOrder().map((g) => g.handle), true);
@@ -843,6 +896,7 @@ export class AbilitySystem {
       })),
       requests: [...this.requests.values()].map((r) => ({
         id: r.id, ability: r.ability, timeoutMs: r.timeoutMs, deadline: r.deadline, started: r.started, key: r.key, phase: r.phase,
+        ...(r.named !== undefined && { named: r.named }),
         // A grant removed since is never compared equal to a current one: it is left out.
         ...(r.grant && this.grants.get(r.grant.handle) === r.grant && { grant: r.grant.handle }),
         ...(r.outcome && { outcome: r.outcome }), ...(r.rejected && { rejected: r.rejected }),
@@ -874,6 +928,7 @@ export class AbilitySystem {
     this.requests.clear();
     for (const x of cp.requests) {
       const r: AsyncRequest = { id: x.id, ability: x.ability, timeoutMs: x.timeoutMs, deadline: x.deadline, started: x.started, key: x.key, phase: x.phase };
+      if (x.named !== undefined) r.named = x.named;
       const grant = x.grant === undefined ? undefined : this.grants.get(x.grant);
       if (grant) r.grant = grant;
       if (x.outcome) r.outcome = x.outcome;

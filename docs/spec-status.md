@@ -10,6 +10,12 @@ The pin is `@ugas/spec` `1.0.0-draft.23`. Nothing is vendored: the conformance c
 
 - §9.5 rule 4, two edges: a non-predictable calculation applied under a `PredictionClient` by no predicted request (an attempt the authority started, a host's own application while the client speculates) still throws `not-implemented`, as there is no request to unwind. And the effect event logs keep what an unwound speculation logged. See [runtime-notes.md](runtime-notes.md).
 
+## Followed, unreleased
+
+These follow spec `main` and no spec release carries them yet. They change when the text does.
+
+- World loads and destruction ([jbltx/ugas#275](https://github.com/jbltx/ugas/pull/275), §4.3, §8.8.1, §9.7, §12.4, §14.4, §14.6, §17.4), with the corrections raised on it: a world load creates every instance it lists and ends every controller the world held, quietly, as a destroyed one (§4.3); a snapshot without `Stream` leaves the stream of the instance's Seed; a refused load leaves nothing of what it created; the loaded instances come after the GCs outside the world in creation order; the host is told once when a load completes (`subscribeLoad`); the instant is closed first for the GCs outside the world; cue notifications sent before a load are kept; pending attempts at a restore or a world load are dropped and their IDs stay used; a restore or a load inside an open operation, or a world load of another scene the data has, is refused as made too early (`load-too-early`); an `InstigatorGC` can name a GC outside the world on its clock (`WorldOptions.actorId`), and then no `CurrentValue` copy of the document is compared (§14.4 step 6); a destruction removes the generated effects last, in a fixed order. See [persistence.md](persistence.md) and [runtime-notes.md](runtime-notes.md#destruction).
+
 ## Followed and released
 
 - Scene unload (§18.3, §4.3): `world.unload()` destroys the instances in creation order, one whole cleanup after another, then tears down the regions. See [runtime-notes.md](runtime-notes.md#destruction).

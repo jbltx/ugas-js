@@ -68,8 +68,9 @@ describe('§4.3 Destruction Cleanup', () => {
       'a removed Mark', 'a removed Mark', 'a removed <ActivationOwnedTags Q>', 'a cancelled Q',
       'a removed Buff', 'a cancelled P',
       'a removed <ActivationOwnedTags Q>', 'a cancelled Q',
-      // Step 3: the waiting instance first, then the running ones in activation order.
-      'a removed Line', 'a removed <OwnedTags>', 'a removed Kit', 'a removed Line',
+      // Step 3: the waiting instance first, then the running ones in activation order, then the
+      // generated ones, which have no rank: OwnedTags last (§4.3 step 3, §9.7).
+      'a removed Line', 'a removed Kit', 'a removed Line', 'a removed <OwnedTags>',
     ]);
     expect(a.attempts()).toEqual([expect.objectContaining({ attemptId: 'x', phase: 'Ended', outcome: 'Cancelled' })]);
     // Step 4: no grant remains, held or not.
