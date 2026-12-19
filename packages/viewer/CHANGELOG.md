@@ -1,5 +1,64 @@
 # @ugas/viewer
 
+## 0.4.0
+
+### Minor Changes
+
+- 7f81f06: [Added] The browser hook runs `save`, `load` (with `elapsed`) and `destroy` playtest steps: `window.ugas.save()`, `load(data, { elapsed? })` and `destroy(id)`, with the headless host's meaning. After a load each body moves to its loaded pose at rest, and bodies are created or removed for instances that exist again or no longer exist; after a destroy the instance's body goes. Physics state (velocities, contacts) is not saved. `ViewerPort` gains `save()`, `load(data, options?)` and `destroy(id)`, and `world.load(data, { elapsed })` advances the save by offline time first (§14.5).
+
+### Patch Changes
+
+- bb3ea29: [Changed] An area application (§17.3) has its own result: `applyEffect` on an effect with an `Area` no longer returns `targets` and returns `{ outcome: 'area', handle: null }`, made or not, and the new `applyEffectInArea` returns `{ made, targets }`, each target with the handle its application returned. Each target's application gets the area application's origin as its world origin, also when it came from an anchor.
+- 307938a: [Fixed] The grading API follows the area and unload writing rules of the conformance format: a second `unload` is allowed and has no event, a refused `load` does not end the unloaded stretch, an entry a loaded document lists with `Controller` is no placement's instance, a `made` check's targets are known controllers listed once, and `held_by` naming an area entry is refused.
+- 8bedbc7: [Changed] A non-predictable calculation a `PredictionClient` finds at a request's first prediction is reported as `predict` (when the controller changed) then `unwind`, an `AuthoritativeOnly` effect is no find (its seed is still drawn), and an instance State gives a predicting client runs none of its calculations when one is `Predictable: false` (§9.5 rule 4, §13.8.6). A find in an activation that is not in the journal (an incorporated Base, an attempt the authority started), also while speculation is discarded, no longer throws: the attempt stops where it is, and however it ends later its cleanup tasks never run on the client (§13.4 rule 5). Every request unwound for a late find is reported `unwind`, in a step, a cancel and a replay too. [Fixed] Only the request whose activation found is unwound, also when another request's first prediction set it off. The cues of other speculation in a step or a cancel that finds late are delivered once instead of lost. A `not-implemented` find puts the whole call back, update included.
+- e439b1b: [Changed] A world load creates every instance it lists and ends every controller the world held, with no event, task, end handler or cue (§14.6): `world.controller(id)` gives a new object after a load, and one held from before answers as a destroyed controller (§4.3). A snapshot without `Stream` leaves the created instance the stream of its Seed. The loaded instances come after the GCs the host keeps outside the world in creation order, and an accepted load first closes the instant for those GCs. A refused load closes nothing and leaves nothing of what it created (controller numbers, ordering keys, events, cues). Cue notifications not drained yet are kept across a load, ahead of later ones. A restore or a world load drops pending asynchronous attempts with no outcome or event, and their IDs stay known, also on the new controller of the same identity (§8.8.1). A destruction removes the generated effects last: each region's `GrantedTags` in declared order, then `StartupTags`, then `OwnedTags` (§4.3 step 3); the world snapshot lists them in a fixed place, the same after a load. [Added] `World.subscribeLoad` and `ViewerPort.subscribeLoad`: called once when a world load completes. `WorldOptions.actorId` names a GC outside the world for `InstigatorGC` in a world save and load; a load in which a record whose `InstigatorGC` resolves to another existing GC makes a late `Source` read compares no `CurrentValue` copy (§14.4 step 6), also in `restoreController`. A restore or world load requested while an operation is open, or a world load of another scene the data has, throws a `UgasError` `load-too-early`, not an `InvalidSavedStateError`. The viewer follows the new controllers after every completed load.
+- 976c126: [Added] Scene unload (§18.3, §4.3): `world.unload()` destroys every instance of the world in creation order, one whole cleanup after another, then tears down the regions; no region exit is reported. Requested inside an operation, it is carried out when the outermost operation completes. A second call does nothing. A controller kept in the world's group outside the world is not destroyed. The unloaded world holds nothing: no instance, region or spawn point in the snapshot; `advance` and the input calls work, a call naming an instance throws as for an unknown one, and `save()` and `load()` throw. `ViewerPort.unload()`, `PlaytestHost.unload` and a `{ "unload": true }` playtest step are new; the headless host and the browser hook (`window.ugas.unload()`) run it, and the viewer removes the bodies, region meshes and spawn markers.
+- Updated dependencies [674cf76]
+- Updated dependencies [8645a46]
+- Updated dependencies [141869f]
+- Updated dependencies [8645a46]
+- Updated dependencies [bb3ea29]
+- Updated dependencies [b373017]
+- Updated dependencies [27bc925]
+- Updated dependencies [307938a]
+- Updated dependencies [6bcd970]
+- Updated dependencies [e1513e5]
+- Updated dependencies [a695853]
+- Updated dependencies [3631bb6]
+- Updated dependencies [6b2a7c7]
+- Updated dependencies [ada5c63]
+- Updated dependencies [2979fc5]
+- Updated dependencies [098254c]
+- Updated dependencies [03f0a11]
+- Updated dependencies [c5fa9ff]
+- Updated dependencies [6a54eb6]
+- Updated dependencies [562885a]
+- Updated dependencies [736feff]
+- Updated dependencies [401c137]
+- Updated dependencies [8bedbc7]
+- Updated dependencies [d71ac3c]
+- Updated dependencies [ed8e654]
+- Updated dependencies [e8164de]
+- Updated dependencies [bc55898]
+- Updated dependencies [d11154a]
+- Updated dependencies [dbd4c0a]
+- Updated dependencies [acac12e]
+- Updated dependencies [4459456]
+- Updated dependencies [3d5b374]
+- Updated dependencies [d554f05]
+- Updated dependencies [c1cfde9]
+- Updated dependencies [78a2066]
+- Updated dependencies [f94ea54]
+- Updated dependencies [55502d9]
+- Updated dependencies [28d7749]
+- Updated dependencies [1bcdec7]
+- Updated dependencies [7f81f06]
+- Updated dependencies [e439b1b]
+- Updated dependencies [792b9cb]
+- Updated dependencies [4925c03]
+- Updated dependencies [976c126]
+  - @ugas/runtime@0.4.0
+
 ## 0.3.0
 
 ### Minor Changes
