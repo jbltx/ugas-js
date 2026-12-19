@@ -2,7 +2,7 @@
 # Demonstrates an instant effect that reduces health. The amount scales with the level the effect
 # is applied at: Value × Curve(Level), so -25 at level 1 and -60 at level 5 (§9.4.2).
 
-$schema: https://ugas.jbltx.com/v1.0.0-draft.22/schemas/gameplay_effect.json
+$schema: https://ugas.jbltx.com/v1.0.0-draft.23/schemas/gameplay_effect.json
 Name: SimpleDamageEffect
 DurationPolicy: Instant
 Modifiers:

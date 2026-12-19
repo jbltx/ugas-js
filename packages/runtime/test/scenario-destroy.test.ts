@@ -1,6 +1,5 @@
-// The scenario driver's `destroy` entry and `destroyed` trace event (conformance/core/README.md on
-// the spec PR, "Destroying a controller"). E53 to E58 are not in the installed package yet, so the
-// scenarios here are small and inline.
+// The scenario driver's `destroy` entry and `destroyed` trace event (conformance/core/README.md,
+// "Destroying a controller"). The package plays E53 to E61; the scenarios here are small and inline.
 import { describe, expect, test } from 'vitest';
 import { compareCore } from '../src/scenario/compare.ts';
 import { playCoreScenario, type Play } from '../src/scenario/driver.ts';

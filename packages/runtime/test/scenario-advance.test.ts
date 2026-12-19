@@ -1,7 +1,6 @@
 // The scenario driver's `advance` entry, its `advance` and `missed` checks, the `saved` keys an advance
-// changes and the `advanced` and `refused` trace events (conformance/core/README.md on the spec PR,
-// "Saves and restores"). S54 to S66 are not in the installed package yet, so the scenarios here are
-// small and inline.
+// changes and the `advanced` and `refused` trace events (conformance/core/README.md,
+// "Saves and restores"). The package plays S54 to S68; the scenarios here are small and inline.
 import { describe, expect, test } from 'vitest';
 import { compareCore } from '../src/scenario/compare.ts';
 import { gradeScenario } from '../src/index.ts';
@@ -135,7 +134,7 @@ describe('scenario advance entry', () => {
     expect(() => play(b)).toThrow(ScenarioError);
   });
 
-  // The advance pass (README on the spec PR, "The advance pass", "report"): a reported check asserts no value.
+  // The advance pass (conformance/core/README.md, "The advance pass", "report"): a reported check asserts no value.
   const pass = (extra: unknown[] = []) => scenario({
     id: 'A06', world,
     timeline: [
@@ -175,9 +174,10 @@ describe('scenario advance entry', () => {
     expect(problems).toContain('expect[4] executions: count: expected "an integer", got 1.5');
   });
 
-  test('gradeScenario keeps the pinned format: `report` is not in it yet, so a scenario of the pass is scenario-invalid', () => {
-    const r = gradeScenario({} as Game, pass());
-    expect(r.status).toBe('error');
-    expect(r.error?.code).toBe('scenario-invalid');
+  test('gradeScenario grades a scenario of the pass: the pinned format knows `report`', () => {
+    const r = gradeScenario({} as Game, { ...pass(), id: 'S99-a-reported-pass', title: 'A reported pass' });
+    expect(r.error).toBeUndefined();
+    expect(r.status).toBe('graded');
+    expect(r.pass).toBe(true);
   });
 });
