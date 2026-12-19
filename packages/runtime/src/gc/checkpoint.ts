@@ -11,8 +11,10 @@ import type { RngState } from './rng.ts';
 /**
  * A modifier of one effect instance, as bound when it was applied: a captured magnitude (a
  * Snapshot, a curve already read) is a number; a live one is `AttributeBased`. `from` names the
- * controller a live magnitude reads by its id in the group (`ControllerGroup.idOf`); absent, the
- * controller the instance is on.
+ * controller a live magnitude reads by its number in the group (`ControllerGroup.idOf`); absent, the
+ * controller the instance is on. A number is never given twice in a group, and is not a position in
+ * creation order: restored after that controller was destroyed, it names a controller that no longer
+ * exists, and the magnitude keeps `read` (§13.8.3, §4.2).
  */
 export interface ModifierState {
   attribute: string;
@@ -20,6 +22,8 @@ export interface ModifierState {
   magnitude: number | AttributeBasedMagnitude;
   channel?: string;
   from?: number;
+  /** With `from`: the value the live magnitude read when the checkpoint was taken. */
+  read?: number;
   /** A `Snapshot` magnitude: the backing attribute's value it was captured from (§14.3 `CapturedAttributes`). */
   captured?: number;
   /** A live `Source` magnitude whose instigator is gone: the last value it read (§14.3.2 `SourceLastValues`). */
@@ -43,7 +47,10 @@ export interface EffectInstanceState {
   expireAt?: number;
   /** Ordering key in the group's one sequence; -1 for a queued instance. */
   order: number;
-  /** The instigator's id in the group (§9.9); absent or null when the instance has none. */
+  /**
+   * The instigator's number in the group (§9.9, `ControllerGroup.idOf`); absent or null when the
+   * instance has none. Restored after that controller was destroyed, the instance has none.
+   */
   source?: number | null;
   /** `SourceAbility` (§14.3.2): the ability whose Commit or task applied it, when one did. */
   ability?: string;
@@ -67,12 +74,14 @@ export interface GrantState { handle: number; ability: string | AbilityDefinitio
 export interface WaitState { began: number; due?: number; tagAdded: string[]; tagRemoved: string[]; events: string[]; inputs: string[] }
 
 /**
- * One active attempt. `target` is the supplied target's id in the group; `request` the attempt ID it
+ * One active attempt. `target` is the supplied target's number in the group (`ControllerGroup.idOf`),
+ * null for a supplied target that no longer exists (§10.8 rule 1); a number whose controller was
+ * destroyed since restores as null too. `request` the attempt ID it
  * committed from; `attemptId` the attempt ID a synchronous activation was given (a predicted node's
  * `(base, sub)`, §13.8.5).
  */
 export interface AttemptState {
-  id: number; grant: number; cursor: number; wait?: WaitState; ownedTags: number | null; target?: number; request?: string; attemptId?: string;
+  id: number; grant: number; cursor: number; wait?: WaitState; ownedTags: number | null; target?: number | null; request?: string; attemptId?: string;
   /** The attempt's activation stream (§9.5 rule 3), where it is now; absent when it holds none. */
   stream?: RngState;
 }

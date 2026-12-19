@@ -43,6 +43,8 @@ A `set` value is any finite number, so a script can drive an analog input too, s
 
 Two more steps test a game across a save. `{ "save": "label" }` keeps the world save (§14.6) in memory under the label, as its JSON text would give it back; `{ "load": "label" }` loads the latest save of that label into the world. A `load` needs an earlier `save` of its label in the script. A save holds an ability in progress as if it were cancelled at the save: after the load it is inactive, and its cost and cooldown stay. Input is not saved ([docs/persistence.md](persistence.md)). The headless host keeps the inputs it holds, but a load is a change of GC for every player (§11.9): a key held across it stays off until released. The browser hook does not save or load: a script with these steps fails there with `This host cannot save`.
 
+`{ "destroy": "goblin-1" }` destroys an instance now (§4.3): its GC is cleaned up and the instance leaves the world and the next snapshots ([docs/runtime-notes.md](runtime-notes.md#destruction)). An unknown id fails the script. The browser hook does not destroy: a script with this step fails there with `This host cannot destroy`.
+
 ```json
 { "steps": [
   { "set": { "Key.S": 1 } }, { "advance": 1.6 }, { "set": { "Key.S": 0 } },

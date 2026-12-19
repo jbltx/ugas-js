@@ -111,6 +111,18 @@ export interface World extends ViewerPort {
    */
   setPlayerInstance(player: number, id: string | null): void;
   /**
+   * Destroys an instance (§4.3): its GC runs the destruction cleanup (`GameplayController.destroy`;
+   * calling that directly does the same). At step 5, after its attempts and effects are gone, the
+   * instance leaves the world: the snapshot, `instanceIds`, the anchors, spatial queries, region
+   * membership (no exit is reported: its effects went with the GC) and player control (its player
+   * controls nothing, as after `setPlayerInstance(player, null)`, and a pending change of GC to it is
+   * dropped). Requested inside an operation (a handler, a task), it is carried out when the
+   * outermost operation completes. `save()` no longer lists it; a later `load()` rebuilds the world
+   * from its save as for any placement. Throws on an unknown instance; a second call while the
+   * first is pending does nothing.
+   */
+  destroy(id: string): void;
+  /**
    * The world save (§14.6; docs/persistence.md). `captureTimestamp`: the host's clock reading,
    * written only when given. Input is not saved; an active ability is saved as if cancelled now,
    * and the world goes on unchanged. Throws `capture-refused` while an operation is open.
@@ -306,6 +318,7 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
     };
     instances.push(inst);
     byId.set(id, inst);
+    gc.onLeave = () => leaveWorld(inst);
   });
 
   // 3. Spawn points.
@@ -409,6 +422,27 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
       }
     }
     for (const pl of live()) router.endUpdate(() => activeSetsOf(pl.inst), routeEdge(pl), pl.index);
+  }
+
+  /**
+   * Step 5 of an instance's destruction cleanup (§4.3), once its attempts and effects are gone: its
+   * player controls no GC (§11.9, as after `setPlayerInstance(player, null)`; a `WaitInputRelease`
+   * has nothing left to complete), a pending change of GC to it becomes a change to nothing, and it
+   * leaves the snapshot, `instanceIds`, the anchors and the regions' membership, with no exit
+   * (§17.4). The world's `idOf` keeps it: the cues of its cleanup are drained under its id.
+   */
+  function leaveWorld(inst: Instance): void {
+    if (byId.get(inst.id) !== inst) return;
+    for (const pl of players.values()) if (pl.inst === inst) changeInstance(pl, null);
+    plannedOwner.delete(inst);
+    pending = pending.map((c) => ('control' in c && c.control === inst ? { player: c.player, control: null } : c));
+    instances.splice(instances.indexOf(inst), 1);
+    byId.delete(inst.id);
+    anchors.poses.delete(inst.id);
+    for (const r of regionList) r.members.delete(inst.id);
+    ids = freeze(instances.map((i) => i.id));
+    snapshot = null;
+    for (const l of [...listeners]) l();
   }
 
   /**
@@ -655,6 +689,7 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
           id, controller: p ? p.Controller : controller!, gc, position, rotation: p?.Rotation ?? IDENTITY,
           player: p?.PlayerIndex, controlled: p?.PlayerIndex !== undefined, placement: !!p,
         };
+        gc.onLeave = () => leaveWorld(inst);
         return inst;
       } finally {
         group.observer = observer;
@@ -798,6 +833,13 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
       router.planOverrides(overrides, player);
       playerOf(player);
       pending.push({ player, table: router.remapTable(player) });
+    },
+    destroy(id) {
+      const inst = byId.get(id);
+      if (!inst) throw new Error(`destroy: unknown instance "${id}"`);
+      // The cleanup takes the instance out of the world at its step 5 (`leaveWorld`). Requested
+      // inside an operation, it is carried out when that operation completes (§4.3).
+      inst.gc.destroy();
     },
     setPlayerInstance(player, id) {
       checkPlayer(player, 'setPlayerInstance');

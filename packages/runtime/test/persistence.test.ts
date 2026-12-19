@@ -1071,7 +1071,8 @@ describe('Instances order is creation order (§14.6)', () => {
     expect(fresh.instanceIds).toEqual(['goblin-2', 'goblin-1', 'player-1']);
     const group = fresh.controller('player-1').group;
     expect(group.controllers).toEqual(['goblin-2', 'goblin-1', 'player-1'].map((id) => fresh.controller(id)));
-    expect(group.idOf(fresh.controller('goblin-2'))).toBe(0);
+    // The order is creation order; `idOf` is a number never given twice, a name and not a position (§4.2, §17.2).
+    expect(new Set(group.controllers.map((c) => group.idOf(c))).size).toBe(3);
     expect(fresh.controller('goblin-2').team).toBe('Enemy');
     expect(fresh.getSnapshot().instances.map((i) => i.id)).toEqual(['goblin-2', 'goblin-1', 'player-1']);
     expect(fresh.getSnapshot().instances[2]).toMatchObject({ controlled: true, regions: ['LavaPit'] });
