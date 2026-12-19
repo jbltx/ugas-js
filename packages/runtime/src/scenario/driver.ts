@@ -821,6 +821,8 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
         if (gc && !gc.attributeNames.includes(n))
           throw new ScenarioError('scenario-missing', `${s.id}: controller ${JSON.stringify(e.controller ?? ONLY)} has no attribute ${JSON.stringify(n)}`);
     }
+    if (e.check === 'affordable' && e.level !== undefined && !(Number.isInteger(e.level) && e.level >= 1))
+      throw new ScenarioError('scenario-invalid', `${s.id}: an affordable check's level must be an integer of at least 1, got ${JSON.stringify(e.level)}`);
     if (e.check === 'affordable' && worldEffects && !worldEffects.has(e.cost))
       throw new ScenarioError('scenario-missing', `${s.id}: no effect named ${JSON.stringify(e.cost)}`);
     if (e.check === 'active') {
@@ -1209,7 +1211,7 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
     atState.set(k, moment);
     frame(t, moment);
     s.expect.forEach((e, j) => {
-      if (e.check === 'affordable' && sameInstant(e.at, t)) affordable.set(j, gcOf(e.controller).canAfford(e.cost));
+      if (e.check === 'affordable' && sameInstant(e.at, t)) affordable.set(j, gcOf(e.controller).canAfford(e.cost, e.level));
       if (e.check === 'active' && sameInstant(e.at, t)) {
         const gc = gcOf(e.controller);
         // False when the controller holds no grant of the ability (README, "active").

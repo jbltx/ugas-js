@@ -137,7 +137,8 @@ export type CoreExpectation =
    */
   | { check: 'application'; id: string; outcome: Outcome | 'made'; targets?: AreaTargetOutcome[] }
   | { check: 'events'; controller?: string; effect: string; sequence: { event: string; at: number }[] }
-  | { check: 'affordable'; controller?: string; at: number; cost: string; affordable: boolean }
+  /** `level`: the level of the grant whose cost is checked (§9.9), an integer of at least 1; default 1. */
+  | { check: 'affordable'; controller?: string; at: number; cost: string; level?: number; affordable: boolean }
   | { check: 'activation'; id: string; outcome: ActivationOutcome }
   | { check: 'active'; controller?: string; at: number; ability: string; active: boolean }
   /** Whether the scene was loaded; the corpus only asserts `false`, a refused scene (§18.2). */
