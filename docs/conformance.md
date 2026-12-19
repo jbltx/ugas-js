@@ -41,6 +41,7 @@ Series H (`H01` to `H15`), `S45` to `S53` and `G17` grant abilities. The driver 
 - A `saved` check compares `GrantedAbilities` without `Handle`, and `GrantHandles` as a count. It also checks grant order.
 - A trace state has `grants` only when the world knows an ability. A `grant` entry has a `granted` event, and its `ungrant_at` an `ungranted` event when it removed the grant. An effect grant has no event.
 - A pack controller makes its configuration's `GrantedAbilities` at creation, before its owned tags and startup effects, so they are in the trace's `initial` state. A pack world whose controller or applied effects grant, or that has a `grant` entry, has `grants` in every trace state (`G01` to `G17`, `S44`). A pack effect's `GrantedAbilities` is kept. A single pack controller takes `grant` entries and `grants` checks (`G17`); `ungrant` stays inline only.
+- In a pack, an `activate` or an `active` check of an ability with no grant fails the scenario as `scenario-missing`. When a `grant` entry grants that ability, the grant is looked up when the entry plays instead: with none at that moment, the activation is rejected (Granted) and `active` is false.
 
 `activate` also takes `handle` (`held_by`, `grant`, `position`). With two grants of the ability and no `handle`, it calls `tryActivateAbilityByName`.
 
