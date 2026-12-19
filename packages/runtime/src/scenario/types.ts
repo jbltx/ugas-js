@@ -75,8 +75,11 @@ export interface GrantEntry { AbilityClass: string; Level?: number; InputID?: st
  */
 export type GrantRef = { held_by: string; entry?: number } | { grant: string } | { position: number };
 
-/** One grant as a `grants` check lists it: `held_by` is the id of the application whose instance holds it. */
-export interface ObservedGrant { ability: string; level: number; input?: string; held_by?: string }
+/**
+ * One grant as a `grants` check lists it: `held_by` is the id of the application whose instance
+ * holds it, null for an instance no timeline entry applied, absent for a grant no instance holds.
+ */
+export interface ObservedGrant { ability: string; level: number; input?: string; held_by?: string | null }
 
 /** A controller of an inline world with several controllers (engine part "Several controllers"). */
 export interface InlineController { id: string; attributes: Json[]; owned_tags?: string[] }

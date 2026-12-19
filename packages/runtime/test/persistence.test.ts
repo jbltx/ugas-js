@@ -507,7 +507,7 @@ describe('a world save (§14.6)', () => {
 
   test('ActivationOrder ranks the running records across controllers, and the load follows it', () => {
     const extra = { path: 'entities/chain.yaml', text: [
-      '$schema: https://ugas.jbltx.com/v1.0.0-draft.20/schemas/gameplay_effect.json', 'Name: ChainEffect', 'DurationPolicy: HasDuration', 'Duration: { Type: ScalableFloat, Value: 1 }', 'ExecutionPolicy: RunInSequence',
+      '$schema: https://ugas.jbltx.com/v1.0.0-draft.21/schemas/gameplay_effect.json', 'Name: ChainEffect', 'DurationPolicy: HasDuration', 'Duration: { Type: ScalableFloat, Value: 1 }', 'ExecutionPolicy: RunInSequence',
       'Period:', '  Period: 0.5', 'Modifiers:', '  - Attribute: Health', '    Operation: Add', '    Magnitude: { Type: ScalableFloat, Value: -1 }', '',
     ].join('\n') };
     const g = () => loadGame([...arenaFiles(), extra]).game;
@@ -1250,18 +1250,18 @@ describe('spec main df36cc5 (jbltx/ugas#232)', () => {
   const yaml = (path: string, lines: string[]) => ({ path, text: [...lines, ''].join('\n') });
   const extra = [
     yaml('entities/extra_effects.yaml', [
-      '$schema: https://ugas.jbltx.com/v1.0.0-draft.20/schemas/gameplay_effect.json', 'Name: Siphon', 'DurationPolicy: Infinite',
+      '$schema: https://ugas.jbltx.com/v1.0.0-draft.21/schemas/gameplay_effect.json', 'Name: Siphon', 'DurationPolicy: Infinite',
       'Modifiers:', '  - Attribute: Armor', '    Operation: Add', '    Magnitude: { Type: AttributeBased, BackingAttribute: AttackPower }',
-      '---', '$schema: https://ugas.jbltx.com/v1.0.0-draft.20/schemas/gameplay_effect.json', 'Name: Might', 'DurationPolicy: Infinite',
+      '---', '$schema: https://ugas.jbltx.com/v1.0.0-draft.21/schemas/gameplay_effect.json', 'Name: Might', 'DurationPolicy: Infinite',
       'Modifiers:', '  - Attribute: AttackPower', '    Operation: Add', '    Magnitude: { Type: ScalableFloat, Value: 10 }',
     ]),
     yaml('entities/ogre.yaml', [
-      '$schema: https://ugas.jbltx.com/v1.0.0-draft.20/schemas/gameplay_controller.json', 'Name: Ogre', 'OwnerActor: { ActorType: Enemy }', 'ReplicationMode: Minimal',
+      '$schema: https://ugas.jbltx.com/v1.0.0-draft.21/schemas/gameplay_controller.json', 'Name: Ogre', 'OwnerActor: { ActorType: Enemy }', 'ReplicationMode: Minimal',
       'AttributeSets:', '  - Name: VitalStatsSet', '  - Name: CombatStatsSet', 'OwnedTags: [State.Alive]',
       'GrantedAbilities:', '  - AbilityClass: FireballAbility', 'StartupEffects:', '  - EffectClass: Might',
     ]),
     yaml('entities/spring_scene.yaml', [
-      '$schema: https://ugas.jbltx.com/v1.0.0-draft.20/schemas/scene.json', 'Name: Spring',
+      '$schema: https://ugas.jbltx.com/v1.0.0-draft.21/schemas/scene.json', 'Name: Spring',
       'Placements:', '  - Controller: PlayerCharacter', '    InstanceId: player-1', '    Position: [0, 0, 0]',
       'Regions:', '  - Name: Spring', '    Shape: Sphere', '    Origin: [0, 0, 0]', '    Radius: 2',
       '    AppliedEffects: [ManaCostEffect_25, LavaBurnEffect]',

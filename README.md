@@ -18,7 +18,7 @@ UGAS describes attributes, gameplay tags, effects, abilities, input and spatial 
 - **Headless runtime.** `@ugas/runtime` is pure TypeScript with no three.js and no React. It runs in Node and in the browser.
 - **Data-only games.** A game is UGAS YAML under `games/<name>/entities/`. There is no code per game.
 - **Deterministic playtests.** Scripts of inputs and observations run the same way for people and for automated agents, headless or in the browser.
-- **Conformance.** It passes all 145 core scenarios of the spec's corpora, all 36 engine scenarios, all 106 behaviour fixtures, and the full schema corpus.
+- **Conformance.** It passes all 171 core scenarios of the spec's corpora, all 52 engine scenarios, all 106 behaviour fixtures, and the full schema corpus.
 - **Grading API.** It grades UGAS data written by someone else against a scenario, with a replayable, byte-stable result.
 - **Fixed viewer.** `@ugas/viewer` (three.js, react-three-fiber, Rapier) only reads the runtime's state and writes through two seams: anchors and raw input.
 
@@ -103,7 +103,7 @@ Add `&paused=1` to step physics only from `window.ugas.advance()`. See [docs/con
 A game is a folder under `games/` with UGAS entity files in `entities/`. The viewer and runtime supply the rest by convention: a capsule per placement, physics, a mover driven by the `Move` action, and input routed to abilities by `InputID`. Validate the data with `pnpm -s validate games/<name>` and check its behaviour with a playtest script. This is the duel's only ability:
 
 ```yaml
-$schema: https://ugas.jbltx.com/v1.0.0-draft.20/schemas/gameplay_ability.json
+$schema: https://ugas.jbltx.com/v1.0.0-draft.21/schemas/gameplay_ability.json
 Name: StrikeAbility
 Cost: StrikeManaCost
 Cooldown: StrikeCooldown
@@ -122,16 +122,16 @@ The formats are in the [UGAS spec](https://ugas.jbltx.com). What the engine adds
 
 ## Conformance
 
-`pnpm -s conformance` runs the corpora shipped in `@ugas/spec` 1.0.0-draft.20:
+`pnpm -s conformance` runs the corpora shipped in `@ugas/spec` 1.0.0-draft.21:
 
 | Corpus | Result |
 | --- | --- |
 | Schema | 22/22 valid accepted, 97/97 invalid rejected |
-| Core | 145 of 145 pass |
-| Engine | 36 of 36 pass |
+| Core | 171 of 171 pass |
+| Engine | 52 of 52 pass |
 | Behaviour | 106 of 106 pass (the random generator, asynchronous activation and the owning client's prediction) |
 
-Prediction covers the owning client of one controller; the authority side and the wire format are not implemented. State persistence (§14) saves and loads a controller or a whole world as JSON, and advances a save by offline time before a load (§14.5); see [docs/persistence.md](docs/persistence.md). An effect's `GrantedAbilities` grants while its instance runs; the scenario driver does not read it yet. A host destroys a GC with `gc.destroy()` or `world.destroy(id)` (§4.3), and a playtest with a `destroy` step; see [docs/runtime-notes.md](docs/runtime-notes.md#destruction). While `Executions` is refused and a host gives streams through `ApplyOptions.stream`, a load accepts a `Stream` on any record, where §14.4.1 makes one on an effect without `Executions` `content-mismatch`. The runtime has no controller stream: a load keeps a snapshot's `Stream` untouched and writes it back at the next save. See [docs/conformance.md](docs/conformance.md).
+Prediction covers the owning client of one controller; the authority side and the wire format are not implemented. State persistence (§14) saves and loads a controller or a whole world as JSON, and advances a save by offline time before a load (§14.5); see [docs/persistence.md](docs/persistence.md). An effect's `GrantedAbilities` grants while its instance runs (series H). A host destroys a GC with `gc.destroy()` or `world.destroy(id)` (§4.3), and a playtest with a `destroy` step; see [docs/runtime-notes.md](docs/runtime-notes.md#destruction). While `Executions` is refused and a host gives streams through `ApplyOptions.stream`, a load accepts a `Stream` on any record, where §14.4.1 makes one on an effect without `Executions` `content-mismatch`. The runtime has no controller stream: a load keeps a snapshot's `Stream` untouched and writes it back at the next save. See [docs/conformance.md](docs/conformance.md).
 
 ## Repository layout
 

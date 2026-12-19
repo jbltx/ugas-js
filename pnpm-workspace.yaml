@@ -11,7 +11,7 @@ catalog:
   '@types/react': 19.3.4
   '@types/react-dom': 19.3.0
   '@types/node': 24.4.0
-  '@ugas/spec': 1.0.0-draft.20
+  '@ugas/spec': 1.0.0-draft.21
   typescript: 7.0.2
   vite: 8.4.4
   '@vitejs/plugin-react': 6.3.1
@@ -21,7 +21,7 @@ catalog:
   '@changesets/cli': 3.2.0
 
 minimumReleaseAgeExclude:
-  - '@ugas/spec@1.0.0-draft.20'
+  - '@ugas/spec@1.0.0-draft.21'
 
 overrides:
   three: 0.187.0
