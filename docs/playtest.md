@@ -45,7 +45,7 @@ Two more steps test a game across a save. `{ "save": "label" }` keeps the world 
 
 `{ "destroy": "goblin-1" }` destroys an instance now (§4.3): its GC is cleaned up and the instance leaves the world and the next snapshots ([docs/runtime-notes.md](runtime-notes.md#destruction)). An unknown id fails the script. In the browser the instance's body goes too.
 
-`{ "unload": true }` unloads the scene now (§18.3): every instance is destroyed in creation order, then the regions go, and the next snapshots hold no instance, region or spawn point ([docs/runtime-notes.md](runtime-notes.md#destruction)). A `save` or `load` step after it fails the script. In the browser the bodies, region meshes and spawn markers go too.
+`{ "unload": true }` unloads the scene now (§18.3): the instances of its placements are destroyed in creation order, then the regions go, and the next snapshots hold no region or spawn point and only the instances that are no placement ([docs/runtime-notes.md](runtime-notes.md#destruction)). A `save` step after it fails the script; a `load` step brings the scene back. In the browser the bodies, region meshes and spawn markers go too.
 
 ```json
 { "steps": [

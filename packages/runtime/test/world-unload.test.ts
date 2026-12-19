@@ -3,7 +3,8 @@ import { describe, expect, test } from 'vitest';
 import { normalizeAbility } from '../src/gc/abilities.ts';
 import type { GameplayController } from '../src/gc/controller.ts';
 import { controllerFromConfig } from '../src/gc/from-config.ts';
-import { createHeadlessHost, createWorld, loadGame, parseScript, runScript } from '../src/index.ts';
+import { createHeadlessHost, createWorld, loadGame, parseScript, runScript, type World, type WorldSave } from '../src/index.ts';
+import { errorCode, InvalidSavedStateError } from '../src/errors.ts';
 import { arenaFiles } from './helpers.ts';
 
 const game = () => loadGame(arenaFiles()).game;
@@ -140,7 +141,7 @@ describe('world.unload', () => {
     expect(heard).toBe(0);
   });
 
-  test('an unloaded world holds nothing; calls that name an instance throw, the others work', () => {
+  test('an unloaded world holds no placement; calls that name one throw, a save is refused, the others work', () => {
     const w = createWorld(game(), 'Arena');
     w.setRawInput('Key.D', 1);
     w.advance(0.1);
@@ -156,8 +157,12 @@ describe('world.unload', () => {
     expect(() => w.regionsOf('goblin-2')).toThrow(/unknown instance/);
     expect(() => w.setAnchorPose('player-1', [0, 0, 0])).toThrow(/unknown instance/);
     expect(() => w.setPlayerInstance(0, 'player-1')).toThrow(/unknown instance/);
-    expect(() => w.save()).toThrow(/unloaded/);
-    expect(() => w.load({})).toThrow(/unloaded/);
+    // A capture names its scene: with none it is refused and changes nothing (§14.2, §18.3).
+    expect(codeOf(() => w.save())).toBe('capture-refused');
+    // A load into it is an ordinary world load; this one is refused, and the world stays unloaded.
+    expect(() => w.load({})).toThrow(InvalidSavedStateError);
+    expect(w.getSnapshot().regions).toEqual([]);
+    expect(w.getSnapshot().spawnPoints).toEqual([]);
     w.setPlayerInstance(0, null);
     w.setRawInput('Key.D', 0);
     w.setRawInput('Key.A', 1);
@@ -181,6 +186,133 @@ describe('world.unload', () => {
     expect(next.instanceIds).toEqual(ARENA);
     expect(next.controller('goblin-1').currentValue('Health')).toBe(health);
     expect(JSON.parse(JSON.stringify(next.save()))).toEqual(saved);
+  });
+});
+
+const codeOf = (f: () => unknown) => {
+  try { f(); } catch (e) { return errorCode(e); }
+  return undefined;
+};
+
+/** A world of Arena whose last instance, `stray`, is no placement: a world load created it from `Controller` (§14.6). */
+function withStray(regionEvents: string[] = []) {
+  const w = createWorld(game(), 'Arena', { onRegion: (e) => regionEvents.push(`${e.event} ${e.region} ${e.instance}`) });
+  const save = JSON.parse(JSON.stringify(w.save())) as WorldSave;
+  const copy = JSON.parse(JSON.stringify(save.Instances[1]));
+  copy.InstanceId = 'stray';
+  copy.Controller = 'Goblin';
+  copy.Snapshot.OwnerActorID = 'stray';
+  copy.Snapshot.ActiveEffects = copy.Snapshot.ActiveEffects.filter((r: { ActivationOrder?: number }) => r.ActivationOrder === undefined);
+  save.Instances.push(copy);
+  w.load(save);
+  return w;
+}
+
+describe('world.unload: an instance that is no placement stays (§18.3)', () => {
+  test('it keeps its anchor and its place, and leaves the regions as by an exit', () => {
+    const regionEvents: string[] = [];
+    const w = withStray(regionEvents);
+    w.setAnchorPose('stray', [0, 0, 10]);
+    w.advance(0.1);
+    expect(w.regionsOf('stray')).toEqual(['LavaPit']);
+    const stray = w.controller('stray');
+    const placed = ARENA.map((id) => w.controller(id));
+    expect(stray.activeEffects().map((e) => e.effect)).toContain('LavaBurnEffect');
+    w.unload();
+    expect(placed.every((gc) => gc.destroyed)).toBe(true);
+    expect(stray.destroyed).toBe(false);
+    expect(w.instanceIds).toEqual(['stray']);
+    expect(w.controller('stray')).toBe(stray);
+    expect(stray.anchor).toEqual([0, 0, 10]);
+    // The exit removed what the region applied, its GrantedTags included, and was reported.
+    expect(stray.activeEffects().map((e) => e.effect).filter((n) => n.includes('Lava') || n.includes('Region'))).toEqual([]);
+    expect(regionEvents.at(-1)).toBe('left LavaPit stray');
+    expect(w.getSnapshot().instances.map((i) => i.id)).toEqual(['stray']);
+    expect(w.getSnapshot().regions).toEqual([]);
+    // It goes on: it can be named, moved, advanced, destroyed; regions find nothing.
+    w.setAnchorPose('stray', [1, 0, 0]);
+    w.advance(0.1);
+    w.evaluateRegions();
+    expect(regionEvents.at(-1)).toBe('left LavaPit stray');
+    expect(codeOf(() => w.save())).toBe('capture-refused');
+  });
+
+  test('a world load brings the scene back inside the call and ends the survivor', () => {
+    const w = createWorld(game(), 'Arena');
+    w.controller('goblin-1').applyEffect('SimpleDamageEffect');
+    w.advance(0.2);
+    const saved = JSON.parse(JSON.stringify(w.save()));
+    const health = w.controller('goblin-1').currentValue('Health');
+    const s = withStray();
+    const stray = s.controller('stray');
+    s.unload();
+    // A refused load leaves the world unloaded, with nothing rebuilt and the survivor there.
+    expect(() => s.load({ ...saved, Scene: 'Nowhere' })).toThrow();
+    expect(s.getSnapshot().regions).toEqual([]);
+    expect(s.getSnapshot().spawnPoints).toEqual([]);
+    expect(s.instanceIds).toEqual(['stray']);
+    expect(codeOf(() => s.save())).toBe('capture-refused');
+    let told = 0;
+    s.subscribeLoad(() => told++);
+    s.load(saved);
+    expect(told).toBe(1);
+    expect(stray.destroyed).toBe(true);
+    expect(s.instanceIds).toEqual(ARENA);
+    expect(s.getSnapshot().regions.map((r) => r.name)).toEqual(['LavaPit']);
+    expect(s.getSnapshot().spawnPoints).toEqual(createWorld(game(), 'Arena').getSnapshot().spawnPoints);
+    expect(s.controller('goblin-1').currentValue('Health')).toBe(health);
+    expect(JSON.parse(JSON.stringify(s.save()))).toEqual(saved);
+    // The loaded world is whole again: regions are evaluated, a second unload works.
+    s.setAnchorPose('goblin-2', [0, 0, 10]);
+    s.advance(0.1);
+    expect(s.regionsOf('goblin-2')).toEqual(['LavaPit']);
+    s.unload();
+    expect(s.instanceIds).toEqual([]);
+  });
+
+  test('the headless host and the viewer port read a world loaded after an unload', async () => {
+    const w = createWorld(game(), 'Arena');
+    const saved = JSON.parse(JSON.stringify(w.save()));
+    w.unload();
+    w.load(saved);
+    const script = parseScript({ steps: [{ advance: 0.1 }, { observe: 'after' }] });
+    const out = await runScript(script, createHeadlessHost(w));
+    expect(out.after!.instances.length).toBe(3);
+    expect(out.after!.regions.length).toBe(1);
+    const port: World = w;
+    let heard = 0;
+    const off = port.subscribe(() => heard++);
+    port.advance(0.1);
+    off();
+    expect(heard).toBe(1);
+    expect(port.getSnapshot().instances.length).toBe(3);
+  });
+});
+
+describe('world.unload is one request (§18.3, §4.3)', () => {
+  test('a destroy requested after it in the same operation does not overtake its destructions', () => {
+    const w = withStray();
+    const goblin = w.controller('goblin-1');
+    const group = goblin.group;
+    const order: string[] = [];
+    const ids = new Map(w.instanceIds.map((id) => [w.controller(id), id] as const));
+    let once = true;
+    group.observer = {
+      created: () => {},
+      effect: (gc, e) => {
+        if (e.event === 'removed' && !order.includes(ids.get(gc)!)) order.push(ids.get(gc)!);
+        if (gc !== goblin || e.event !== 'applied' || !once) return;
+        once = false;
+        w.unload();
+        w.destroy('stray'); // no placement: carried out after the whole unload
+        w.destroy('player-1'); // a placement: its destruction is the unload's, this one does nothing
+      },
+      ability: () => {},
+    };
+    goblin.applyEffect('SimpleDamageEffect');
+    expect(order.filter((id) => id !== 'stray')).toEqual(ARENA);
+    expect(order.at(-1)).toBe('stray');
+    expect(w.instanceIds).toEqual([]);
   });
 });
 

@@ -34,7 +34,7 @@ const intEqual = (actual: unknown, expected: number) =>
 export function expectedValue(exp: CoreExpectation): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   const e = exp as unknown as Record<string, unknown>;
-  for (const k of ['current', 'base', 'tags', 'all_tags', 'count', 'outcome', 'reason', 'sequence', 'affordable', 'active', 'removed', 'effects', 'grants',
+  for (const k of ['current', 'base', 'tags', 'all_tags', 'count', 'outcome', 'targets', 'reason', 'sequence', 'affordable', 'active', 'removed', 'effects', 'grants',
     'issues_grant_handles', 'list', 'copies', 'activation_order', 'capture_timestamp', 'last_handles', 'stream'])
     if (e[k] !== undefined) out[k] = e[k];
   return out;
@@ -83,6 +83,15 @@ export function judgeCoreExpectation(exp: CoreExpectation, obs: unknown, tol: To
       else if (exp.count === undefined || !intEqual(obs.count, exp.count)) diff('count', exp.count ?? null, obs.count);
       break;
     case 'application':
+      exact('outcome', exp.outcome, obs.outcome);
+      // An area application's targets, in order, each with its controller and outcome (§17.3).
+      if (exp.targets !== undefined) {
+        const got = obs.targets;
+        const same = Array.isArray(got) && got.length === exp.targets.length &&
+          exp.targets.every((w, i) => isObj(got[i]) && got[i].controller === w.controller && got[i].outcome === w.outcome);
+        if (!same) diff('targets', exp.targets, got);
+      }
+      break;
     case 'activation':
       exact('outcome', exp.outcome, obs.outcome);
       break;
