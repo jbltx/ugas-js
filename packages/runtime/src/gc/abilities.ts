@@ -886,6 +886,11 @@ export class AbilitySystem {
     for (const i of cp.heldInputs) this.heldInputs.add(i);
   }
 
+  /** @internal Moves every delay wait's due time by `shift` (`GameplayController.moveClock`). */
+  shiftWaits(shift: number): void {
+    for (const a of this.active) if (a.wait?.due !== undefined) a.wait.due += shift;
+  }
+
   // ------------------------------------------------------------ internals
   private dueWait(instant: number, same: (a: number, b: number) => boolean): Attempt | undefined {
     return this.waiting().find((x) => x.wait!.due !== undefined && same(x.wait!.due, instant));

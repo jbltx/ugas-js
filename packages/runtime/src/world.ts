@@ -34,8 +34,6 @@ export const STARTUP_TAGS_EFFECT = '<StartupTags>';
 export const regionTagsEffect = (region: string) => `<Region ${region} GrantedTags>`;
 
 interface Instance extends WorldInstance {
-  position: Vec3 | null;
-  rotation: Quat;
   /** The local player that controls it (§11.9 rule 2), from its placement's `PlayerIndex`. */
   player: number | undefined;
   controlled: boolean;
@@ -302,12 +300,15 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
     if (p.Enabled === false) return;
     const id: string = p.InstanceId ?? `${p.Controller}#${index}`;
 
+    // §18.2 rule 2: a placement's Position is its anchor from creation, its Rotation the anchor's
+    // orientation. The store is the one source of an instance's anchor from then on.
+    if (p.Position) anchors.set(id, p.Position, p.Rotation ?? IDENTITY);
     // Base initialisation, then AttributeOverrides as Base Values (checked above).
     const overrides: Record<string, number> = p.AttributeOverrides ?? {};
     const gc = controllerFromConfig(game, p.Controller, {
       baseValues: overrides, group, team: placementTeam(p),
       ...(options.seeds?.(id) !== undefined && { seed: options.seeds(id)! }),
-      anchor: () => anchors.get(id)?.position ?? p.Position ?? null,
+      anchor: () => anchors.get(id)?.position ?? null,
     });
     // StartupTags: one generated Infinite effect, separate from the OwnedTags one.
     if (p.StartupTags?.length) gc.applyEffect(tagsEffect(STARTUP_TAGS_EFFECT, p.StartupTags));
@@ -326,8 +327,6 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
       id,
       controller: p.Controller,
       gc,
-      position: p.Position ?? null,
-      rotation: p.Rotation ?? IDENTITY,
       player,
       controlled: player !== undefined,
       placement: true,
@@ -402,7 +401,7 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
     const active = activeSetsOf(inst);
     pl.buffered = pl.buffered.filter((e) => {
       const set = active.find((s) => s.name === e.set);
-      return set?.buffer !== undefined && time - e.at < set.buffer.window;
+      return set?.buffer !== undefined && group.advancedTo - e.at < set.buffer.window;
     });
     for (const e of pl.buffered) {
       if (fire(inst, e.action).activated) {
@@ -423,7 +422,7 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
     pending = [];
     const all = live();
     for (const pl of all) drainBuffer(pl);
-    for (const pl of all) router.beginUpdate(time, () => activeSetsOf(pl.inst), routeEdge(pl), pl.index);
+    for (const pl of all) router.beginUpdate(group.advancedTo, () => activeSetsOf(pl.inst), routeEdge(pl), pl.index);
     for (const c of calls) {
       const pl = playerOf(c.player);
       if ('table' in c) {
@@ -480,7 +479,7 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
     if (next) {
       next.player = pl.index;
       next.controlled = true;
-      router.control(time, () => activeSetsOf(next), routeEdge(pl), pl.index);
+      router.control(group.advancedTo, () => activeSetsOf(next), routeEdge(pl), pl.index);
     }
   }
 
@@ -501,7 +500,7 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
       const r = fire(inst, edge.action);
       const config = edge.byInput && edge.set !== undefined ? router.sets.find((s) => s.name === edge.set)?.buffer : undefined;
       if (!config || !r.bound || r.activated) return;
-      pl.buffered.push({ action: edge.action, set: edge.set!, at: time });
+      pl.buffered.push({ action: edge.action, set: edge.set!, at: group.advancedTo });
       if (pl.buffered.filter((e) => e.set === edge.set).length > config.max) {
         pl.buffered.splice(pl.buffered.findIndex((e) => e.set === edge.set), 1);
       }
@@ -528,7 +527,6 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
   function processHolds(until: number, atUpdate: boolean): void {
     for (let n = nextHold(); n && (atUpdate ? n.h.due <= until : n.h.due < until); n = nextHold()) {
       const { pl, h } = n;
-      time = h.due;
       group.advanceUntil(h.due, h.key);
       router.processHolds(h.due, h.key, () => activeSetsOf(pl.inst), routeEdge(pl), pl.index);
       if (!atUpdate && nextHold()?.h.due !== h.due) group.flush();
@@ -536,10 +534,9 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
   }
   const listeners = new Set<() => void>();
   let tick = 0;
-  let time = 0;
   let snapshot: Snapshot | null = null;
 
-  const anchor = (inst: Instance): Vec3 | null => anchors.get(inst.id)?.position ?? inst.position;
+  const anchor = (inst: Instance): Vec3 | null => anchors.get(inst.id)?.position ?? null;
 
   function inside(region: Region, inst: Instance): boolean {
     const p = anchor(inst);
@@ -640,8 +637,8 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
         id: inst.id,
         controller: inst.controller,
         team: gc.team ?? null,
-        position: pose?.position ?? inst.position,
-        rotation: pose?.rotation ?? inst.rotation,
+        position: pose?.position ?? null,
+        rotation: pose?.rotation ?? IDENTITY,
         tags: [...gc.explicitTags().keys()].sort(),
         attributes,
         base,
@@ -663,7 +660,7 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
     const player0 = players.get(0)!;
     return freeze({
       tick,
-      time,
+      time: group.advancedTo,
       scene: name!,
       instances: list,
       regions: regionSnapshots,
@@ -687,7 +684,6 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
     isPlacement: (id) => placements.has(id),
     create(id, controller, team) {
       const p = placements.get(id);
-      const position: Vec3 | null = p?.Position ?? null;
       // Creating emits nothing a load would show: no trace line, no event in the group's log.
       const observer = group.observer;
       const mark = group.eventMark();
@@ -698,12 +694,13 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
           group, startupEffects: false, team: p ? placementTeam(p) : team,
           ...(options.seeds?.(id) !== undefined && { seed: options.seeds(id)! }),
           ...(p?.AttributeOverrides && { baseValues: p.AttributeOverrides }),
-          anchor: () => anchors.get(id)?.position ?? position,
+          // Its anchor is the one the load sets from the save, if any: the placement's Position is not read.
+          anchor: () => anchors.get(id)?.position ?? null,
         });
         // A placement's StartupTags effect is generated from its placement (§14.4 step 4).
         if (p?.StartupTags?.length) gc.applyEffect(tagsEffect(STARTUP_TAGS_EFFECT, p.StartupTags));
         const inst: Instance = {
-          id, controller: p ? p.Controller : controller!, gc, position, rotation: p?.Rotation ?? IDENTITY,
+          id, controller: p ? p.Controller : controller!, gc,
           player: p?.PlayerIndex, controlled: p?.PlayerIndex !== undefined, placement: !!p,
         };
         gc.onLeave = () => leaveWorld(inst);
@@ -735,9 +732,9 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
       ids = freeze(instances.map((i) => i.id));
       snapshot = null;
     },
-    clock: () => ({ tick, time }),
-    install(clock) {
-      ({ tick, time } = clock);
+    clock: () => ({ tick, time: group.advancedTo }),
+    install(saved) {
+      tick = saved.tick;
       // Input is not saved: every player's buffer, pending input and GC changes go; raw input and
       // pending remaps stay (they are the host's). A load is a change of GC for every player
       // (§11.9): held actions turn off, and an input held now stays off until released.
@@ -748,7 +745,7 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
       plannedOwner.clear();
       for (const inst of instances) if (inst.player !== undefined) plannedOwner.set(inst, inst.player);
       for (const pl of players.values()) pl.buffered = [];
-      router.reset(time);
+      router.reset(group.advancedTo);
       // A load is not an application (§14.4): it emits no cue, and cues not drained yet are of the replaced state.
       group.drainCues();
       pendingCues = [];
@@ -790,16 +787,15 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
     advance(dt) {
       if (!(dt >= 0)) throw new Error(`advance: dt must be a non-negative number, got ${dt}`);
       tick += 1;
-      const target = time + dt;
+      const target = group.advancedTo + dt;
       processHolds(target, false);
-      time = target;
       // The host rule at one instant: every controller up to t, then region applications and
       // removals at t, then the events due at t. Input recorded since the last tick is routed at
       // t, after the controllers reach t and before the regions. A hold due at t is a wait due at t.
-      group.advanceUntil(time);
+      group.advanceUntil(target);
       processInput();
       evaluateRegions();
-      processHolds(time, true);
+      processHolds(target, true);
       group.flush();
       collectCues();
       snapshot = null;

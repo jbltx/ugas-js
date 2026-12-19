@@ -269,6 +269,15 @@ export class ControllerGroup {
     if (this.monotonicClock === 'advance') this.coupledAt = Math.max(this.coupledAt, this.time);
   }
 
+  /**
+   * @internal The instant the group was last advanced to (`advanceUntil`) or set to (`resetClock`):
+   * a world's time (§9.2). `time` also reads the members' clocks, which an event due within the
+   * same instant (§9.3 rule 7) can leave a rounding error past it.
+   */
+  get advancedTo(): number {
+    return this.now;
+  }
+
   /** Members in creation order. */
   get controllers(): readonly GameplayController[] {
     return this.members;
@@ -977,6 +986,24 @@ export class GameplayController {
       for (const t of def.grantedTags) this.tags.add(t);
     }
     this.abilities.restoreState(cp.abilities, { ability: (a) => ability(a), member, holder: (h) => holders.get(h) }, shift, options.keepOrder ?? false);
+  }
+
+  /**
+   * @internal A world load (§14.6) that sets the clock of this controller's group: moves this
+   * controller's clock to `t` with every tick-time deadline on it shifted by the same amount
+   * (effect starts and expiries, so remaining durations and period progress; delay waits). Nothing
+   * is processed, emitted or called back; handles, ordering keys, streams and pending asynchronous
+   * attempts (on the monotonic clock) are kept. The event log keeps the times it recorded.
+   */
+  moveClock(t: number): void {
+    const shift = t - this.now;
+    this.now = t;
+    if (shift === 0) return;
+    for (const inst of this.instances.values()) {
+      inst.start += shift;
+      if (inst.expireAt !== undefined) inst.expireAt += shift;
+    }
+    this.abilities.shiftWaits(shift);
   }
 
   // -------------------------------------------------------------- effects

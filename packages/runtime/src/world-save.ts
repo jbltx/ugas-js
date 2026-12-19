@@ -72,9 +72,10 @@ export interface WorldState {
   /** Makes `list` the world's instances, in that order (players, lookups, ids); the group is the caller's. */
   setInstances(list: readonly WorldInstance[]): void;
   regions: readonly { name: string; tagsEffect: EffectDefinition | null; members: Map<string, EffectHandle[]> }[];
+  /** The world's tick count and its time, the group's clock. */
   clock(): { tick: number; time: number };
-  /** Sets the clock, clears the input state (raw input, router, pending input, buffer) and undrained cues, and tells the listeners. */
-  install(clock: { tick: number; time: number }): void;
+  /** Sets the tick count (the time is the group's, set by the load), clears the input state (raw input, router, pending input, buffer) and undrained cues, and tells the listeners. */
+  install(saved: { tick: number }): void;
 }
 
 export function saveWorld(w: WorldState, options: { captureTimestamp?: number } = {}): WorldSave {
@@ -157,6 +158,8 @@ export function checkWorldSave(data: unknown): asserts data is WorldSave {
     for (const k of ['Controller', 'Team'] as const) if (i[k] !== undefined && typeof i[k] !== 'string') malformed(`${at}.${k} must be a string`);
     if (i.Position !== undefined && !isVec(i.Position, 3)) malformed(`${at}.Position must be three numbers`);
     if (i.Rotation !== undefined && !isVec(i.Rotation, 4)) malformed(`${at}.Rotation must be four numbers`);
+    // A Rotation is the orientation of an anchor: with no Position there is none to orient.
+    if (i.Rotation !== undefined && i.Position === undefined) malformed(`${at} has a Rotation and no Position`);
     checkSnapshot(i.Snapshot, `instance ${JSON.stringify(i.InstanceId)}`);
     if (i.Snapshot.OwnerActorID !== i.InstanceId) malformed(`${at}: OwnerActorID ${JSON.stringify(i.Snapshot.OwnerActorID)} is not the InstanceId`);
     for (const r of i.Snapshot.ActiveEffects) {
@@ -244,6 +247,10 @@ export function loadWorld(w: WorldState, data: unknown): void {
     installPlans([...plans.values()], true, list.map((i) => i.gc), () => {});
 
     w.group.resetClock(s.Time);
+    // One clock (§14.6): a GC the host keeps outside the world on the world's clock is on it after
+    // the load too. It is moved to Time, not advanced to it: every tick-time deadline on it keeps
+    // the time it had left, and nothing executes or expires because of the move.
+    for (const m of outside) m.moveClock(s.Time);
     w.anchors.poses.clear();
     for (const i of s.Instances) if (i.Position) w.anchors.set(i.InstanceId, i.Position, i.Rotation ?? [0, 0, 0, 1]);
     for (const r of w.regions) r.members.clear();
@@ -260,5 +267,5 @@ export function loadWorld(w: WorldState, data: unknown): void {
   // §14.3.6: a snapshot's controller stream, kept as it is; none leaves the controller's.
   s.Instances.forEach((saved, n) => keepControllerStream(list[n]!.gc, saved.Snapshot.Stream));
   const tick = isObj(ext) && Number.isInteger(ext.Tick) && (ext.Tick as number) >= 0 ? ext.Tick as number : 0;
-  w.install({ tick, time: s.Time });
+  w.install({ tick });
 }
