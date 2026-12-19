@@ -1,7 +1,7 @@
 // A controller checkpoint (§13.8.3): one controller's whole gameplay state as plain JSON data, no
 // class instances and no functions, so it can be copied, stored and restored. Tags and attribute
 // modifiers are not in it: they are derived from the active instances, and rebuilt on restore.
-// A random stream is on its holder (§9.5 rule 3, §13.8.3): an attempt or an effect instance.
+// A random stream is on its holder (§9.5 rule 3, §13.8.3): the controller, an attempt or an effect instance.
 // There is no table of streams. A checkpoint written before streams were kept holds none.
 import type { AbilityDefinition, AttemptOutcome, AttemptPhase, RejectionReason } from './abilities.ts';
 import type { AttributeBasedMagnitude, EffectDefinition } from './effects.ts';
@@ -67,6 +67,14 @@ export interface EffectInstanceState {
    * none. An authoritative State may leave it out (§13.8.6): the instance then runs no calculation.
    */
   stream?: RngState;
+  /** What its calculations captured `OnApplication` (§9.5), by side and Attribute. */
+  captures?: { Source?: Record<string, number>; Target?: Record<string, number> };
+  /**
+   * Each `OnExecution` `Source` capture of its calculations on an instigator that is another
+   * controller: that Attribute's Current Value at the checkpoint, or its kept value once the
+   * instigator is gone (§9.4.2). Read at the restore only when the instigator no longer exists.
+   */
+  sourceLast?: Record<string, number>;
   /**
    * The handles of the grants a running instance holds (§9.8), in declaration order; absent when it
    * holds none. A checkpoint written before effects granted has none.
@@ -117,6 +125,8 @@ export interface ControllerCheckpoint {
   nextEffectHandle: number;
   /** The next handle of a runtime-generated effect: below zero, outside the controller's sequence. Absent: below every handle held. */
   nextGeneratedHandle?: number;
+  /** The controller stream (§9.5 rule 3). Absent (a checkpoint written before it was kept): a restore leaves it. */
+  stream?: RngState;
   abilities: {
     grants: GrantState[];
     nextHandle: number;

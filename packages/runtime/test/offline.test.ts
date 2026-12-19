@@ -7,8 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, test } from 'vitest';
 import { InvalidSavedStateError } from '../src/errors.ts';
-import { GameplayController } from '../src/gc/controller.ts';
-import { DeterministicRng } from '../src/gc/rng.ts';
+import { ControllerGroup, GameplayController } from '../src/gc/controller.ts';
 import { captureController, restoreController, type GCSnapshot } from '../src/persistence.ts';
 import { advanceSnapshot, advanceWorldSave } from '../src/offline.ts';
 import { createHeadlessHost, createWorld, loadGame, parseScript, runScript } from '../src/index.ts';
@@ -23,14 +22,16 @@ const effects = [
   { Name: 'Aura', DurationPolicy: 'Infinite', Modifiers: [mod('Power', 'Add', 3)] },
   { Name: 'Exact', DurationPolicy: 'HasDuration', Duration: 3, Period: { Period: 1 }, Modifiers: [mod('Health', 'Add', -1)] },
   { Name: 'Drip', DurationPolicy: 'Infinite', Period: { Period: 1 }, Modifiers: [mod('Health', 'Add', -1)] },
+  { Name: 'DripRoll', DurationPolicy: 'Infinite', Period: { Period: 1 }, Executions: [{ CalculatorClass: 'Roll' }] },
   { Name: 'Chain', DurationPolicy: 'HasDuration', Duration: 1, ExecutionPolicy: 'RunInSequence', GrantedTags: ['State.Chained'], Modifiers: [mod('Power', 'Add', 1)] },
   { Name: 'Stance', DurationPolicy: 'HasDuration', Duration: 2, ExecutionPolicy: 'RunInSequence', GrantedAbilities: [{ AbilityClass: 'Zap' }] },
   { Name: 'OddSeq', DurationPolicy: 'HasDuration', Duration: 1, ExecutionPolicy: 'RunInSequence', GrantedAbilities: [{ AbilityClass: 'Nope' }, { AbilityClass: 'Zap' }] },
   { Name: 'Pulse', DurationPolicy: 'HasDuration', Duration: 2, ExecutionPolicy: 'RunInSequence', Period: { Period: 1, ExecuteOnApplication: true }, Modifiers: [mod('Health', 'Add', -1)] },
 ];
 const abilities = [{ Name: 'Zap', Tasks: [{ Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Buff' } }] }];
+const calculations = { Roll: { execute: (_s: unknown, _t: unknown, c: { rng: { nextInt(a: number, b: number): number } }) => [{ Attribute: 'Health', Operation: 'Add' as const, Magnitude: -c.rng.nextInt(1, 4) }] } };
 const make = () => new GameplayController({
-  effects, abilities,
+  effects, abilities, group: new ControllerGroup({ calculations }),
   attributes: [{ Name: 'Power', BaseValue: 10 }, { Name: 'Health', BaseValue: 50, Clamping: { Min: 0, Max: 100 } }],
 });
 const sets = [{ name: 'Stats', attributes: ['Power', 'Health'] }];
@@ -250,7 +251,7 @@ describe('advanceSnapshot (§14.5)', () => {
 
   test('discarded, by design: ExecutionCount and every Stream stay as saved', () => {
     const gc = make();
-    gc.applyEffect('Drip', { stream: new DeterministicRng('7', 0) });
+    gc.applyEffect('DripRoll');
     gc.advance(1.5);
     const s = save(gc);
     const { snapshot: a, missed } = advanceSnapshot(gc, s, 4);

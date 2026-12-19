@@ -33,10 +33,7 @@ export interface GCSnapshot {
   LastGrantHandle?: string;
   /** The regions the controller is a member of, in declaration order. */
   Regions?: RegionMembership[];
-  /**
-   * The controller stream (§14.3.6). This runtime has none: it writes the one a load gave the
-   * controller, unchanged, and nothing when no load gave one.
-   */
+  /** The controller stream (§14.3.6), always written. Absent on a load: the controller stream stays as it is. */
   Stream?: StreamState;
 }
 /** §14.3.6 `StreamState`: one random stream, saved with its holder. 64-bit values are decimal strings. */
@@ -101,16 +98,14 @@ const GENERATED = (name: string) => name.startsWith('<');
 
 const toStreamState = (r: RngState): StreamState => ({ Profile: r.profile, State: r.state, Increment: r.increment, Draws: r.draws });
 
-/**
- * The controller stream a load gave each controller (§14.3.6). The runtime draws no controller
- * stream (it has no `Executions`), so it keeps the saved one as it is and writes it back at the
- * next capture. A load without `Stream` leaves what is here.
- */
-const controllerStreams = new WeakMap<GameplayController, StreamState>();
-
-/** @internal Sets the controller stream a load gave `gc`; undefined leaves it as it is (§14.3.6). */
+/** @internal Installs the controller stream a load gives `gc` (§14.3.6); undefined leaves it as it is. Checked by `planRestore`. */
 export function keepControllerStream(gc: GameplayController, stream: StreamState | undefined): void {
-  if (stream) controllerStreams.set(gc, { ...stream });
+  if (stream) gc.setControllerStream(streamOf(stream, 'snapshot.Stream'));
+}
+
+/** The calculations an effect names (§9.5), registered on the controller's group (the definition was read, so each is). */
+function calculationsOf(gc: GameplayController, def: EffectDefinition) {
+  return (def.executions ?? []).map((n) => gc.group.calculation(n)!);
 }
 const unsupported = (why: string): never => { throw new UgasError('capture-unsupported', `capture: ${why}`); };
 
@@ -212,6 +207,10 @@ export function captureOne(gc: GameplayController, options: CaptureOptions): Cap
       else if (mag.source === 'Source' && m.from !== undefined && m.read !== undefined)
         last[mag.backingAttribute] = m.read;
     });
+    // The OnApplication captures of its calculations, and the late Source reads of their OnExecution ones (§9.5).
+    for (const side of ['Source', 'Target'] as const)
+      for (const [k, v] of Object.entries(e.captures?.[side] ?? {})) (captured[side] ??= {})[k] = v;
+    Object.assign(last, e.sourceLast ?? {});
     if (captured.Source || captured.Target) record.CapturedAttributes = captured;
     if (Object.keys(last).length) record.SourceLastValues = last;
     if (e.stream) record.Stream = toStreamState(e.stream);
@@ -242,8 +241,8 @@ export function captureOne(gc: GameplayController, options: CaptureOptions): Cap
   };
   if (snapshot.LastEffectHandle === '0') delete snapshot.LastEffectHandle;
   if (cp.abilities.nextHandle > 1) snapshot.LastGrantHandle = String(cp.abilities.nextHandle - 1);
-  const stream = controllerStreams.get(gc);
-  if (stream) snapshot.Stream = { ...stream };
+  // §14.3.6: the controller stream is written whether or not anything drew from it.
+  if (cp.stream) snapshot.Stream = toStreamState(cp.stream);
   return { snapshot, keys: running.map((e) => e.order), leftOut };
 }
 
@@ -656,6 +655,24 @@ export function planRestore(gc: GameplayController, data: unknown, options: Plan
       modifiers.push({ ...base, magnitude: mag, ...(reads !== gc && { from: gc.group.idOf(reads) }) });
     }
 
+    // §14.4.1: a Stream exactly when the effect has Executions; the captures its calculations read.
+    if (!!def.executions !== !!r.Stream) mismatch(`${at}: the effect ${def.executions ? 'has' : 'has no'} Executions, the save ${r.Stream ? 'has' : 'has no'} Stream (§14.3.6)`);
+    const captures: { Source?: Record<string, number>; Target?: Record<string, number> } = {};
+    let sourceLast: Record<string, number> | undefined;
+    for (const calc of calculationsOf(gc, def))
+      for (const [side, list] of [['Source', calc.sourceCaptures], ['Target', calc.targetCaptures]] as const)
+        for (const c of list ?? []) {
+          if (c.captureTime === 'OnApplication') {
+            const v = r.CapturedAttributes?.[side]?.[c.attribute];
+            if (v === undefined) mismatch(`${at}: no captured ${side} value of ${JSON.stringify(c.attribute)}`);
+            (captures[side] ??= {})[c.attribute] = v!;
+          } else if (side === 'Source' && r.InstigatorGC !== undefined && r.InstigatorGC !== options.ownerActorId) {
+            const v = r.SourceLastValues?.[c.attribute];
+            if (v === undefined) mismatch(`${at}: its instigator ${JSON.stringify(r.InstigatorGC)} is another GC and SourceLastValues has no ${JSON.stringify(c.attribute)}`);
+            (sourceLast ??= {})[c.attribute] = v!;
+          }
+        }
+
     const P = def.period?.period;
     const queued = isWaiting(r);
     const e: EffectInstanceState = {
@@ -665,6 +682,8 @@ export function planRestore(gc: GameplayController, data: unknown, options: Plan
       ...(r.SourceAbility !== undefined && { ability: r.SourceAbility }),
       // §14.4 step 2: the stream is installed as is; no seed is drawn.
       ...(r.Stream && { stream: streamOf(r.Stream, at) }),
+      ...((captures.Source || captures.Target) && { captures }),
+      ...(sourceLast && !source && { sourceLast }),
       ...(saved.length > 0 && { grants: saved.map(Number) }),
     };
     if (r.RemainingDuration !== undefined) {

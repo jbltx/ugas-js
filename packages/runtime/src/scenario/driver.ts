@@ -11,6 +11,8 @@ import {
   ControllerGroup, GameplayController, OWNED_TAGS_EFFECT, sameInstant, type ApplyResult, type Vec3,
 } from '../gc/controller.ts';
 import { tagAndParents } from '../gc/tags.ts';
+import type { ExecutionCalculation } from '../gc/executions.ts';
+import { isValidSeed } from '../gc/rng.ts';
 import { advanceSnapshot, type MissedExecutions } from '../offline.ts';
 import { attributeSetsOf, captureController, restoreController, type AttributeSetLayout, type GCSnapshot } from '../persistence.ts';
 import { packController, type PackSpec } from './pack.ts';
@@ -168,6 +170,48 @@ interface PackEntry extends Omit<PackSpec, 'name'> { id: string; position?: [num
  * The part of the format this driver does not run, or undefined: an activation or an input trigger
  * in an inline world that writes no `abilities` (it has no ability entities).
  */
+/** The format's `Roll` (series D): its fields as written. */
+interface RollSpec { Attribute: string; Min: number; Max: number; Scale: number }
+
+/**
+ * The format's one calculation (series D), supplied as an Execution Calculation of the runtime:
+ * at each execution it draws `NextInt(Min, Max)` from `context.rng` (the effect stream) and
+ * returns one result, `Add` `Scale × roll` on `Attribute`.
+ */
+export function rollCalculation(roll: RollSpec): ExecutionCalculation {
+  return { execute: (_source, _target, context) => [{ Attribute: roll.Attribute, Operation: 'Add', Magnitude: roll.Scale * context.rng.nextInt(roll.Min, roll.Max) }] };
+}
+
+/**
+ * An inline world's effects with each `{ "Roll": {...} }` entry of `Executions` written as the
+ * `CalculatorClass` of a calculation registered on the scenario's group, the same registry a host
+ * uses (§15.5). Equal rolls share one name. Also checks `world.seed`.
+ */
+function inlineCalculations(s: CoreScenario): { scenario: CoreScenario; calculations: Record<string, ExecutionCalculation> } {
+  const calculations: Record<string, ExecutionCalculation> = {};
+  if (!s.world) return { scenario: s, calculations };
+  const bad = (why: string): never => { throw new ScenarioError('scenario-invalid', `${s.id}: ${why}`); };
+  let rolls = false;
+  const effects = (s.world.effects ?? []).map((e) => {
+    const x = e as Entity;
+    if (!x || typeof x !== 'object' || !Array.isArray(x.Executions)) return e;
+    rolls = rolls || x.Executions.length > 0;
+    return { ...x, Executions: x.Executions.map((entry: Entity, i: number) => {
+      const r = entry?.Roll as RollSpec | undefined;
+      if (!r || Object.keys(entry).length !== 1) return bad(`effect ${JSON.stringify(x.Name)}: Executions[${i}] is not a Roll`);
+      if (typeof r.Attribute !== 'string' || ![r.Min, r.Max, r.Scale].every((n) => typeof n === 'number' && Number.isFinite(n)))
+        bad(`effect ${JSON.stringify(x.Name)}: Executions[${i}].Roll needs Attribute, Min, Max and Scale`);
+      const name = `Roll ${JSON.stringify([r.Attribute, r.Min, r.Max, r.Scale])}`;
+      calculations[name] ??= rollCalculation(r);
+      return { CalculatorClass: name };
+    }) } as Json;
+  });
+  const seed = s.world.seed;
+  if (seed !== undefined && !isValidSeed(seed)) bad(`world.seed must be an unsigned 64-bit decimal, got ${JSON.stringify(seed)}`);
+  if (rolls && seed === undefined) bad('world.seed is required when an effect of the world has Executions');
+  return { scenario: { ...s, world: { ...s.world, effects } }, calculations };
+}
+
 export function unsupportedPart(s: CoreScenario): string | undefined {
   return !s.pack && !inlineAbilities(s) && s.timeline.some((e) => e.activate !== undefined || e.trigger !== undefined)
     ? 'an ability activation in an inline world without abilities (it has no ability entities)' : undefined;
@@ -198,6 +242,7 @@ function controllersFor(s: CoreScenario, group: ControllerGroup, game: Game | un
   const abilities = inlineAbilities(s) ?? worldAbilities(s).map(stubAbility);
   const make = (attributes: Json[], ownedTags: string[] = []) => new GameplayController({
     attributes: attributes as unknown as AttributeDefinition[], effects: world.effects, ownedTags, group,
+    ...(world.seed !== undefined && { seed: world.seed }),
     ...(abilities.length && { abilities }),
   });
   if (!world.controllers) return new Map([[ONLY, make(world.attributes ?? [], world.owned_tags)]]);
@@ -268,8 +313,9 @@ function controllerState(gc: GameplayController, withGrants = false): Controller
  * the data does not have, a coded `UgasError` for data the runtime refuses or does not implement,
  * and returns UNSUPPORTED for a part of the format this driver does not run.
  */
-export function playCoreScenario(s: CoreScenario, options: PlayOptions = {}): Play | typeof UNSUPPORTED {
-  if (unsupportedPart(s)) return UNSUPPORTED;
+export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = {}): Play | typeof UNSUPPORTED {
+  if (unsupportedPart(scenario)) return UNSUPPORTED;
+  const { scenario: s, calculations } = inlineCalculations(scenario);
   const step = options.step ?? Infinity;
   const trace = options.trace ?? false;
   // A scene, and whether the scenario asserts that it is refused (a `scene` check stands alone).
@@ -280,7 +326,7 @@ export function playCoreScenario(s: CoreScenario, options: PlayOptions = {}): Pl
   // `curve` entities ("pack": a pack scenario reads the pack's curves).
   const packCurves = options.game && !s.world ? gameCurves(options.game) : [];
   const curves = s.world?.curves ?? sceneSpec?.curves ?? (packCurves.length ? packCurves : undefined);
-  const group = new ControllerGroup(curves ? { curves } : {});
+  const group = new ControllerGroup({ ...(curves && { curves }), calculations });
   // Only a world that can hold a grant observes grants: its trace states carry them (README, "Run traces").
   const withGrants = s.pack && options.game ? packCanGrant(s, options.game) : worldAbilities(s).length > 0;
   const recorder = trace ? traceRecorder(group, sceneSpec, withGrants) : undefined;
@@ -295,7 +341,7 @@ export function playCoreScenario(s: CoreScenario, options: PlayOptions = {}): Pl
     let placed: GameplayController[] | undefined;
     try {
       world = createWorld(sceneSpec.game, undefined, {
-        scene: sceneSpec.scene, group,
+        scene: sceneSpec.scene, group, ...(s.world?.seed !== undefined && { seeds: () => s.world!.seed }),
         onRegion: (r) => recorder?.region((placed ?? group.controllers)[ids.indexOf(r.instance)]!, r.event, r.region),
       });
     } catch (e) {

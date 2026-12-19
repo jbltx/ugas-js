@@ -4,7 +4,8 @@ import { Attributes, type AttributeDefinition, type BoundModifier, type Resolved
 import { evaluateAttributeBased, normalizeEffect, type AttributeBasedMagnitude, type EffectDefinition, type EffectModifier, type Magnitude } from './effects.ts';
 import { CurveTable, curveValue, type RefusedCurve } from './curves.ts';
 import { TagContainer } from './tags.ts';
-import { DeterministicRng } from './rng.ts';
+import { DeterministicRng, isValidSeed, type RngState } from './rng.ts';
+import { captured, checkCalculation, checkResult, type ExecutionCalculation, type ModifierResult } from './executions.ts';
 import type { ControllerCheckpoint, EffectInstanceState, RestoreOptions } from './checkpoint.ts';
 import {
   AbilitySystem, normalizeAbility,
@@ -94,12 +95,12 @@ export interface ApplyOptions {
    */
   level?: number;
   /**
-   * The new instance's effect stream (§9.5 rule 3): the stream of a seed the applier derived
-   * (`DeterministicRng.derive()` on the activation stream, in application order). The instance
-   * holds it, checkpoints carry it, and `ControllerOptions.onExecution` hands it out. Ignored by an
-   * Instant application and a merge. Absent: the instance holds no stream and runs no calculation.
+   * @internal The activation that makes the application (§9.5 rule 3): a Commit or a task. An
+   * effect with `Executions` then takes its seed from `stream`, the activation stream; an attempt
+   * that holds none (a State that left it out, §13.8.6) gives no seed, and the instance holds no
+   * stream and runs no calculation. Absent: the seed comes from the target's controller stream.
    */
-  stream?: DeterministicRng;
+  activation?: { stream?: DeterministicRng | undefined };
   /** `SourceAbility` (§14.3.2): the `Name` of the ability whose Commit or task makes the application. */
   sourceAbility?: string;
 }
@@ -150,14 +151,12 @@ export interface ControllerOptions {
    */
   curves?: readonly unknown[] | CurveTable;
   /**
-   * The calculation seam of an execution (§9.5 rule 3): called at each execution of an instance
-   * that holds an effect stream (`ApplyOptions.stream`, or a checkpoint's), after its modifiers are
-   * written, with that stream; whatever it draws moves the instance's position. Not called for an
-   * instance without a stream: it runs no calculation (§13.8.6). The runtime has no `Executions`
-   * yet; this is where a host runs its own. It also runs while a `PredictionClient` predicts and
-   * replays (`speculation` is set then): nothing done there may leave the client.
+   * The Seed of the controller stream (§9.5 rules 3 and 5): an unsigned 64-bit decimal. The stream
+   * is the stream of (Seed, Sub 0). Absent: the runtime picks the controller's number in its group
+   * (`ControllerGroup.idOf`: every controller created in the group counts, from 0) as the Seed, so two runs
+   * that create their controllers in the same order draw the same words.
    */
-  onExecution?: (execution: { handle: EffectHandle; effect: string; at: number; readonly rng: DeterministicRng }) => void;
+  seed?: string;
 }
 
 /** A position in engine units (§17.1); the frame is the host's. */
@@ -186,6 +185,25 @@ export class ControllerGroup {
   private readonly members: GameplayController[] = [];
   private sequence = 0;
   private now = 0;
+  private readonly calcs = new Map<string, ExecutionCalculation>();
+
+  /**
+   * Registers the Execution Calculation an effect names by `CalculatorClass` (§9.5, §15.5), for
+   * every member. A name is registered once; a malformed calculation or a second registration of a
+   * name throws `data-refused`. Register before creating the controllers whose effects name it:
+   * an effect naming a calculation nobody registered is refused (`unknown-calculation`).
+   */
+  registerCalculation(name: string, calculation: ExecutionCalculation): void {
+    checkCalculation(name, calculation);
+    if (this.calcs.has(name)) throw new UgasError('data-refused', `calculation ${JSON.stringify(name)} is registered twice`);
+    this.calcs.set(name, calculation);
+  }
+
+  /** The calculation registered under `name`, or undefined. */
+  calculation(name: string): ExecutionCalculation | undefined {
+    return this.calcs.get(name);
+  }
+
   /** The installed team model (§17.2, §15.5). */
   teamModel: TeamModel;
   /** Who moves the monotonic clock: `advance` (the gameplay clock, dt × 1000 ms) or `host` (only `advanceMonotonic`). */
@@ -202,7 +220,9 @@ export class ControllerGroup {
    * dt × 1000 ms and every flush delivers the timeouts due. With `host` the host drives it alone
    * through `advanceMonotonic`; gameplay time, pause and step size then never move it.
    */
-  constructor(options: { teamModel?: TeamModel; monotonicClock?: 'advance' | 'host'; curves?: readonly unknown[] | CurveTable } = {}) {
+  constructor(options: { teamModel?: TeamModel; monotonicClock?: 'advance' | 'host'; curves?: readonly unknown[] | CurveTable;
+    calculations?: Readonly<Record<string, ExecutionCalculation>> } = {}) {
+    for (const [name, calc] of Object.entries(options.calculations ?? {})) this.registerCalculation(name, calc);
     this.teamModel = options.teamModel ?? defaultTeamModel;
     this.monotonicClock = options.monotonicClock ?? 'advance';
     this.curves = options.curves instanceof CurveTable ? options.curves : new CurveTable(options.curves);
@@ -497,6 +517,10 @@ interface Instance {
   modifiers: readonly BoundModifier[];
   /** Its effect stream (§9.5 rule 3), when it holds one. */
   stream?: DeterministicRng;
+  /** Values its calculations capture `OnApplication` (§9.5), by side, taken at its (latest) application. */
+  captures?: { Source?: Record<string, number>; Target?: Record<string, number> };
+  /** The kept value of each `OnExecution` `Source` capture once the instigator is gone (§9.4.2 late read). */
+  sourceLast?: Record<string, number>;
   /** The handles of the grants it holds (§9.8), in declaration order; empty unless it runs. */
   grants: AbilityHandle[];
 }
@@ -546,7 +570,8 @@ export class GameplayController {
   private readonly anchorSource: Vec3 | (() => Vec3 | null | undefined) | undefined;
   /** The curves a magnitude of an effect on this controller reads (§9.4.2). */
   private readonly curves: CurveTable;
-  private onExecution: ControllerOptions['onExecution'];
+  /** The controller stream (§9.5 rule 3): the stream of its Seed and Sub 0. */
+  private stream: DeterministicRng;
   /** `cleaning`: steps 1 and 2 of the cleanup; `severed`: after the cut of step 2 (§4.3). */
   private lifecycle: 'alive' | 'requested' | 'cleaning' | 'severed' | 'destroyed' = 'alive';
 
@@ -555,13 +580,14 @@ export class GameplayController {
       throw new Error(`team must be a non-empty string, got ${JSON.stringify(options.team)} (§17.2)`);
     this.team = options.team;
     this.anchorSource = options.anchor;
-    this.onExecution = options.onExecution;
     this.attributes = new Attributes(options.attributes);
     this.resolveEffect = options.resolveEffect;
     this.resolveAbility = options.resolveAbility;
     this.group = options.group ?? new ControllerGroup();
     this.now = this.group.time;
     this.group.join(this);
+    if (options.seed !== undefined && !isValidSeed(options.seed)) throw new UgasError('data-refused', `seed must be an unsigned 64-bit decimal, got ${JSON.stringify(options.seed)} (§9.5 rule 5)`);
+    this.stream = new DeterministicRng(options.seed ?? String(this.group.idOf(this)), 0);
     this.curves = options.curves === undefined ? this.group.curves
       : options.curves instanceof CurveTable ? options.curves : new CurveTable(options.curves);
     this.abilities = new AbilitySystem(this, () => this.group.nextOrder(), options.asyncValidation);
@@ -618,8 +644,7 @@ export class GameplayController {
    * 3. every effect instance on it is removed, as instances removed together (§9.6): the waiting ones,
    *    then the running ones in activation order, generated ones included, each with its events and cues;
    * 4. the grants that remain are removed, in grant order;
-   * 5. it leaves its group (and its world, through `onLeave`); held inputs and the execution
-   *    callback are dropped.
+   * 5. it leaves its group (and its world, through `onLeave`); held inputs are dropped.
    *
    * Afterwards each call answers as on a controller that holds nothing; none throws. An application
    * to it or with it as the source returns the rejected result, `grantAbility` returns null, and a
@@ -651,7 +676,6 @@ export class GameplayController {
       // 5.
       this.group.leave(this);
       this.abilities.clearSubscriptions();
-      this.onExecution = undefined;
       this.lifecycle = 'destroyed';
     });
     // Its world lets go of it once the operation is closed, so the world's listeners can capture.
@@ -780,12 +804,14 @@ export class GameplayController {
    * unless the controller is speculating and `target` is another controller, when it is handed to
    * `speculation.overlay` and nothing is applied (§13.8.4).
    */
-  applyToOther(target: GameplayController, def: EffectDefinition, level: number, attempt: number, sourceAbility?: string): void {
+  applyToOther(target: GameplayController, def: EffectDefinition, level: number, attempt: number, sourceAbility?: string, stream?: DeterministicRng): void {
     if (this.speculation && target !== this) {
+      // A predicted application to a GC the client does not own still draws its seed (§13.8.4).
+      if (def.executions && stream) stream.deriveSeed();
       this.speculation.overlay(attempt, target, def);
       return;
     }
-    target.applyEffect(def, { source: this, level, ...(sourceAbility !== undefined && { sourceAbility }) });
+    target.applyEffect(def, { source: this, level, ...(sourceAbility !== undefined && { sourceAbility }), activation: { stream } });
   }
 
   // ----------------------------------------------------------- checkpoint
@@ -823,6 +849,8 @@ export class GameplayController {
         ...(m.last !== undefined && { last: m.last }),
       })),
       ...(i.stream && { stream: i.stream.save() }),
+      ...(i.captures && { captures: i.captures }),
+      ...(this.sourceReads(i) && { sourceLast: this.sourceReads(i) }),
       ...(i.grants.length > 0 && { grants: [...i.grants] }),
     });
     // A deep copy, shared with nothing the controller keeps; the data is JSON throughout.
@@ -832,6 +860,7 @@ export class GameplayController {
       effects: [...this.active.map(encode), ...[...this.queues.values()].flat().map(encode)],
       nextEffectHandle: this.nextHandle,
       nextGeneratedHandle: this.nextGenerated,
+      stream: this.stream.save(),
       abilities: this.abilities.captureState({
         ability: (def) => (this.abilityRegistry.get(def.name) === def ? def.name : def),
         id: (gc) => id(gc, 'an ability target'),
@@ -883,6 +912,7 @@ export class GameplayController {
           fail(`effect ${JSON.stringify(def.name)} reads unknown attribute ${JSON.stringify(m.magnitude.backingAttribute)}`);
         return from === undefined ? rest : { ...rest, from: reads };
       });
+      try { this.calculationsOf(def); } catch (x) { fail(`effect ${JSON.stringify(def.name)}: ${(x as Error).message}`, x); }
       let stream: DeterministicRng | undefined;
       try { if (e.stream) stream = DeterministicRng.fromState(e.stream); } catch (x) { fail(`effect ${JSON.stringify(def.name)}: ${(x as Error).message}`, x); }
       return {
@@ -890,6 +920,9 @@ export class GameplayController {
         // A checkpoint without `source` (none, or one older than the field) restores no instigator.
         source: typeof e.source === 'number' ? member(e.source) : null,
         ...(e.ability !== undefined && { ability: e.ability }),
+        ...(e.captures && { captures: e.captures }),
+        // The kept values serve only an instance whose instigator no longer exists.
+        ...(e.sourceLast && !(typeof e.source === 'number' && member(e.source)) && { sourceLast: e.sourceLast }),
         ...(e.duration !== undefined && { duration: e.duration }), ...(e.expireAt !== undefined && { expireAt: e.expireAt }),
         // A checkpoint written before grants were held restores none held.
         grants: e.state === 'active' ? [...e.grants ?? []] : [],
@@ -911,10 +944,13 @@ export class GameplayController {
       if (a.target != null) numbered(a.target);
       try { if (a.stream) DeterministicRng.fromState(a.stream); } catch (x) { fail(`attempt ${a.id}: ${(x as Error).message}`, x); }
     }
+    let controllerStream: DeterministicRng | undefined;
+    try { if (cp.stream) controllerStream = DeterministicRng.fromState(cp.stream); } catch (x) { fail(`controller stream: ${(x as Error).message}`, x); }
 
     const at = options.at ?? cp.time;
     const shift = at - cp.time;
     this.now = at;
+    if (controllerStream) this.stream = controllerStream;
     this.attributes.restore(cp.attributes);
     this.tags.clear();
     this.instances.clear();
@@ -966,6 +1002,18 @@ export class GameplayController {
     // ... and one on the same clock (§9.3 rule 4): an instigator whose clock is at another time
     // fails the application, which changes nothing.
     if (instigator && !sameInstant(instigator.now, now)) return this.reject(def, now);
+    const calcs = this.calculationsOf(def);
+    // §9.5 rule 4: this runtime does not abort a prediction for a calculation that cannot be predicted.
+    if (this.speculation && calcs.some((c) => c.calc.predictable === false))
+      throw new UgasError('not-implemented', `effect ${JSON.stringify(def.name)}: a calculation with Predictable false cannot run under a PredictionClient; this runtime does not fall back to the authority (§9.5 rule 4)`);
+    // §9.5 rule 3: the applier draws the seed of an effect with Executions before the §9.1 tests,
+    // whatever their result: from the activation's stream for a Commit or a task, else from this
+    // controller's stream. The one place every application draws it.
+    let stream: DeterministicRng | undefined;
+    if (def.executions) {
+      const parent = options.activation ? options.activation.stream : this.stream;
+      if (parent) stream = parent.derive();
+    }
     instigator?.heldBy(this);
     const source = instigator ?? this;
     const level = levelOf(options.level);
@@ -980,14 +1028,18 @@ export class GameplayController {
     const evaluated = this.evaluateApplication(def, source, level);
     if (!evaluated) return this.reject(def, now);
     const { modifiers, duration } = evaluated;
+    const captures = this.captureOnApplication(calcs, source);
+    if (!captures) return this.reject(def, now);
 
     if (def.durationPolicy === 'Instant') {
-      // Every magnitude is evaluated before the write starts (§9.4.2: at the execution).
-      // It takes the next number of the sequence (§9.1, §9.9) but leaves no instance: the handle
-      // names nothing once the application returned, so removeEffect on it removes nothing.
+      // Every magnitude is evaluated, and every calculation run, before the write starts (§9.4.2:
+      // at the execution). It takes the next number of the sequence (§9.1, §9.9) but leaves no
+      // instance: the handle names nothing once the application returned. Its stream lives for
+      // this one execution.
       const resolved = modifiers.map((m) => this.resolve(m));
+      const results = stream ? this.runCalculations(calcs, { def, level, source: instigator, captures, stream }, now) : [];
       const handle = this.nextHandle++;
-      this.attributes.write(resolved);
+      this.attributes.write([...resolved, ...results]);
       this.emit('applied', def.name, now, handle);
       this.cues(def, 'Execute', now, level, instigator);
       return { outcome: 'applied', handle };
@@ -1014,6 +1066,8 @@ export class GameplayController {
       if (options.sourceAbility !== undefined) inst.ability = options.sourceAbility;
       else delete inst.ability;
       inst.modifiers = modifiers;
+      // Its OnApplication captures are taken again; it keeps the stream of its first application (§9.5 rule 3).
+      if (calcs.length) setCaptures(inst, captures);
       this.attributes.replaceMagnitudes(inst.handle, def.period ? modifiers.filter((m) => m.operation === 'Multiply') : modifiers);
       this.emit('merged', def.name, now, inst.handle);
       return { outcome: 'merged', handle: inst.handle };
@@ -1022,7 +1076,8 @@ export class GameplayController {
       return this.reject(def, now);
 
     const inst: Instance = { handle: def.name.startsWith('<') ? this.nextGenerated-- : this.nextHandle++, def, state: 'queued', start: now, order: -1, level, source: instigator, ticks: 0, duration, modifiers, grants: [] };
-    if (options.stream) inst.stream = options.stream;
+    if (stream) inst.stream = stream;
+    if (calcs.length) setCaptures(inst, captures);
     if (options.sourceAbility !== undefined) inst.ability = options.sourceAbility;
     this.instances.set(inst.handle, inst);
     // An instance whose removal has begun is not running (§9.8 rule 6): an application made then
@@ -1070,7 +1125,11 @@ export class GameplayController {
     this.abilities.forgetTargets(gone);
     const goneAttributes = new Map([...gone].map((gc) => [gc.attributes, gc]));
     for (const inst of [...this.active, ...[...this.queues.values()].flat()]) {
-      if (inst.source && gone.has(inst.source)) inst.source = null;
+      if (inst.source && gone.has(inst.source)) {
+        const kept = this.sourceReads(inst);
+        if (kept) inst.sourceLast = kept;
+        inst.source = null;
+      }
       if (!inst.modifiers.some((m) => m.from && goneAttributes.has(m.from))) continue;
       inst.modifiers = inst.modifiers.map((m) => {
         if (!m.from || !goneAttributes.has(m.from) || typeof m.magnitude === 'number') return m;
@@ -1158,6 +1217,7 @@ export class GameplayController {
     if (!def.requiredTags.every((t) => this.tags.matches(t)) || def.blockedTags.some((t) => this.tags.matches(t))) return false;
     const evaluated = this.evaluateApplication(def, options.source ?? this, levelOf(options.level));
     if (!evaluated) return false;
+    if (!this.captureOnApplication(this.calculationsOf(def), options.source ?? this)) return false;
     if (def.durationPolicy === 'Instant') return true;
     const running = this.active.filter((i) => i.def.name === def.name);
     const merging = def.executionPolicy === 'RunInMerge' ? running[0] : undefined;
@@ -1467,11 +1527,105 @@ export class GameplayController {
   }
 
   private execute(inst: Instance, at: number): void {
-    // A live magnitude is evaluated at each execution (§9.4.2), all before the write starts.
-    this.attributes.write(periodicWrites(inst.modifiers).map((m) => this.resolve(m)));
+    // A live magnitude is evaluated, an OnExecution capture read and every calculation run at each
+    // execution (§9.4.2, §9.5), all before the write starts. Then the effect's Modifiers, then the
+    // results, calculations in declaration order. An instance without a stream runs no calculation (§13.8.6).
+    const resolved = periodicWrites(inst.modifiers).map((m) => this.resolve(m));
+    const results = inst.stream
+      ? this.runCalculations(this.calculationsOf(inst.def), { def: inst.def, level: inst.level, source: inst.source, captures: inst.captures ?? {}, stream: inst.stream, ...(inst.sourceLast && { sourceLast: inst.sourceLast }) }, at)
+      : [];
+    this.attributes.write([...resolved, ...results]);
     this.emit('executed', inst.def.name, at, inst.handle);
     this.cues(inst.def, 'Execute', at, inst.level, inst.source);
-    if (inst.stream) this.onExecution?.({ handle: inst.handle, effect: inst.def.name, at, rng: inst.stream });
+  }
+
+  /**
+   * The late `Source` reads of an instance's calculations (`OnExecution` Source captures, §9.4.2)
+   * on an instigator that is another controller: each Attribute's Current Value now, or its kept
+   * value once the instigator is gone. Undefined when there are none.
+   */
+  private sourceReads(inst: Instance): Record<string, number> | undefined {
+    if (!inst.def.executions) return undefined;
+    if (!inst.source) return inst.sourceLast;
+    if (inst.source === this) return undefined;
+    const out: Record<string, number> = {};
+    for (const { calc } of this.calculationsOf(inst.def))
+      for (const c of calc.sourceCaptures ?? [])
+        if (c.captureTime === 'OnExecution') out[c.attribute] = inst.source.attributes.current(c.attribute);
+    return Object.keys(out).length ? out : undefined;
+  }
+
+  /** The calculations an effect names, in declaration order; throws `unknown-calculation` for one nobody registered. */
+  private calculationsOf(def: EffectDefinition): { name: string; calc: ExecutionCalculation }[] {
+    return (def.executions ?? []).map((name) => {
+      const calc = this.group.calculation(name);
+      if (!calc) throw new UgasError('unknown-calculation', `effect ${JSON.stringify(def.name)}: Executions names calculation ${JSON.stringify(name)}, which is not registered (§9.5, §15.5)`);
+      return { name, calc };
+    });
+  }
+
+  /**
+   * The `OnApplication` captures of an application (§9.5): Source from the instigator, Target from
+   * this controller, Current Values. Null when a captured Attribute, of either capture time, is not
+   * registered on the side it reads: the magnitude cannot be evaluated (§9.1 test 3).
+   */
+  private captureOnApplication(calcs: readonly { calc: ExecutionCalculation }[], source: GameplayController): { Source?: Record<string, number>; Target?: Record<string, number> } | null {
+    const out: { Source?: Record<string, number>; Target?: Record<string, number> } = {};
+    for (const { calc } of calcs)
+      for (const [side, list, gc] of [['Source', calc.sourceCaptures, source], ['Target', calc.targetCaptures, this]] as const)
+        for (const c of list ?? []) {
+          if (!gc.attributes.has(c.attribute)) return null;
+          if (c.captureTime === 'OnApplication') (out[side] ??= {})[c.attribute] = gc.attributes.current(c.attribute);
+        }
+    return out;
+  }
+
+  /**
+   * Runs the calculations of one execution, in declaration order, with the effect stream as
+   * `context.rng`, and returns their results in order. Results on an Attribute this controller
+   * does not register are skipped, as a Modifier's are (§9.1).
+   */
+  private runCalculations(calcs: readonly { name: string; calc: ExecutionCalculation }[],
+    x: { def: EffectDefinition; level: number; source: GameplayController | null; captures: { Source?: Record<string, number>; Target?: Record<string, number> }; stream: DeterministicRng; sourceLast?: Record<string, number> },
+    at: number): ResolvedModifier[] {
+    const rng = x.stream;
+    const context = { rng: { nextFloat: () => rng.nextFloat(), nextInt: (a: number, b: number) => rng.nextInt(a, b) }, effect: x.def.name, level: x.level, at };
+    const out: ResolvedModifier[] = [];
+    for (const { name, calc } of calcs) {
+      const side = (which: 'Source' | 'Target') => {
+        const values = new Map<string, number>();
+        for (const c of (which === 'Source' ? calc.sourceCaptures : calc.targetCaptures) ?? []) {
+          if (c.captureTime === 'OnApplication') { const v = x.captures[which]?.[c.attribute]; if (v !== undefined) values.set(c.attribute, v); continue; }
+          // OnExecution: read now. A Source read once the instigator is gone is its kept value (§9.4.2).
+          if (which === 'Target') values.set(c.attribute, this.attributes.current(c.attribute));
+          else if (x.source) values.set(c.attribute, x.source.attributes.current(c.attribute));
+          else if (x.sourceLast?.[c.attribute] !== undefined) values.set(c.attribute, x.sourceLast[c.attribute]!);
+          else values.set(c.attribute, this.attributes.current(c.attribute));
+        }
+        return captured(name, values);
+      };
+      const results: readonly ModifierResult[] = calc.execute(side('Source'), side('Target'), context);
+      for (const r of results) {
+        checkResult(name, r);
+        if (this.attributes.has(r.Attribute)) out.push({ attribute: r.Attribute, operation: r.Operation, magnitude: r.Magnitude });
+      }
+    }
+    return out;
+  }
+
+  /** The controller stream's position (§9.5 rule 3): plain data, as a checkpoint and a save hold it. */
+  controllerStreamState(): RngState {
+    return this.stream.save();
+  }
+
+  /** @internal Installs a controller stream position (a load, §14.3.6; a failed Commit's rollback, §9.5 rule 3). */
+  setControllerStream(state: RngState): void {
+    this.stream = DeterministicRng.fromState(state);
+  }
+
+  /** @internal The controller stream itself: an attempt with no `PredictionKey` derives its activation stream from it at Commit. */
+  get controllerStream(): DeterministicRng {
+    return this.stream;
   }
 
   /** When the next scheduled execution is due: `start + n × period`, put on the expiry when it is the same instant. */
@@ -1629,6 +1783,7 @@ export class GameplayController {
   private register(raw: unknown): EffectDefinition {
     const def = isNormalized(raw) ? raw : normalizeEffect(raw);
     if (this.registry.has(def.name)) throw new UgasError('data-refused', `effect ${JSON.stringify(def.name)} is registered twice`);
+    this.calculationsOf(def);
     this.registry.set(def.name, def);
     return def;
   }
@@ -1762,4 +1917,9 @@ function isNormalized(v: unknown): v is EffectDefinition {
 
 function isObjectWith(v: unknown, key: string): boolean {
   return typeof v === 'object' && v !== null && key in v;
+}
+
+function setCaptures(inst: Instance, captures: { Source?: Record<string, number>; Target?: Record<string, number> }): void {
+  if (captures.Source || captures.Target) inst.captures = captures;
+  else delete inst.captures;
 }

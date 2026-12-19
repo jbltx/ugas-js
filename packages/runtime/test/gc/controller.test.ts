@@ -19,7 +19,8 @@ describe('normalizeEffect', () => {
   });
 
   test.each([
-    [{ Executions: [] }, /"E": Executions/],
+    [{ Executions: [{ CalculatorClass: '' }] }, /"E": Executions\[0\]\.CalculatorClass/],
+    [{ Executions: [{ Calc: 'C' }] }, /"E": Executions\[0\]\.Calc/],
     [{ Area: {} }, /"E": Area/],
     [{ GrantedAbilities: [] }, /"E": GrantedAbilities/],
     [{ Modifiers: [{ Attribute: 'H', Operation: 'Add', Magnitude: { Type: 'ScalableFloat', Value: 1, Curve: 'c', CurveInput: 'Time' } }] }, /Modifiers\[0\]\.Magnitude\.CurveInput/],

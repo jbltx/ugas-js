@@ -62,7 +62,7 @@ describe('§14.2 the snapshot', () => {
     gc.applyEffect('Buff');
     gc.grantAbility('Wait', { level: 2, inputId: 'Fire' });
     const s = save(gc, 'me', { captureTimestamp: 1234 });
-    expect(Object.keys(s).sort()).toEqual(['ActiveEffects', 'AttributeSets', 'CaptureTimestamp', 'GrantedAbilities', 'LastEffectHandle', 'LastGrantHandle', 'OwnerActorID', 'Version']);
+    expect(Object.keys(s).sort()).toEqual(['ActiveEffects', 'AttributeSets', 'CaptureTimestamp', 'GrantedAbilities', 'LastEffectHandle', 'LastGrantHandle', 'OwnerActorID', 'Stream', 'Version']);
     expect(s.LastGrantHandle).toBe('1');
     expect(s.Version).toBe(SAVE_VERSION);
     expect(s.CaptureTimestamp).toBe(1234);

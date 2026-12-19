@@ -8,10 +8,12 @@ The pin is `@ugas/spec` `1.0.0-draft.22`. Nothing is vendored: the conformance c
 
 ## Released and not implemented yet
 
-- `Executions` and `Area` on an effect are still refused. So the controller stream of a GC (§9.5 rule 5, §18.6), activation streams drawn from it when there is no `PredictionKey`, and the effect stream drawn by the applier before the §9.1 tests are not implemented. `PredictionClient` hands each node its activation stream, and an effect's seed is `deriveSeed()` on it.
+- `Area` on an effect is still refused.
+- §9.5 rule 4: a calculation with `Predictable: false` that the check before the speculative commit does not find (one reached otherwise than through the node's Cost, Cooldown or apply tasks) throws `not-implemented` under a `PredictionClient`; the request is unwound, not sent on as an unpredicted one.
 
 ## Followed and released
 
+- Execution Calculations and their streams (§9.5, §9.5.1, §14.3.6, §15.5, §18.6): calculations a host registers by `CalculatorClass`, the controller stream of each GC, activation streams derived at Commit, and the effect stream the applier draws before the §9.1 tests. The order inside one execution (every calculation runs before anything is written; the `Modifiers`, then the results; a result is written as an Instant modifier) follows a maintainer decision that is not text yet. The scenario driver reads `world.seed` and inline `Roll` calculations as the maintainers described series D, before its PR. See [runtime-notes.md](runtime-notes.md).
 - Abilities granted by an effect (§8.1, §8.3, §8.6, §9.8, §14): grants while an instance runs, grant handles and grant order, `removeAbility`, `tryActivateAbilityByName`, `GrantHandles` in saves. See [runtime-notes.md](runtime-notes.md#effect-grants).
 - A request names the grant it activates by its handle (§8.8.1): `grant` on `startAsyncActivation` and on a prediction `RequestNode`. Naming only the ability is a convenience resolved to a handle before the request exists.
 - [jbltx/ugas#246](https://github.com/jbltx/ugas/pull/246) (§9.8 rule 1, §8.8.1), followed, unreleased: notifications of an application come after the whole application; a request always carries a grant handle, and a by-name activation with no grant fails Granted locally and sends nothing.

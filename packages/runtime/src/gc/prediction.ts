@@ -19,8 +19,9 @@
 // Each applied node's attempt holds its activation stream, the stream of (the request's `seed`,
 // its Sub), given at Commit and started again each time the node is applied (its first prediction
 // and every replay), so a replay run from the start draws the same words. The attempt keeps it in
-// the controller's checkpoints while it is active; an effect instance keeps its effect stream the
-// same way (`ApplyOptions.stream`, `ControllerOptions.onExecution`). Installing an update's State
+// the controller's checkpoints while it is active; an effect with `Executions` that the Commit or a
+// task applies takes its seed from it, and the instance keeps its effect stream the same way.
+// Installing an update's State
 // installs the positions it carries, on the attempts and instances it lists: a stream State leaves
 // out is not on the client, and its holder runs no calculation. `onApply` hands the host the node
 // and its activation stream; `stream` finds it later. The client also keeps the stream of each node
@@ -45,7 +46,7 @@
 // and is never rolled back; the ordering sequence only grows, and a restore takes fresh keys.
 import { errorCode, isDataErrorCode, UgasError, type PredictionErrorCode } from '../errors.ts';
 import type { ControllerCheckpoint } from './checkpoint.ts';
-import type { AbilityHandle } from './abilities.ts';
+import type { AbilityHandle, TaskDefinition } from './abilities.ts';
 import type { GameplayController } from './controller.ts';
 import { DeterministicRng, isValidSeed, RNG_PROFILE } from './rng.ts';
 
@@ -130,10 +131,9 @@ export interface PredictionOptions {
    * replay (`replay` true), after its activation. `node.rng` is the node's ACTIVATION stream
    * (§9.5 rule 3): the stream of the request's `seed` and the node's `sub`, started again at every
    * application and held by the node's attempt while it is active. It is not an effect stream:
-   * a calculation draws from the stream of the instance it belongs to, whose seed the applier takes
-   * from this one, `node.rng.deriveSeed()` (two raw words, §9.5.1) for each effect in the order it
-   * applies them; `node.rng.derive()` is that seed's stream (Sub 0), to pass as
-   * `ApplyOptions.stream`. Draws belong to the speculation: nothing here may leave the client (no
+   * a calculation draws from the stream of the instance it belongs to, whose seed the applier has
+   * already taken from this one (two raw words per application of an effect with `Executions`,
+   * §9.5.1), in the order the activation applied them. Draws belong to the speculation: nothing here may leave the client (no
    * cue, no message). After an update, an unwind or a discard, read `client.stream` again: a restore rebuilds it.
    */
   onApply?: (node: AppliedNode) => void;
@@ -309,10 +309,33 @@ export class PredictionClient {
     return dropped.size ? { failed: 'Granted', dropped: [...dropped].sort((a, b) => a - b) } : undefined;
   }
 
+  /**
+   * Whether a node's ability applies, at its Commit or by a task, an effect with a calculation that
+   * is not predictable (§9.5 rule 4). A name that cannot be read is left to the activation.
+   */
+  private nonPredictable(req: ActivationRequest): boolean {
+    const effects = (tasks: readonly TaskDefinition[]): string[] => tasks.flatMap((t) =>
+      t.type === 'WaitAny' ? effects(t.tasks) : 'effect' in t && t.type !== 'RemoveEffectFromOwner' ? [t.effect] : []);
+    for (const node of req.nodes) {
+      let ability;
+      try { ability = this.gc.abilityDefinitionOf(node.ability); } catch { continue; }
+      for (const name of [ability.cost, ability.cooldown, ...effects(ability.tasks)]) {
+        if (name === undefined) continue;
+        let def;
+        try { def = this.gc.effectDefinition(name); } catch { continue; }
+        if ((def.executions ?? []).some((c) => this.gc.group.calculation(c)?.predictable === false)) return true;
+      }
+    }
+    return false;
+  }
+
   private predict(req: ActivationRequest): void {
     const n = req.nodes.length;
     // An invalid Seed counts as missing: the request is not predicted (§13.4).
-    const can = this.ready && isValidSeed(req.seed) && req.rngProfile === RNG_PROFILE && this.frameActions + n <= this.limits.maxActions;
+    // A known calculation with `Predictable: false` is checked before the speculative commit: the
+    // request goes to the authority unpredicted (§9.5 rule 4).
+    const can = this.ready && isValidSeed(req.seed) && req.rngProfile === RNG_PROFILE && this.frameActions + n <= this.limits.maxActions &&
+      !this.nonPredictable(req);
     if (!can) {
       this.events.push({ type: 'authority', base: req.base });
       return;
@@ -602,7 +625,9 @@ export class PredictionClient {
     // The checkpoint is installed and the journal replayed without cues (§13.8.5); a cancelled
     // attempt the checkpoint holds active is ended again first.
     this.quietly(() => {
-      this.gc.restoreState(u.state, { at: first?.kind === 'step' ? first.simStart : this.gc.time });
+      // State does not carry the controller stream (§13.8.6): the client keeps its own.
+      const { stream: _controllerStream, ...state } = u.state;
+      this.gc.restoreState(state, { at: first?.kind === 'step' ? first.simStart : this.gc.time });
       this.endCancelled();
       for (const rec of this.journal) {
         const actions: Action[] = [];

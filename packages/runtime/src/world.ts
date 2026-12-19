@@ -22,6 +22,7 @@ import {
 import { ControllerGroup, GameplayController, type EffectHandle } from './gc/controller.ts';
 import type { EffectDefinition } from './gc/effects.ts';
 import { controllerFromConfig } from './gc/from-config.ts';
+import type { ExecutionCalculation } from './gc/executions.ts';
 import { loadWorld, saveWorld, type WorldInstance, type WorldSave, type WorldState } from './world-save.ts';
 
 export const DEFAULT_MOVE_SPEED = 5;
@@ -163,6 +164,16 @@ export interface WorldOptions {
    * catalogued input keeps its catalogue count and cannot be declared with another (throws).
    */
   inputComponents?: Readonly<Record<string, number>>;
+  /**
+   * The Execution Calculations the game's effects name by `CalculatorClass` (§9.5, §15.5),
+   * registered on the world's group (also on a given `group`).
+   */
+  calculations?: Readonly<Record<string, ExecutionCalculation>>;
+  /**
+   * The Seed of each placed controller's stream (§9.5 rule 5, §18.6), by instance id, the same on
+   * every machine. A controller it gives none takes the runtime's default (`ControllerOptions.seed`).
+   */
+  seeds?: (instanceId: string) => string | undefined;
 }
 
 function tagsEffect(name: string, tags: readonly string[]): EffectDefinition {
@@ -282,6 +293,7 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
   // group brings its own.
   const curves = gameCurves(game);
   const group = options.group ?? new ControllerGroup(curves.length ? { curves } : {});
+  for (const [n, calc] of Object.entries(options.calculations ?? {})) group.registerCalculation(n, calc);
   const anchors = new AnchorStore();
   const instances: Instance[] = [];
   const byId = new Map<string, Instance>();
@@ -294,6 +306,7 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
     const overrides: Record<string, number> = p.AttributeOverrides ?? {};
     const gc = controllerFromConfig(game, p.Controller, {
       baseValues: overrides, group, team: placementTeam(p),
+      ...(options.seeds?.(id) !== undefined && { seed: options.seeds(id)! }),
       anchor: () => anchors.get(id)?.position ?? p.Position ?? null,
     });
     // StartupTags: one generated Infinite effect, separate from the OwnedTags one.
@@ -683,6 +696,7 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
       try {
         const gc = controllerFromConfig(game, p ? p.Controller : controller!, {
           group, startupEffects: false, team: p ? placementTeam(p) : team,
+          ...(options.seeds?.(id) !== undefined && { seed: options.seeds(id)! }),
           ...(p?.AttributeOverrides && { baseValues: p.AttributeOverrides }),
           anchor: () => anchors.get(id)?.position ?? position,
         });

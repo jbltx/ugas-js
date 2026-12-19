@@ -58,6 +58,7 @@ export {
   DEFAULT_INT_BUDGET, DeterministicRng, RNG_PROFILE, RngError,
   type RngErrorCode, type RngState,
 } from './gc/rng.ts';
+export type { AttributeCapture, CaptureTime, CapturedAttributes, ExecutionCalculation, ExecutionContext, ExecutionRng, ModifierResult } from './gc/executions.ts';
 export { errorCode, InvalidSavedStateError, isDataErrorCode, SceneRefusedError, UgasError, type DataErrorCode, type PredictionErrorCode, type RuntimeErrorCode, type SaveRefusalReason } from './errors.ts';
 export {
   PredictionClient, predictedAttemptId,

@@ -70,7 +70,7 @@ export function runPredictionFixture(f: BehaviorFixture): BehaviorObservation[] 
     ['HitAuthorityOnly', { Name: 'HitAuthorityOnly', DurationPolicy: 'Instant', EffectTags: ['Gameplay.Effect.AuthoritativeOnly'], Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -1 }] }],
     ['Broken', { Name: 'Broken', DurationPolicy: 'HasDuration' }], // refused by the spec: no Duration
     ['Calc', { Name: 'Calc', DurationPolicy: 'Instant', Executions: [{}] }], // not implemented: an Execution Calculation
-    ['Regen', { Name: 'Regen', DurationPolicy: 'Infinite', Period: { Period: period || 1 }, Modifiers: [{ Attribute: 'Mana', Operation: 'Add', Magnitude: tick }] }],
+    ['Regen', { Name: 'Regen', DurationPolicy: 'Infinite', Period: { Period: period || 1 }, Modifiers: [{ Attribute: 'Mana', Operation: 'Add', Magnitude: tick }], ...(tickDraws && { Executions: [{ CalculatorClass: 'Draws' }] }) }],
   ]);
   const abilities = new Map<string, Obj>();
   const cooldownTag = (label: string) => `Cooldown.N${label.replace(':', '.S')}`;
@@ -123,17 +123,27 @@ export function runPredictionFixture(f: BehaviorFixture): BehaviorObservation[] 
   for (const s of f.steps) if (s.op === 'submit') requestOf(s.args ?? {});
 
   // The enemy shares the group, so an attempt's target is named in a checkpoint by its group id.
-  const group = new ControllerGroup({ monotonicClock: 'host' });
+  // `Draws` draws `tick_draws` words from the instance's effect stream at each execution and writes nothing.
+  const group = new ControllerGroup({ monotonicClock: 'host', calculations: {
+    Draws: { execute: (_s, _t, c) => { for (let i = 0; i < tickDraws; i++) c.rng.nextFloat(); return []; } },
+  } });
   const gc = new GameplayController({
     group,
     attributes: [{ Name: 'Mana', BaseValue: (init.mana as number | undefined) ?? 100 }],
     resolveEffect: (n) => effects.get(n), resolveAbility: (n) => abilities.get(n),
-    onExecution: (x) => { for (let i = 0; i < tickDraws; i++) x.rng.next(); },
   });
   const enemy = new GameplayController({ group, attributes: [{ Name: 'Health', BaseValue: 100 }] });
   const handles = new Map<string, number>();
   for (const name of abilities.keys()) handles.set(name, gc.grantAbility(name)!);
-  if (period) gc.applyEffect('Regen', tickDraws ? { stream: new DeterministicRng((init.tick_seed as string | undefined) ?? '42', 0) } : {});
+  if (period) {
+    const regen = gc.applyEffect('Regen').handle!;
+    if (tickDraws) {
+      // The fixture fixes the instance's stream: the stream of (`tick_seed`, Sub 0), installed as a State would.
+      const cp = gc.captureState();
+      cp.effects.find((e) => e.handle === regen)!.stream = new DeterministicRng((init.tick_seed as string | undefined) ?? '42', 0).save();
+      gc.restoreState(cp, { keepOrder: true });
+    }
+  }
   const pristine = gc.captureState();
   const limit = (k: string) => (init[k] === undefined ? {} : { [k.replace(/_(\w)/g, (_, c: string) => c.toUpperCase())]: init[k] as number });
   const draws = new Map<string, number>(); // label -> raw words its node draws when applied

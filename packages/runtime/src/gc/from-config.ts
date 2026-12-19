@@ -28,6 +28,8 @@ export interface ControllerFromConfigOptions {
   group?: ControllerOptions['group'];
   anchor?: ControllerOptions['anchor'];
   team?: string;
+  /** The Seed of the controller stream (§9.5 rule 5, `ControllerOptions.seed`). */
+  seed?: string;
 }
 
 const isObj = (v: unknown): v is Entity => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -127,6 +129,7 @@ export function controllerFromConfig(game: Game, controllerName: string, options
     ...(options.group ? { group: options.group } : { curves: gameCurves(game) }),
     ...(options.anchor && { anchor: options.anchor }),
     ...(team !== undefined && { team }),
+    ...(options.seed !== undefined && { seed: options.seed }),
   });
 
   if (options.grantAbilities ?? true) {
