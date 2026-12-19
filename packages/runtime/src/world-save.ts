@@ -21,8 +21,9 @@ export const WORLD_SAVE_EXTENSION = '@ugas/runtime';
 export interface SavedInstance {
   InstanceId: string;
   /**
-   * The controller configuration, written and read only for an instance that is not a placement of
-   * the scene (one a load created). A placement's entry has none; a loader ignores it there.
+   * The controller configuration, written only for an instance that is not the instance of a
+   * placement of the scene (one a load created from a `Controller`). A placement's entry has none.
+   * Read first: an entry with one is created from it, also when the scene has a placement of its id.
    */
   Controller?: string;
   /** The team of an instance that is not a placement, as `Controller`. */
@@ -199,7 +200,8 @@ export function loadWorld(w: WorldState, data: unknown): void {
   }
   const configs = w.game.byType.gameplay_controller ?? {};
   for (const i of s.Instances) {
-    if (w.isPlacement(i.InstanceId)) continue;
+    // An entry with Controller is created from it, also when the scene has a placement of its id (§14.6 rule 2).
+    if (i.Controller === undefined && w.isPlacement(i.InstanceId)) continue;
     // An entry with no Controller is read as a placement; the scene has none of that id (§14.4.1 "a placement").
     if (i.Controller === undefined) refuse('unknown-reference', `instance ${JSON.stringify(i.InstanceId)} names no Controller, and scene ${JSON.stringify(w.scene)} has no placement of that id`);
     if (!configs[i.Controller!]) refuse('unknown-reference', `instance ${JSON.stringify(i.InstanceId)}: no controller configuration ${JSON.stringify(i.Controller)}`);
