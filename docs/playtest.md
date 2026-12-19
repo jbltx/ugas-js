@@ -41,9 +41,9 @@ A `set` step may add `"player": n` to feed local player n (§11.9), as in `{ "se
 
 A `set` value is any finite number, so a script can drive an analog input too, such as `{ "Gamepad.LeftStick.X": 0.5 }`. A stick bound as one input (`Gamepad.LeftStick`) is read from its `.X` and `.Y` inputs. A value of 2 or 3 numbers sets a vector input in one call, as in `{ "Gamepad.LeftStick": [0.7, 0.7] }`: a diagonal move gives one edge (§11.10 "Vector inputs"). Naming `.X` alone changes that component only. The value goes through the binding's modifiers; `actions.Move` in the snapshot shows the result.
 
-Two more steps test a game across a save. `{ "save": "label" }` keeps the world save (§14.6) in memory under the label, as its JSON text would give it back; `{ "load": "label" }` loads the latest save of that label into the world; `{ "load": "label", "elapsed": 30 }` advances it by 30 seconds of offline time first ([§14.5](persistence.md#offline-time-145)): the periodic executions missed in the gap are discarded, and the advanced save has no `CaptureTimestamp`. A `load` needs an earlier `save` of its label in the script. A save holds an ability in progress as if it were cancelled at the save: after the load it is inactive, and its cost and cooldown stay. Input is not saved ([docs/persistence.md](persistence.md)). The headless host keeps the inputs it holds, but a load is a change of GC for every player (§11.9): a key held across it stays off until released. The browser hook does not save or load: a script with these steps fails there with `This host cannot save`.
+Two more steps test a game across a save. `{ "save": "label" }` keeps the world save (§14.6) in memory under the label, as its JSON text would give it back; `{ "load": "label" }` loads the latest save of that label into the world; `{ "load": "label", "elapsed": 30 }` advances it by 30 seconds of offline time first ([§14.5](persistence.md#offline-time-145)): the periodic executions missed in the gap are discarded, and the advanced save has no `CaptureTimestamp`. A `load` needs an earlier `save` of its label in the script. A save holds an ability in progress as if it were cancelled at the save: after the load it is inactive, and its cost and cooldown stay. Input is not saved ([docs/persistence.md](persistence.md)). The headless host keeps the inputs it holds, but a load is a change of GC for every player (§11.9): a key held across it stays off until released. The browser hook does the same: each body moves to its loaded pose at rest, and bodies are created or removed for instances that exist again or no longer exist. Velocities and contacts are not saved.
 
-`{ "destroy": "goblin-1" }` destroys an instance now (§4.3): its GC is cleaned up and the instance leaves the world and the next snapshots ([docs/runtime-notes.md](runtime-notes.md#destruction)). An unknown id fails the script. The browser hook does not destroy: a script with this step fails there with `This host cannot destroy`.
+`{ "destroy": "goblin-1" }` destroys an instance now (§4.3): its GC is cleaned up and the instance leaves the world and the next snapshots ([docs/runtime-notes.md](runtime-notes.md#destruction)). An unknown id fails the script. In the browser the instance's body goes too.
 
 ```json
 { "steps": [
@@ -100,7 +100,8 @@ In the browser, `window.ugasReady` becomes `true` once the scene renders. Then `
 
 - `snapshot()`;
 - `set(input, value)`, where `value` is a number or a vector of 2 or 3 numbers;
-- `advance(seconds)`: resolves after `round(seconds * 60)` physics steps;
+- `advance(seconds)`: resolves after `round(seconds * 60)` physics steps (after a load or a destroy, once the bodies follow the world);
+- `save()`, `load(data, { elapsed? })` and `destroy(id)`, as in a script;
 - `run(script)`: same format, resolves to `{ <label>: snapshot }`.
 
 Duel:

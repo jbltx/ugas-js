@@ -13,7 +13,7 @@ fresh.load(JSON.parse(text));
 ```
 
 - `world.save({ captureTimestamp? })` returns a `WorldSave` (§14.6). `captureTimestamp` is the host's clock reading; it is written only when given. The runtime reads no clock of its own.
-- `world.load(data)` replaces the world's state. The clock is set to the save's `Time`. A load evaluates no region and emits no event and no cue. A host that shows looping cues reads `world.activeCues()` after the load (§12.4).
+- `world.load(data, { elapsed? })` replaces the world's state; with `elapsed`, the save is first advanced by that many seconds of offline time (§14.5, `advanceWorldSave`). The clock is set to the save's `Time`. A load evaluates no region and emits no event and no cue. A host that shows looping cues reads `world.activeCues()` after the load (§12.4).
 - `captureController(gc, { ownerActorId, attributeSets, captureTimestamp?, actorId?, regions? })` returns one controller's `GCSnapshot` (§14.2). `actorId` gives the identity of another controller, for `InstigatorGC`.
 - `restoreController(gc, snapshot, { ownerActorId, attributeSets, actor?, regions? })` restores it at the controller's current time. The restored instances rank after every instance already active in the group, in record order (§14.3.5). `attributeSetsOf(game, controller)` gives the `attributeSets` of a configuration.
 - Playtests: the `save` and `load` steps, and `ugas-play --save` / `--load` ([playtest.md](playtest.md)).
@@ -151,6 +151,7 @@ A title that performs them does so after the load: ascending time, ties in list 
 - Abilities in progress (§14.2): see [Capture](#capture). Restored grants are inactive.
 - Input (§14.2): every player's raw input, pending input, pending holds, the input buffer, the router's state and held inputs. A load clears all but the raw input, which is the host's. Binding remaps are the host's to save (§11.8); a load keeps the world's.
 - Which GC a player controls. After a world load, each placement in the world with a `PlayerIndex` is the GC that player controls; any other instance has no player. A player whose placement the save does not hold controls nothing. A host that had given a player another GC gives it again. For every player the load is a change of GC (§11.9): its actions turn off, its buffer is cleared, and an input held across the load stays off until released. The headless host loads in place and keeps its inputs.
+- Physics state. A save holds each instance's position and rotation, not its velocity or contacts. After a load in the browser (`window.ugas.load`), each body moves to its loaded pose at rest; a body is created for an instance that exists again and removed for one that no longer exists.
 - Cues not drained yet: a load drops them.
 - Asynchronous attempt IDs and event logs.
 - The position of the generated effects in a snapshot's `effects` list: a load generates them after the saved records (§14.4 step 4), so they come last in the list, where the run that never saved has them in the order they became active.

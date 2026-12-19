@@ -499,6 +499,20 @@ describe('using it: the playtest load step and the CLI', () => {
     expect(() => parseScript({ steps: [{ save: 'a' }, { load: 'a', elapsed: 1, x: 1 }] })).toThrow();
   });
 
+  test('world.load with elapsed loads the save advanced by it, as the headless host does', () => {
+    const g = loadGame(arenaFiles()).game;
+    const w = createWorld(g);
+    w.controller('player-1').applyEffect('LavaBurnEffect');
+    w.advance(0.25);
+    const saved = JSON.parse(JSON.stringify(w.save()));
+    const host = createHeadlessHost(createWorld(g));
+    host.load(saved, { elapsed: 2 });
+    w.load(saved, { elapsed: 2 });
+    expect(w.save()).toEqual(host.save());
+    expect(w.getSnapshot().time).toBeCloseTo(0.25 + 2, 9);
+    expect(() => w.load(saved, { elapsed: -1 })).toThrow(/^advanceWorldSave: elapsed must be/);
+  });
+
   const pkg = fileURLToPath(new URL('..', import.meta.url));
   const arena = fileURLToPath(new URL('../../../games/arena', import.meta.url));
   const tmp = mkdtempSync(join(tmpdir(), 'ugas-offline-'));

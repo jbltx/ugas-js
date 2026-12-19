@@ -43,6 +43,16 @@ export class CueFeed {
     for (const l of [...this.listeners]) l();
   }
 
+  /**
+   * After a load or a destroy: takes the cues still pending, then the looping cues running are the
+   * port's active cues (§12.4), so a replaced world's loops stop showing.
+   */
+  resync(): void {
+    this.take();
+    this.looping.clear();
+    for (const c of this.port.activeCues()) this.looping.set(`${c.instance}|${c.tag}`, c);
+  }
+
   /** The cues numbered `from` and later. */
   since(from: number): { n: number; cue: CueSnapshot }[] {
     return this.log.filter((e) => e.n >= from);

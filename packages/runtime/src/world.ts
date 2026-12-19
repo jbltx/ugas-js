@@ -5,6 +5,7 @@ import {
   checkPlayer, checkRawValue, InputRouter, moveKeys, RawInput, type RawValue,
   type ActionEdge, type BindingInfo, type BindingOverride, type DeviceInput, type MoveKeys, type RemapOptions, type RemapResult,
 } from './input.ts';
+import { advanceWorldSave } from './offline.ts';
 import type { ViewerPort } from './port.ts';
 import { containsPoint, type RegionShape } from './region-geometry.ts';
 import {
@@ -136,8 +137,10 @@ export interface World extends ViewerPort {
    * host's and stay. It drops the cues not drained yet and emits none.
    * After it, each placement left in the world with a `PlayerIndex` is the GC that player controls;
    * any other instance has no player. A host gives a reassigned player its GC again.
+   * `options.elapsed`: seconds of tick time that passed offline since the save, advanced first
+   * (§14.5, `advanceWorldSave`): the executions missed in the gap are discarded.
    */
-  load(data: unknown): void;
+  load(data: unknown, options?: { elapsed: number }): void;
 }
 
 /** A region entry or exit, reported after its applications or its removals (§17.4). */
@@ -745,7 +748,8 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
     game,
     sceneName: name,
     save: (options) => saveWorld(state, options),
-    load: (data) => loadWorld(state, data),
+    // Offline time (§14.5) is advanced first; a refused save changes nothing.
+    load: (data, options) => loadWorld(state, options === undefined ? data : advanceWorldSave(game, data, options.elapsed).save),
     controller(id) {
       const inst = byId.get(id);
       if (!inst) throw new Error(`controller: unknown instance "${id}"`);
