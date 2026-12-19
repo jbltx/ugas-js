@@ -17,6 +17,8 @@ export interface UgasHook {
   load(data: unknown, options?: { elapsed: number }): void;
   /** Destroys an instance (§4.3), for a `destroy` step; its body goes before the next `advance` steps. */
   destroy(id: string): void;
+  /** Unloads the scene (§18.3), for an `unload` step; the bodies, regions and spawn markers go before the next `advance` steps. */
+  unload(): void;
   run(script: unknown): Promise<Record<string, Snapshot>>;
 }
 

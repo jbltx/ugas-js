@@ -123,6 +123,23 @@ export interface World extends ViewerPort {
    */
   destroy(id: string): void;
   /**
+   * Unloads the scene (§18.3, §4.3): every instance of the world is destroyed in creation order,
+   * one whole cleanup after another (each with its events, step 5 included, before the next
+   * starts), then the regions are torn down. Requested inside an operation (a handler, a task, an
+   * observer), it is carried out when the outermost operation completes, as a destruction is, in
+   * order with the destructions requested before it. A second call, or a call on an unloaded world,
+   * does nothing. A controller the host keeps in the world's group but outside the world is not
+   * destroyed; it loses its references to the destroyed ones as §4.3 step 2 says.
+   *
+   * Afterwards the world holds nothing: the snapshot has no instance, region or spawn point;
+   * `instanceIds` is empty. `advance`, `evaluateRegions`, the input and binding calls and
+   * `setPlayerInstance(player, null)` work, with nothing to act on; no player controls a GC. A call
+   * that names an instance (`controller`, `destroy`, `regionsOf`, `setAnchorPose`,
+   * `setPlayerInstance`) throws as for an unknown instance. `save()` and `load()` throw: a save taken
+   * before the unload loads into a new world of the same scene (§18.3, §14.6).
+   */
+  unload(): void;
+  /**
    * The world save (§14.6; docs/persistence.md). `captureTimestamp`: the host's clock reading,
    * written only when given. Input is not saved; an active ability is saved as if cancelled now,
    * and the world goes on unchanged. Throws `capture-refused` while an operation is open.
@@ -260,7 +277,7 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
 
   // 1. Regions.
   const regionList: Region[] = [];
-  const regionSnapshots: RegionSnapshot[] = (scene.Regions ?? []).map((r: Entity) => {
+  let regionSnapshots: readonly RegionSnapshot[] = (scene.Regions ?? []).map((r: Entity) => {
     regionList.push({
       name: r.Name,
       shape: regionShape(r, `Scene "${name}" region "${r.Name}"`),
@@ -339,7 +356,7 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
   });
 
   // 3. Spawn points.
-  const spawnPoints: SpawnPointSnapshot[] = (scene.SpawnPoints ?? []).map((s: Entity) => ({
+  let spawnPoints: readonly SpawnPointSnapshot[] = (scene.SpawnPoints ?? []).map((s: Entity) => ({
     name: s.Name,
     position: s.Position,
     rotation: s.Rotation ?? IDENTITY,
@@ -758,12 +775,58 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
     },
   };
 
+  /** Set when an unload is requested (§18.3): from then on a second one, a save or a load does nothing or throws. */
+  let unloaded = false;
+  const refuseUnloaded = (call: string) => {
+    // Spec gap: §18.3 and §14.6 do not say what a save of an unloaded scene is, nor a load into one
+    // whose regions are torn down. Both are refused; a save taken before the unload loads into a new world.
+    if (unloaded) throw new Error(`${call}: the world is unloaded (§18.3); load the save into a new world of the scene`);
+  };
+
+  /**
+   * §18.3 "Unloading a Scene", carried out between operations (§4.3): the instances' destructions
+   * are queued in creation order, then the regions' teardown behind them. Each cleanup is whole
+   * before the next starts; a destruction a cleanup requests comes after the ones already queued.
+   */
+  function unloadNow(): void {
+    // Spec gap: §18.3 says "its placed instances are destroyed"; an instance a world load created
+    // that is not a placement of the scene is destroyed too, so the unloaded world holds nothing.
+    for (const inst of [...instances]) inst.gc.destroy();
+    group.requestDestruction(() => {
+      // §18.3 "then its regions are torn down". Each member left at its step 5 with no exit (§17.4):
+      // the effects a region applied went with its GC, so nothing is removed and no exit is reported.
+      for (const r of regionList) r.members.clear();
+      regionList.length = 0;
+      regionSnapshots = freeze([]);
+      // Spec gap: §18.3 tears down the regions and is silent on spawn points (§18.4); they are the
+      // scene's too and go with it, so the unloaded world holds nothing.
+      spawnPoints = freeze([]);
+      snapshot = null;
+      for (const l of [...listeners]) l();
+    });
+  }
+
   return {
     game,
     sceneName: name,
-    save: (options) => saveWorld(state, options),
+    save: (options) => {
+      refuseUnloaded('save');
+      return saveWorld(state, options);
+    },
     // Offline time (§14.5) is advanced first; a refused save changes nothing.
-    load: (data, options) => loadWorld(state, options === undefined ? data : advanceWorldSave(game, data, options.elapsed).save),
+    load: (data, options) => {
+      refuseUnloaded('load');
+      loadWorld(state, options === undefined ? data : advanceWorldSave(game, data, options.elapsed).save);
+    },
+    unload() {
+      if (unloaded) return;
+      unloaded = true;
+      // §4.3: requested inside an operation, the whole unload is carried out when the outermost one
+      // completes, in order with the destructions requested before it.
+      // Spec gap: §4.3 defers each destruction; §18.3 does not say an unload is deferred as one
+      // request. It is, so its cleanups stay one after another in creation order.
+      group.requestDestruction(unloadNow);
+    },
     controller(id) {
       const inst = byId.get(id);
       if (!inst) throw new Error(`controller: unknown instance "${id}"`);
