@@ -1,5 +1,5 @@
 // The UGAS deterministic RNG, profile `ugas-pcg32-v1` (§9.5.1): PCG XSH-RR 64/32.
-// One stream per activation Sub; state arithmetic wraps modulo 2^64 (BigInt), output modulo 2^32.
+// A stream has one holder (§9.5 rule 3); a holder starts a child stream by a derived seed; state arithmetic wraps modulo 2^64 (BigInt), output modulo 2^32.
 // The seed is always given: no ambient randomness and no clock.
 
 const MASK64 = (1n << 64n) - 1n;
@@ -48,8 +48,8 @@ function parseU64(text: string, what: string): bigint {
  * A deterministic stream: `new DeterministicRng(seed, sub)`. `seed` is the 64-bit group Seed
  * (decimal string or bigint), `sub` the activation Sub (0..65534) selecting the stream.
  * `next()` draws a raw 32-bit word, `nextFloat()` a binary32-exact float in [0, 1),
- * `nextInt(min, max)` an unbiased integer in [min, max). `save()` / `restore()` snapshot the
- * state and raw-draw cursor.
+ * `nextInt(min, max)` an unbiased integer in [min, max). `save()` / `restore()` / `fromState()` snapshot and
+ * rebuild the position; `deriveSeed()` / `derive()` start a child stream (§9.5.1).
  */
 export class DeterministicRng {
   #state = 0n;
@@ -110,13 +110,38 @@ export class DeterministicRng {
     throw new RngError('rng-budget', 'RNG work budget exhausted');
   }
 
-  /** The stream state and cursor (§9.5.1 encoding). */
+  /**
+   * A derived seed (§9.5.1): draws two raw words, `high` then `low` (both count as draws), and
+   * returns `high × 2^32 + low` as the unsigned decimal text the constructor accepts.
+   */
+  deriveSeed(): string {
+    const high = BigInt(this.next());
+    const low = BigInt(this.next());
+    return ((high << 32n) | low).toString();
+  }
+
+  /** The child stream of a derived seed (§9.5.1): the stream of `deriveSeed()` and Sub 0, no word drawn. */
+  derive(): DeterministicRng {
+    return new DeterministicRng(this.deriveSeed(), 0);
+  }
+
+  /** Rebuilds a stream from a saved position (`save()`, or its JSON); refuses another profile or malformed values. */
+  static fromState(saved: RngState): DeterministicRng {
+    const rng = new DeterministicRng('0', 0);
+    rng.restore(saved);
+    return rng;
+  }
+
+  /** The stream position as plain JSON-safe data (§9.5.1 `{Profile, State, Increment, Draws}`). */
   save(): RngState {
     return { profile: RNG_PROFILE, state: this.state, increment: this.increment, draws: this.#draws };
   }
 
   /** Restores a saved state; the stream continues exactly where it was saved. */
   restore(saved: RngState): void {
+    if (typeof saved !== 'object' || saved === null) throw new RngError('invalid-argument', 'saved RNG state must be an object');
+    if (typeof saved.state !== 'string' || typeof saved.increment !== 'string')
+      throw new RngError('invalid-argument', 'state and increment must be unsigned decimal strings');
     if (saved.profile !== RNG_PROFILE) throw new RngError('invalid-argument', `unsupported RNG profile ${String(saved.profile)}`);
     const inc = parseU64(saved.increment, 'increment');
     if ((inc & 1n) !== 1n) throw new RngError('invalid-argument', 'increment must be odd');
