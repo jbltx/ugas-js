@@ -71,6 +71,11 @@ export interface EffectDefinition {
   cues?: readonly string[];
   /** `GrantedAbilities` (§9.8): one grant per entry while an instance runs; absent when the effect lists none. */
   grantedAbilities?: readonly EffectAbilityGrant[];
+  /**
+   * `Executions` (§9.5): the `CalculatorClass` of each calculation, in declaration order; absent
+   * when the effect lists none. The host registers the code of each name (`ControllerGroup.registerCalculation`).
+   */
+  executions?: readonly string[];
 }
 
 /** One `GrantedAbilities` entry of an effect (§9.8 `AbilityGrant`), its `Level` defaulted to 1. */
@@ -82,9 +87,9 @@ export const AUTHORITATIVE_ONLY_TAG = 'Gameplay.Effect.AuthoritativeOnly';
 type Raw = Record<string, unknown>;
 
 const IGNORED = new Set(['$schema', 'EffectTags', 'Metadata']);
-const UNSUPPORTED = new Set(['Executions', 'Area']);
+const UNSUPPORTED = new Set(['Area']);
 const KNOWN = new Set(['Name', 'DurationPolicy', 'Duration', 'Period', 'Modifiers', 'GrantedTags',
-  'ApplicationRequiredTags', 'ApplicationBlockedTags', 'ExecutionPolicy', 'MaxInstances', 'Priority', 'GameplayCues', 'GrantedAbilities']);
+  'ApplicationRequiredTags', 'ApplicationBlockedTags', 'ExecutionPolicy', 'MaxInstances', 'Priority', 'GameplayCues', 'GrantedAbilities', 'Executions']);
 const OPERATIONS = new Set<Operation>(['Add', 'Multiply', 'AddPost', 'Override']);
 const DURATION_POLICIES = new Set<DurationPolicy>(['Instant', 'HasDuration', 'Infinite']);
 const EXECUTION_POLICIES = new Set<ExecutionPolicy>(['RunInParallel', 'RunInSequence', 'RunInMerge']);
@@ -100,7 +105,7 @@ const isObj = (v: unknown): v is Raw => typeof v === 'object' && v !== null && !
  * `EffectDefinition`. A `Duration` or `Period` is a number or a `ScalableFloat` with a static
  * `Value`; a `Duration` or a modifier `Magnitude` may also be `AttributeBased` or a `ScalableFloat`
  * that reads a `Curve` (§9.4.2); a `Period` reads no curve. Anything this runtime
- * cannot express (`SetByCaller`, `CustomCalculation`, `Executions`, ...) throws, naming
+ * cannot express (`SetByCaller`, `CustomCalculation`, `Area`, ...) throws, naming
  * the effect and the field.
  */
 export function normalizeEffect(raw: unknown): EffectDefinition {
@@ -214,6 +219,18 @@ export function normalizeEffect(raw: unknown): EffectDefinition {
       return { ability: g.AbilityClass, level: level as number, ...(g.InputID !== undefined && { inputId: g.InputID as string }) };
     });
     if (grants.length) def.grantedAbilities = grants;
+  }
+
+  if (raw.Executions !== undefined) {
+    const list = raw.Executions;
+    if (!Array.isArray(list)) return fail('Executions', 'must be a list');
+    const names = list.map((x: unknown, i): string => {
+      if (!isObj(x)) return fail(`Executions[${i}]`, 'must be an object');
+      for (const k of Object.keys(x)) if (k !== 'CalculatorClass') fail(`Executions[${i}].${k}`, 'unknown field');
+      if (typeof x.CalculatorClass !== 'string' || !x.CalculatorClass) return fail(`Executions[${i}].CalculatorClass`, 'must be a calculation name');
+      return x.CalculatorClass;
+    });
+    if (names.length) def.executions = names;
   }
 
   const mods = raw.Modifiers ?? [];

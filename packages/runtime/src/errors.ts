@@ -2,8 +2,10 @@
 // specification refuses without reading messages. The messages themselves are unchanged.
 
 /**
- * - `not-implemented`: the data uses something this runtime does not implement (an `Executions`
+ * - `not-implemented`: the data uses something this runtime does not implement (an `Area`
  *   field, a `CurveInput` other than `Level`, an extension task type, ...).
+ * - `unknown-calculation`: an effect's `Executions` names a `CalculatorClass` no calculation was
+ *   registered for (§9.5, §15.5): the host supplies that code.
  * - `data-refused`: valid for the schema, refused by a rule of the specification (a non-Instant
  *   cost, a circular attribute dependency, ...).
  * - `invalid-timeout`: an asynchronous activation request (§8.8.1) whose `TimeoutMs` is not finite and above zero.
@@ -42,8 +44,8 @@ export type PredictionErrorCode =
   | 'outcome-group-unknown-or-duplicate' | 'outcome-partial' | 'outcome-dependency' | 'outcome-changed'
   | 'watermark-crossed-pending' | 'unknown-request' | 'epoch-unchanged' | 'epoch-retired';
 /** The codes that say data cannot be used: a limit of this runtime, or a rule of the specification. */
-export type DataErrorCode = 'not-implemented' | 'data-refused';
-export const isDataErrorCode = (c: RuntimeErrorCode | undefined): c is DataErrorCode => c === 'not-implemented' || c === 'data-refused';
+export type DataErrorCode = 'not-implemented' | 'data-refused' | 'unknown-calculation';
+export const isDataErrorCode = (c: RuntimeErrorCode | undefined): c is DataErrorCode => c === 'not-implemented' || c === 'data-refused' || c === 'unknown-calculation';
 
 /** An Error with a machine-readable `code`. */
 export class UgasError extends Error {

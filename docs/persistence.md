@@ -99,7 +99,7 @@ The fields are the spec's. Some notes:
 - `InstigatorGC` is present exactly when the instance has an instigator that exists at capture. Absent means none, never self.
 - `SourceAbility` names the ability whose Commit (cost, cooldown) or task applied the instance.
 - `CapturedAttributes` is keyed by side: `{ "Source": { ... }, "Target": { ... } }`.
-- `SourceLastValues` holds the value of each Attribute a late `Source` read reads on another controller (§9.4.2): a live `Source` magnitude, or one evaluated at a periodic execution. The runtime has no `Executions`, so no `OnExecution` capture. When that controller does not exist at load, the instance has no instigator and every such read uses this value. The load does not check the map's keys: one no read uses is ignored; a record whose `InstigatorGC` is another GC and that lacks one a read needs is refused with `content-mismatch`, whether or not that GC exists in the restoring world, so a document is accepted or refused everywhere alike. A record with no instigator, or instigated by its own GC, needs none.
+- `SourceLastValues` holds the value of each Attribute a late `Source` read reads on another controller (§9.4.2): a live `Source` magnitude, or one evaluated at a periodic execution. So is each `OnExecution` `Source` capture of an Execution Calculation (§9.5). When that controller does not exist at load, the instance has no instigator and every such read uses this value. The load does not check the map's keys: one no read uses is ignored; a record whose `InstigatorGC` is another GC and that lacks one a read needs is refused with `content-mismatch`, whether or not that GC exists in the restoring world, so a document is accepted or refused everywhere alike. A record with no instigator, or instigated by its own GC, needs none.
 - `LastEffectHandle` is the greatest handle issued, an Instant application's included (§9.9). After a load, new handles are above it. A restore into the controller the snapshot came from takes the sequence back too: a handle issued between the capture and the restore names nothing after it, and its number is issued again (§14.4 step 2).
 - `RemainingDuration` and `PeriodElapsed` are in seconds, the unit of the world's `advance`.
 - The form is the package's `gc_snapshot.json` and `world_save.json`. A load validates the document against them first; a failure is `malformed`. The loader then checks in code the rules a schema cannot say: unique handles, queue positions, record order, handle and stream bounds. `test/persistence-schema.test.ts` checks that both agree on the package's save fixtures.
@@ -111,10 +111,11 @@ The fields are the spec's. Some notes:
 
 ### Streams (§14.3.6)
 
-- An effect instance that holds a stream (`ApplyOptions.stream`) writes it on its record as `Stream: { Profile, State, Increment, Draws }`. A load gives the restored instance that stream as is: no seed is drawn, and its next execution draws the word it would have drawn without the save. A waiting record's stream has `Draws` 0.
-- The runtime has no controller stream. A snapshot with `Stream` keeps it on the controller as it is and writes it back unchanged at the next capture. A snapshot without `Stream` leaves the one the controller has.
-- An activation stream is never saved: a save holds no ability in progress.
-- §14.4.1 makes a `Stream` on an effect without `Executions`, or none on one with them, `content-mismatch`. The runtime refuses `Executions`, and a host gives an instance its stream, so the load does not check this.
+- An instance of an effect with `Executions` writes its effect stream on its record as `Stream: { Profile, State, Increment, Draws }`. A load gives the restored instance that stream as is: no seed is drawn, and its next execution draws the word it would have drawn without the save. A waiting record's stream has `Draws` 0; a `RunInMerge` record's is the stream of its first application.
+- Every snapshot writes the controller stream in `Stream`, whether or not anything drew from it, a Seed the runtime picked included. A load installs it; a snapshot without `Stream` leaves the controller stream as it is.
+- An activation stream is never saved: a save holds no ability in progress, and the as-if-cancelled state draws nothing.
+- A `Stream` on an effect without `Executions`, or none on one with them, is `content-mismatch` (§14.4.1). So is a record that lacks the `CapturedAttributes` value of an `OnApplication` capture of its calculations, or, instigated by another GC, the `SourceLastValues` value of an `OnExecution` `Source` capture.
+- The calculations' `OnApplication` captures are written in `CapturedAttributes`, by side, beside those of `Snapshot` magnitudes.
 
 ## Offline time (§14.5)
 
@@ -159,8 +160,6 @@ A title that performs them does so after the load: ascending time, ties in list 
 
 Limits of this runtime:
 
-- While `Executions` is refused and a host gives streams through `ApplyOptions.stream`, a load accepts a `Stream` on any record. §14.4.1 makes a `Stream` on an effect without `Executions` `content-mismatch`.
-- The runtime has no controller stream: a load keeps a snapshot's `Stream` untouched and the next capture writes it back.
 
 Not designed yet in the spec, so not done:
 

@@ -10,7 +10,6 @@ import { Ajv, type ErrorObject } from 'ajv';
 import { describe, expect, test } from 'vitest';
 import { errorCode } from '../src/errors.ts';
 import { ControllerGroup, GameplayController } from '../src/gc/controller.ts';
-import { DeterministicRng } from '../src/gc/rng.ts';
 import { captureController, checkSnapshot, restoreController, type GCSnapshot } from '../src/persistence.ts';
 import { checkWorldSave } from '../src/world-save.ts';
 import { createWorld, loadGame } from '../src/index.ts';
@@ -40,16 +39,16 @@ const text = <T>(v: T): T => JSON.parse(JSON.stringify(v));
 const mod = (attribute: string, operation: string, magnitude: unknown) => ({ Attribute: attribute, Operation: operation, Magnitude: magnitude });
 const effects = [
   { Name: 'Buff', DurationPolicy: 'HasDuration', Duration: 2, GrantedTags: ['State.Buffed'], Modifiers: [mod('Power', 'Add', 5)] },
-  { Name: 'Poison', DurationPolicy: 'HasDuration', Duration: 3.5, Period: { Period: 1, ExecuteOnApplication: true }, Modifiers: [mod('Health', 'Add', -1)] },
-  { Name: 'Chain', DurationPolicy: 'HasDuration', Duration: 1, ExecutionPolicy: 'RunInSequence', Period: { Period: 0.5 }, Modifiers: [mod('Health', 'Add', -1)] },
+  { Name: 'Poison', DurationPolicy: 'HasDuration', Duration: 3.5, Period: { Period: 1, ExecuteOnApplication: true }, Modifiers: [mod('Health', 'Add', -1)], Executions: [{ CalculatorClass: 'Draw' }] },
+  { Name: 'Chain', DurationPolicy: 'HasDuration', Duration: 1, ExecutionPolicy: 'RunInSequence', Period: { Period: 0.5 }, Modifiers: [mod('Health', 'Add', -1)], Executions: [{ CalculatorClass: 'Draw' }] },
   { Name: 'Frozen', DurationPolicy: 'Infinite', Modifiers: [mod('Health', 'Add', { Type: 'AttributeBased', BackingAttribute: 'Power', Snapshot: true })] },
 ];
 const abilities = [{ Name: 'Zap', Tasks: [{ Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Buff' } }] }];
 const sets = [{ name: 'Stats', attributes: ['Power', 'Health'] }];
+// `Draw` draws one float from the instance's effect stream at each execution and writes nothing.
 const make = (draws: number[] = []) => new GameplayController({
-  group: new ControllerGroup(), effects, abilities,
+  group: new ControllerGroup({ calculations: { Draw: { execute: (_s, _t, c) => { draws.push(c.rng.nextFloat()); return []; } } } }), effects, abilities,
   attributes: [{ Name: 'Power', BaseValue: 10 }, { Name: 'Health', BaseValue: 50 }],
-  onExecution: (x) => { draws.push(x.rng.next()); },
 });
 const snap = (gc: GameplayController) => text(captureController(gc, { ownerActorId: 'me', attributeSets: sets }));
 
@@ -68,7 +67,7 @@ describe('a save this runtime writes validates against the schema', () => {
 
   test('grants held by effect instances: GrantHandles on a running record, none on a waiting one (§14.3)', () => {
     const gc = new GameplayController({
-      group: new ControllerGroup(), abilities, attributes: [{ Name: 'Power', BaseValue: 10 }, { Name: 'Health', BaseValue: 50 }],
+      group: new ControllerGroup({ calculations: { Draw: { execute: () => [] } } }), abilities, attributes: [{ Name: 'Power', BaseValue: 10 }, { Name: 'Health', BaseValue: 50 }],
       effects: [...effects, { Name: 'Stance', DurationPolicy: 'HasDuration', Duration: 2, ExecutionPolicy: 'RunInSequence', GrantedAbilities: [{ AbilityClass: 'Zap', InputID: 'Fire' }, { AbilityClass: 'Zap', Level: 2 }] }],
     });
     gc.grantAbility('Zap');
@@ -91,8 +90,7 @@ describe('a save this runtime writes validates against the schema', () => {
 
   test('streams: a running and a waiting record carry theirs; a controller stream a load gave comes back unchanged', () => {
     const gc = make();
-    const seed = new DeterministicRng('42', 0);
-    for (let i = 0; i < 2; i++) gc.applyEffect('Chain', { stream: seed.derive() });
+    for (let i = 0; i < 2; i++) gc.applyEffect('Chain');
     gc.advance(0.75);
     const s = snap(gc);
     expect(s.ActiveEffects.map((r) => r.Stream?.Draws)).toEqual([1, 0]);
@@ -155,7 +153,7 @@ describe("the package's save fixtures: the schemas and the loader's shape check 
 
 describe('§14.3.6 an effect stream survives a save', () => {
   test('a save between two executions, a load: the next execution draws the word of the run that never saved', () => {
-    const apply = (gc: GameplayController) => gc.applyEffect('Poison', { stream: new DeterministicRng('42', 0).derive() });
+    const apply = (gc: GameplayController) => gc.applyEffect('Poison');
     const plainDraws: number[] = [];
     const plain = make(plainDraws);
     apply(plain);
@@ -178,7 +176,7 @@ describe('§14.3.6 an effect stream survives a save', () => {
 
   test('a stream of another profile is unknown-reference; a save that leaves out the controller stream keeps the one there', () => {
     const gc = make();
-    gc.applyEffect('Poison', { stream: new DeterministicRng('1', 0) });
+    gc.applyEffect('Poison');
     const s = snap(gc) as GCSnapshot;
     const bad = text(s);
     bad.ActiveEffects[0]!.Stream!.Profile = 'other';
@@ -188,13 +186,14 @@ describe('§14.3.6 an effect stream survives a save', () => {
     const target = make();
     const stream = { Profile: 'ugas-pcg32-v1', State: '5', Increment: '3', Draws: 0 };
     restoreController(target, { ...s, Stream: stream }, { ownerActorId: 'me', attributeSets: sets });
-    restoreController(target, s, { ownerActorId: 'me', attributeSets: sets });
+    const { Stream: _written, ...without } = s;
+    restoreController(target, without, { ownerActorId: 'me', attributeSets: sets });
     expect(snap(target).Stream).toEqual(stream);
   });
 
   test('a State or Increment above 2^64-1 is malformed, as the schema cannot say', () => {
     const gc = make();
-    gc.applyEffect('Poison', { stream: new DeterministicRng('1', 0) });
+    gc.applyEffect('Poison');
     const s = snap(gc);
     s.ActiveEffects[0]!.Stream!.State = '18446744073709551616';
     expect(schemaErrors(gcSchema, s)).toEqual([]); // the schema does not check the bound

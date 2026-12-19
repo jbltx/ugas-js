@@ -1,4 +1,5 @@
 import type { RefusedBinding } from './input.ts';
+import type { DataErrorCode } from './errors.ts';
 export type Vec3 = readonly [number, number, number];
 export type Quat = readonly [number, number, number, number];
 
@@ -32,7 +33,7 @@ export interface InstanceSnapshot {
 export interface RefusedAbilitySnapshot {
   readonly ability: string;
   /** `not-implemented`: this runtime lacks a feature; `data-refused`: a rule of the specification refuses it. */
-  readonly code: 'not-implemented' | 'data-refused';
+  readonly code: DataErrorCode;
   readonly reason: string;
 }
 

@@ -10,7 +10,8 @@
 // choice"): the functions return the list, and nothing executes it.
 import { errorCode, InvalidSavedStateError } from './errors.ts';
 import { gameCurves, type Game } from './game.ts';
-import { GameplayController, sameInstant } from './gc/controller.ts';
+import { ControllerGroup, GameplayController, sameInstant } from './gc/controller.ts';
+import type { ExecutionCalculation } from './gc/executions.ts';
 import type { EffectDefinition } from './gc/effects.ts';
 import { checkSnapshot, isWaiting, planRestore, refuse, type ActiveEffectRecord, type GCSnapshot, type RestoreOptions } from './persistence.ts';
 import { createWorld } from './world.ts';
@@ -46,6 +47,12 @@ export interface AdvanceOptions {
    * not counted again from the old reading. An advance by 0 changes nothing, this field included.
    */
   captureTimestamp?: number;
+  /**
+   * `advanceWorldSave` only: the Execution Calculations the game's effects name (§9.5), as the
+   * world the save will be loaded into registers them (`WorldOptions.calculations`). An advance
+   * runs none: the executions are listed, and every record's `Stream` stays as saved (§14.5).
+   */
+  calculations?: Readonly<Record<string, ExecutionCalculation>>;
 }
 
 /** Options of `advanceSnapshot`. */
@@ -314,24 +321,24 @@ export function advanceSnapshot(gc: GameplayController, snapshot: unknown, elaps
 }
 
 /** The game's definitions, read through a controller that registers nothing. */
-function gameDefinitions(game: Game): Definitions {
+function gameDefinitions(game: Game, calculations: AdvanceOptions['calculations']): Definitions {
   const effects = game.byType.gameplay_effect ?? {};
   const abilities = game.byType.gameplay_ability ?? {};
   return definitionsOf(new GameplayController({
     attributes: [],
     resolveEffect: (name: string) => (Object.hasOwn(effects, name) ? effects[name] : undefined),
     resolveAbility: (name: string) => (Object.hasOwn(abilities, name) ? abilities[name] : undefined),
-    curves: gameCurves(game),
+    group: new ControllerGroup({ curves: gameCurves(game), ...(calculations && { calculations }) }),
   }));
 }
 
 /** The world save as a load of its scene reads it, in a world made for that and thrown away. */
-function checkWorldAsLoad(game: Game, save: WorldSave): void {
+function checkWorldAsLoad(game: Game, save: WorldSave, calculations: AdvanceOptions['calculations']): void {
   if (!Object.hasOwn(game.byType.scene ?? {}, save.Scene)) refuse('unknown-reference', `the save is of scene ${JSON.stringify(save.Scene)}, which the game does not have`);
   const plain = clone(save);
   for (const i of plain.Instances) for (const set of i.Snapshot.AttributeSets) for (const a of set.Attributes) delete a.CurrentValue;
   try {
-    createWorld(game, save.Scene).load(plain);
+    createWorld(game, save.Scene, calculations ? { calculations } : {}).load(plain);
   } catch (e) {
     if (e instanceof InvalidSavedStateError && e.reason === 'dependency-cycle') return;
     throw e;
@@ -350,10 +357,10 @@ export function advanceWorldSave(game: Game, save: unknown, elapsed: number, opt
   checkElapsed(elapsed, 'advanceWorldSave');
   checkStamp(options, 'advanceWorldSave');
   checkWorldSave(save);
-  checkWorldAsLoad(game, save);
+  checkWorldAsLoad(game, save, options?.calculations);
   const w = clone(save);
   if (elapsed === 0) return { save: w, missed: [] };
-  const missed = advanceDocument(w.Instances.map((i) => i.Snapshot), elapsed, w.Time, gameDefinitions(game), true);
+  const missed = advanceDocument(w.Instances.map((i) => i.Snapshot), elapsed, w.Time, gameDefinitions(game, options?.calculations), true);
   w.Time += elapsed;
   if (options?.captureTimestamp !== undefined) w.CaptureTimestamp = options.captureTimestamp;
   else delete w.CaptureTimestamp;

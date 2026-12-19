@@ -497,10 +497,9 @@ export class AbilitySystem {
     const failed = this.check(grant, target, attemptId === undefined ? undefined : this.requests.get(attemptId));
     if (failed) return reject(failed);
     // Activation is synchronous, so the recheck before Commit is the checks above.
-    const attempt = this.commit(grant, target, this.nextAttempt++, attemptId === undefined && !stream ? undefined : (a) => {
-      if (attemptId !== undefined) a.attemptId = attemptId;
-      if (stream) a.stream = stream;
-    });
+    const attempt = this.commit(grant, target, this.nextAttempt++, attemptId === undefined ? undefined : (a) => {
+      a.attemptId = attemptId;
+    }, stream);
     return attempt ? { activated: true, attempt: attempt.id } : reject('Commit');
   }
 
@@ -541,19 +540,30 @@ export class AbilitySystem {
    * Commit (§8.4), right after a passing check, then the task sequence (§10.7). Nothing is applied
    * unless every staged application would be accepted: a failed commit leaves nothing and returns
    * null. `accepted` runs once the commit is durable, before the tasks start.
+   *
+   * `given` is the activation stream of an attempt with a `PredictionKey` (§13.8.1). Without one,
+   * the attempt takes a derived seed from the controller stream at the start of Commit and its
+   * stream is that seed's (§9.5 rule 3). A Commit that fails gives the seed back: the controller
+   * stream returns to where it was.
    */
-  private commit(grant: Grant, target: GameplayController | undefined, id: AttemptId, accepted?: (a: Attempt) => void): Attempt | null {
+  private commit(grant: Grant, target: GameplayController | undefined, id: AttemptId, accepted?: (a: Attempt) => void, given?: DeterministicRng): Attempt | null {
     const def = grant.def;
     const gc = this.owner;
+    const before = given ? undefined : gc.controllerStreamState();
+    const stream = given ?? gc.controllerStream.derive();
+    const rollback = (): null => {
+      if (before) gc.setControllerStream(before);
+      return null;
+    };
     const cooldown = def.cooldown === undefined ? undefined : this.cooldownDefinition(def);
     const cost = def.cost === undefined ? undefined : gc.effectDefinition(def.cost);
-    // Cost and Cooldown are applied at the level of the grant (§9.9).
-    const level = { level: grant.level, sourceAbility: def.name };
-    if (cost && !gc.wouldAccept(cost, level)) return null;
-    if (cooldown && !gc.wouldAccept(cooldown, level)) return null;
+    // Cost and Cooldown are applied at the level of the grant (§9.9), with seeds from the activation stream.
+    const level = { level: grant.level, sourceAbility: def.name, activation: { stream } };
+    if (cost && !gc.wouldAccept(cost, level)) return rollback();
+    if (cooldown && !gc.wouldAccept(cooldown, level)) return rollback();
     if (cost) gc.applyEffect(cost, level);
     if (cooldown) gc.applyEffect(cooldown, level);
-    const attempt: Attempt = { id, grant, cursor: 0, state: 'active', ownedTags: null };
+    const attempt: Attempt = { id, grant, cursor: 0, state: 'active', ownedTags: null, stream };
     // A supplied target that no longer exists is made like any other, and is not selected (§10.8 rule 1).
     // So is a target whose clock is not at the owner's time (§9.3 rule 4): it is never linked.
     if (target) attempt.target = reachable(gc, target) ? target : null;
@@ -961,7 +971,7 @@ export class AbilitySystem {
     const level = a.grant.level;
     switch (task.type) {
       case 'Presentation': return; // completes at once (§10.7, presentation class)
-      case 'ApplyEffectToOwner': gc.applyEffect(task.effect, { level, sourceAbility: a.grant.def.name }); return; // a rejection does not stop the sequence
+      case 'ApplyEffectToOwner': gc.applyEffect(task.effect, { level, sourceAbility: a.grant.def.name, activation: { stream: a.stream } }); return; // a rejection does not stop the sequence
       case 'RemoveEffectFromOwner': gc.removeEffectsNamed(task.effect); return;
       case 'ApplyEffectToTarget': {
         // Range: the task's MaxRange, else the ability's; 0 is unbounded (§10.8).
@@ -981,7 +991,7 @@ export class AbilitySystem {
           target = nearest(gc, at, 1, task.filter)[0];
           if (!target || !inRange(target)) return;
         }
-        gc.applyToOther(target, gc.effectDefinition(task.effect), level, a.id, a.grant.def.name);
+        gc.applyToOther(target, gc.effectDefinition(task.effect), level, a.id, a.grant.def.name, a.stream);
         return;
       }
       case 'ApplyEffectToActorsInRadius': {
@@ -990,7 +1000,7 @@ export class AbilitySystem {
         if (!at) return;
         const def = gc.effectDefinition(task.effect);
         for (const t of overlapSphere(gc, at, task.radius, { ...task.filter, maxResults: task.maxTargets }))
-          gc.applyToOther(t, def, level, a.id, a.grant.def.name);
+          gc.applyToOther(t, def, level, a.id, a.grant.def.name, a.stream);
         return;
       }
       default:

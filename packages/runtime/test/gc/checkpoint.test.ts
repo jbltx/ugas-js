@@ -55,10 +55,10 @@ describe('captureState', () => {
     gc.tryActivateAbility(gc.grantAbility('Delayed'));
     const cp = gc.captureState();
     expect(json(cp)).toEqual(cp);
-    expect(cp).toMatchObject({ time: 0, attributes: { Power: 10, Health: 50 }, nextEffectHandle: 2 });
+    expect(cp).toMatchObject({ stream: { draws: 2 }, time: 0, attributes: { Power: 10, Health: 50 }, nextEffectHandle: 2 });
     // A generated definition is carried whole; a registered one by name.
     expect(cp.effects.map((e) => [typeof e.effect === 'string' ? e.effect : `inline ${e.effect.name}`, e.state])).toEqual([['inline <OwnedTags>', 'active'], ['Burn', 'active']]);
-    expect(cp.abilities.active).toEqual([{ id: 1, grant: 1, cursor: 0, ownedTags: null, wait: { began: expect.any(Number), due: 2, tagAdded: [], tagRemoved: [], events: [], inputs: [] } }]);
+    expect(cp.abilities.active).toEqual([{ id: 1, grant: 1, cursor: 0, ownedTags: null, stream: { profile: 'ugas-pcg32-v1', increment: '1', state: expect.any(String), draws: 0 }, wait: { began: expect.any(Number), due: 2, tagAdded: [], tagRemoved: [], events: [], inputs: [] } }]);
   });
 });
 

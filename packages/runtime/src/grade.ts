@@ -170,7 +170,7 @@ export function gradeWith(game: Game, scenario: unknown, options: GradeOptions, 
   } catch (e) {
     if (e instanceof ScenarioError) return stop('error', { stage: 'scenario', code: e.code, message: e.message });
     const code = errorCode(e);
-    if (code === 'not-implemented') return stop('unsupported', { stage: 'data', code, message: messageOf(e) });
+    if (code === 'not-implemented' || code === 'unknown-calculation') return stop('unsupported', { stage: 'data', code: 'not-implemented', message: messageOf(e) });
     if (code === 'data-refused') return stop('error', { stage: 'data', code, message: messageOf(e) });
     return stop('error', { stage: 'runtime', code: 'runtime-error', message: messageOf(e) });
   }

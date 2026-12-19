@@ -18,6 +18,13 @@ export interface CoreScenario {
    */
   world?: { attributes?: Json[]; effects: Json[]; owned_tags?: string[]; controllers?: InlineController[]; curves?: Json[];
     configurations?: InlineConfiguration[]; scene?: { [key: string]: Json };
+    /**
+     * Series D (random draws): the Seed of the controller stream, unsigned 64-bit decimal text
+     * (§9.5 rules 3 and 5), given to every controller of the world. Required when an effect of the
+     * world has `Executions`. An inline effect's `Executions` entries are `{ "Roll": { Attribute,
+     * Min, Max, Scale } }` (see `rollCalculation` in the driver).
+     */
+    seed?: string;
     /** The configuration's `GrantedAbilities` (§4.6): made at creation, in listed order. */
     grants?: GrantEntry[];
     /**
