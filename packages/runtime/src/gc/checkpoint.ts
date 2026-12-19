@@ -110,6 +110,8 @@ export interface AsyncRequestState {
   started: number;
   key: number;
   phase: AttemptPhase;
+  /** The grant handle the request named, when it named one: a retransmission names it again (§8.8.1). */
+  named?: number;
   grant?: number;
   outcome?: AttemptOutcome;
   rejected?: RejectionReason;

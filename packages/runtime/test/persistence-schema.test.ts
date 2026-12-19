@@ -139,7 +139,7 @@ describe("the package's save fixtures: the schemas and the loader's shape check 
     let err: unknown;
     try { w.load(doc); } catch (e) { err = e; }
     expect(errorCode(err)).toBe('unknown-reference');
-    expect(String(err)).toContain('the save is of scene "SchemaFixture", this world is "Arena"');
+    expect(String(err)).toContain('the save is of scene "SchemaFixture", which the data does not have');
   });
   test.each(fixtures('valid'))('valid %s: the schema and the shape check pass', (name, doc) => {
     expect(schemaOf(name)(doc), JSON.stringify(schemaOf(name).errors)).toBe(true);

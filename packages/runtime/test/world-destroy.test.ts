@@ -133,13 +133,15 @@ describe('§10 rule 1: a target replaced by a world load', () => {
     const { w, player, outside, h } = setup();
     const s = JSON.parse(JSON.stringify(w.save()));
     w.load(s);
-    expect(w.controller('player-1')).toBe(player);
-    const health = player.currentValue('Health');
+    // The restored instance is a new controller (§14.6 rule 8); the old one no longer exists.
+    const loaded = w.controller('player-1');
+    expect(loaded).not.toBe(player);
+    const health = loaded.currentValue('Health');
     const own = outside.currentValue('Health');
     const cancelled: string[] = [];
-    player.group.observer = { created: () => {}, effect: () => {}, ability: (_, e) => { if (e.event === 'cancelled') cancelled.push(e.ability); } };
+    loaded.group.observer = { created: () => {}, effect: () => {}, ability: (_, e) => { if (e.event === 'cancelled') cancelled.push(e.ability); } };
     w.advance(1);
-    expect(player.currentValue('Health')).toBe(health);
+    expect(loaded.currentValue('Health')).toBe(health);
     expect(outside.currentValue('Health')).toBeLessThan(own); // the task after it ran
     expect(outside.isAbilityActive(h)).toBe(false);
     expect(cancelled).toEqual([]);

@@ -3,13 +3,14 @@
 // controllers is each running record's `ActivationOrder`.
 import type { AnchorStore } from './anchors.ts';
 import type { Game } from './game.ts';
-import type { ControllerGroup, EffectHandle, GameplayController } from './gc/controller.ts';
+import { GameplayController, type ControllerGroup, type EffectHandle } from './gc/controller.ts';
 import type { EffectDefinition } from './gc/effects.ts';
-import type { ControllerCheckpoint } from './gc/checkpoint.ts';
 import {
-  asIfCancelled, attributeSetsOf, captureOne, checkCaptureAllowed, checkSnapshot, installPlans, isWaiting, keepControllerStream, only, planRestore, refuse, SAVE_VERSION,
+  asIfCancelled, attributeSetsOf, captureOne, checkCaptureAllowed, checkLoadAllowed, checkSnapshot, installPlans, isWaiting, keepControllerStream, only, planRestore, refuse, SAVE_VERSION,
   type Capture, type GCSnapshot, type RestorePlan,
 } from './persistence.ts';
+import { UgasError } from './errors.ts';
+import type { AsyncRequestState } from './gc/checkpoint.ts';
 import type { Quat, Vec3 } from './snapshot.ts';
 import { worldSaveSchemaErrors } from './save-schemas.ts';
 
@@ -69,12 +70,16 @@ export interface WorldState {
    * the configuration `controller` and `team`. Emits nothing; the world does not list it yet.
    */
   create(id: string, controller?: string, team?: string): WorldInstance;
+  /** How the host names a GC it keeps outside the world, for `InstigatorGC` (`WorldOptions.actorId`). */
+  actorId?: ((gc: GameplayController) => string | undefined) | undefined;
+  /** The attempt IDs each identity's controllers have known (§8.8.1), kept across the loads that end them. */
+  attemptIds: Map<string, AsyncRequestState[]>;
   /** Makes `list` the world's instances, in that order (players, lookups, ids); the group is the caller's. */
   setInstances(list: readonly WorldInstance[]): void;
   regions: readonly { name: string; tagsEffect: EffectDefinition | null; members: Map<string, EffectHandle[]> }[];
   /** The world's tick count and its time, the group's clock. */
   clock(): { tick: number; time: number };
-  /** Sets the tick count (the time is the group's, set by the load), clears the input state (raw input, router, pending input, buffer) and undrained cues, and tells the listeners. */
+  /** Sets the tick count (the time is the group's, set by the load), clears the input state (router, pending input, buffer), keeps the cues not collected yet, and tells the listeners, then the load listeners once. */
   install(saved: { tick: number }): void;
 }
 
@@ -96,7 +101,7 @@ export function saveWorld(w: WorldState, options: { captureTimestamp?: number } 
   try {
     asIf.forEach((cp, k) => { if (cp) w.instances[k]!.gc.restoreState(cp, { keepOrder: true }); });
     captures = w.instances.map((inst) => captureOne(inst.gc, {
-      ownerActorId: inst.id, attributeSets: attributeSetsOf(w.game, inst.controller), actorId: (gc) => idOf.get(gc),
+      ownerActorId: inst.id, attributeSets: attributeSetsOf(w.game, inst.controller), actorId: (gc) => idOf.get(gc) ?? w.actorId?.(gc),
       ...(stamp !== undefined && { captureTimestamp: stamp }),
       regions: w.regions.filter((r) => r.members.has(inst.id)).map((r) => ({ region: r.name, applied: r.members.get(inst.id)! })),
     }));
@@ -172,18 +177,26 @@ export function checkWorldSave(data: unknown): asserts data is WorldSave {
 }
 
 /**
- * Loads a world save (§14.6): checks the whole document, every snapshot included, then replaces
- * the world's state. The world ends with exactly the instances the save lists, created in the order
- * of `Instances` (their order in the group, so their identifiers): a placement the save does not
- * list is removed, an entry that is no placement is created from its `Controller` and `Team`. The
- * clock is set to `Time`, each instance takes its anchor and its snapshot, memberships come from
- * the snapshots; no region is evaluated and nothing is emitted. Throws an `InvalidSavedStateError`
- * and changes nothing when the save is refused (§14.4.1).
+ * Loads a world save (§14.6): checks the whole document, every snapshot included, then replaces the
+ * world. Every instance the save lists is created again, in the order of `Instances`, after the GCs
+ * the host keeps outside the world in creation order, and restored from its snapshot; every
+ * controller the world held ends with no event (`endQuietly`). The clock is set to `Time`, each
+ * instance takes its anchor, memberships come from the snapshots; no region is evaluated and
+ * nothing is emitted. A load is accepted or refused as a whole: a refusal throws an
+ * `InvalidSavedStateError` (§14.4.1) and leaves nothing of what it created. Requested while an
+ * operation is open, or with the save of another scene of the data, it throws `load-too-early`
+ * and changes nothing.
  */
 export function loadWorld(w: WorldState, data: unknown): void {
+  checkLoadAllowed(w.group);
   checkWorldSave(data);
   const s = data;
-  if (s.Scene !== w.scene) refuse('unknown-reference', `the save is of scene ${JSON.stringify(s.Scene)}, this world is ${JSON.stringify(w.scene)}`);
+  if (s.Scene !== w.scene) {
+    // A scene the data has is not an invalid saved state: this world holds another (§14.4, §14.4.1).
+    if (w.game.byType.scene?.[s.Scene])
+      throw new UgasError('load-too-early', `load: the save is of scene ${JSON.stringify(s.Scene)}, and this world holds ${JSON.stringify(w.scene)}: load it into a world of that scene (§14.4)`);
+    refuse('unknown-reference', `the save is of scene ${JSON.stringify(s.Scene)}, which the data does not have`);
+  }
   const configs = w.game.byType.gameplay_controller ?? {};
   for (const i of s.Instances) {
     if (w.isPlacement(i.InstanceId)) continue;
@@ -192,80 +205,95 @@ export function loadWorld(w: WorldState, data: unknown): void {
     if (!configs[i.Controller!]) refuse('unknown-reference', `instance ${JSON.stringify(i.InstanceId)}: no controller configuration ${JSON.stringify(i.Controller)}`);
   }
 
-  // Everything needed to put the world back, taken before anything changes.
-  const oldList = [...w.instances];
-  const oldMembers = [...w.group.controllers];
-  const before = new Map<GameplayController, ControllerCheckpoint>(oldList.map((i) => [i.gc, i.gc.captureState()]));
-  // A GC the host keeps outside the world is not restored (§14.6 "Load"); only its links to the
-  // instances the load replaces are cut, so it is put back too when the load fails.
-  const replaced = new Set(oldList.map((i) => i.gc));
-  const outside = oldMembers.filter((m) => !replaced.has(m));
-  const outsideBefore = new Map(outside.map((m) => [m, m.captureState()]));
-  let installing = false;
-  let list: WorldInstance[] = [];
-  try {
-    // The instances of the save, in its order: the world's own, then those it creates.
-    const byId = new Map(oldList.map((i) => [i.id, i]));
-    list = s.Instances.map((i) => byId.get(i.InstanceId) ?? w.create(i.InstanceId, i.Controller, i.Team));
-    // The group's order is creation order: the world's members take their slots in the save's order;
-    // a member of the group that is not the world's keeps its place.
-    const mine = new Set([...oldList, ...list].map((i) => i.gc));
-    const queue = list.map((i) => i.gc);
-    const members: GameplayController[] = [];
-    for (const m of w.group.controllers) if (!mine.has(m)) members.push(m); else if (queue.length) members.push(queue.shift()!);
-    w.group.setMembers([...members, ...queue]);
-    w.setInstances(list);
+  // The GCs the host keeps outside the world on its clock: the other members of its group (§14.6 rule 11).
+  const outsideNow = () => w.group.controllers.filter((m) => !w.instances.some((i) => i.gc === m));
+  let outside = outsideNow();
+  // Creates the instances, plans and checks them, and installs them into the created controllers.
+  // Everything the created controllers consume is put back when the load is refused (§14.4.1).
+  const build = () => {
+    const mark = w.group.mark();
+    try {
+      // Created in the order of `Instances`, each a new controller given its Seed again (rule 8); they
+      // join the group after its members, so after the GCs outside the world in creation order.
+      const list = s.Instances.map((i) => w.create(i.InstanceId, i.Controller, i.Team));
+      const ids = new Map(list.map((i) => [i.id, i]));
+      // An InstigatorGC names an instance of the save first, then a GC outside the world on its clock
+      // that the host names so (`WorldOptions.actorId`); any other name is a GC that no longer exists.
+      const actor = (id: string) => ids.get(id)?.gc ?? outside.find((m) => w.actorId?.(m) === id);
+      const plans = new Map<string, RestorePlan>();
+      s.Instances.forEach((saved, n) => {
+        const inst = list[n]!;
+        plans.set(inst.id, planRestore(inst.gc, saved.Snapshot, {
+          ownerActorId: inst.id, attributeSets: attributeSetsOf(w.game, inst.controller), actor, regions: w.regions,
+        }, s.Time, `instance ${JSON.stringify(inst.id)}`));
+      });
+      // §14.4 step 6: a record reads late, as its Source, a GC outside the world, which the save does
+      // not restore: no copy of the save is compared.
+      const outsideSet = new Set(outside);
+      if ([...plans.values()].some((p) => [...p.lateSources].some((g) => outsideSet.has(g))))
+        for (const p of plans.values()) p.expected.clear();
 
-    // Every controller planned (checked) before anything is installed.
-    const ids = new Map(list.map((i) => [i.id, i]));
-    const plans = new Map<string, RestorePlan>();
-    s.Instances.forEach((saved, n) => {
-      const inst = list[n]!;
-      plans.set(inst.id, planRestore(inst.gc, saved.Snapshot, {
-        ownerActorId: inst.id, attributeSets: attributeSetsOf(w.game, inst.controller), actor: (id) => ids.get(id)?.gc, regions: w.regions,
-        ...(before.has(inst.gc) && { pre: before.get(inst.gc)! }),
-      }, s.Time, `instance ${JSON.stringify(inst.id)}`));
-    });
-
-    // Input is not saved (§14.2): the controllers' held inputs start released.
-    for (const p of plans.values()) p.checkpoint.abilities.heldInputs = [];
-    // §14.6 rule 3: the restored instances of every controller rank by ActivationOrder; the generated
-    // effects after them.
-    const ranked = [...plans.values()].flatMap((p) => p.ranked).sort((a, b) => a.order! - b.order!);
-    for (const x of ranked) x.entry.order = w.group.nextOrder();
-    for (const p of plans.values()) {
-      for (const e of p.checkpoint.effects) if (e.state === 'active' && e.order < 0) e.order = w.group.nextOrder();
-      const active = p.checkpoint.effects.filter((e) => e.state === 'active').sort((a, b) => a.order - b.order);
-      p.checkpoint.effects = [...active, ...p.checkpoint.effects.filter((e) => e.state === 'queued')];
+      // Input is not saved (§14.2): the controllers' held inputs start released.
+      for (const p of plans.values()) p.checkpoint.abilities.heldInputs = [];
+      // §14.6 rule 3: the restored instances of every controller rank by ActivationOrder, after every
+      // instance active on a GC outside the world; the generated effects, which have no rank, after them.
+      const ranked = [...plans.values()].flatMap((p) => p.ranked).sort((a, b) => a.order! - b.order!);
+      for (const x of ranked) x.entry.order = w.group.nextOrder();
+      for (const p of plans.values()) {
+        for (const e of p.checkpoint.effects) if (e.state === 'active' && e.order < 0) e.order = w.group.nextOrder();
+        const active = p.checkpoint.effects.filter((e) => e.state === 'active').sort((a, b) => a.order - b.order);
+        p.checkpoint.effects = [...active, ...p.checkpoint.effects.filter((e) => e.state === 'queued')];
+      }
+      // Installed into the created controllers only: a refusal discards them (§14.4.1).
+      installPlans([...plans.values()], true, list.map((i) => i.gc), () => {});
+      return { list, plans, mark };
+    } catch (e) {
+      w.group.rewind(mark);
+      throw e;
     }
+  };
+  // §14.6 rule 10: a refused load closes nothing. Whether the save is accepted does not depend on the
+  // GCs outside the world, so it is checked first and everything it created is put back.
+  w.group.rewind(build().mark);
+  // Accepted: the instant is closed first for the GCs outside the world on its clock, as a capture
+  // closes it (§14.2). Their events due now are events of the instant before the load, processed
+  // while the instances the load replaces still exist and before the load takes any handle or order.
+  GameplayController.flushTogether(outside);
+  // The flush may have ended a GC: the world and the GCs outside it are read again.
+  const oldList = [...w.instances];
+  const replaced = new Set(oldList.map((i) => i.gc));
+  outside = outsideNow();
+  const { list, plans } = build();
 
-    installing = true;
-    // §14.6 "Load": an effect on a GC outside the world whose instigator was a replaced instance has
-    // an instigator that no longer exists; it is not linked to the restored instance of that identity.
-    // Its late Source reads keep the value their Attribute had just before the load (§9.4.2).
-    for (const m of outside) m.detachFrom(replaced);
-    installPlans([...plans.values()], true, list.map((i) => i.gc), () => {});
-
-    w.group.resetClock(s.Time);
-    // One clock (§14.6): a GC the host keeps outside the world on the world's clock is on it after
-    // the load too. It is moved to Time, not advanced to it: every tick-time deadline on it keeps
-    // the time it had left, and nothing executes or expires because of the move.
-    for (const m of outside) m.moveClock(s.Time);
-    w.anchors.poses.clear();
-    for (const i of s.Instances) if (i.Position) w.anchors.set(i.InstanceId, i.Position, i.Rotation ?? [0, 0, 0, 1]);
-    for (const r of w.regions) r.members.clear();
-    // Region membership maps are kept in instance order, as an evaluation fills them.
-    for (const inst of list)
-      for (const m of plans.get(inst.id)!.regions) w.regions.find((r) => r.name === m.region)!.members.set(inst.id, m.handles);
-  } catch (e) {
-    w.group.setMembers(oldMembers);
-    w.setInstances(oldList);
-    if (installing) for (const [gc, cp] of [...before, ...outsideBefore]) gc.restoreState(cp, { keepOrder: true });
-    throw e;
+  // Accepted. Seen from a GC outside the world, every controller the load ends no longer exists (rule 11): an
+  // effect one of them instigated has no instigator, and its late Source reads keep the value just
+  // before the load. Then they end, quietly (rule 4).
+  for (const m of outside) m.detachFrom(replaced);
+  for (const inst of oldList) {
+    w.attemptIds.set(inst.id, inst.gc.knownAttemptIds());
+    inst.gc.endQuietly();
   }
-  const ext = s.Extensions?.[WORLD_SAVE_EXTENSION];
-  // §14.3.6: a snapshot's controller stream, kept as it is; none leaves the controller's.
+  // The attempt IDs of an identity stay used across the controllers that bear it (§8.8.1).
+  for (const inst of list) {
+    const used = w.attemptIds.get(inst.id);
+    if (used) inst.gc.adoptAttemptIds(used);
+  }
+  w.group.resetClock(s.Time);
+  // One clock (§14.6 rule 10): a GC the host keeps outside the world on the world's clock is on it
+  // after the load too. It is moved to Time, not advanced to it: every tick-time deadline on it keeps
+  // the time it had left, and nothing executes or expires because of the move.
+  for (const m of outside) m.moveClock(s.Time);
+  w.anchors.poses.clear();
+  for (const i of s.Instances) if (i.Position) w.anchors.set(i.InstanceId, i.Position, i.Rotation ?? [0, 0, 0, 1]);
+  for (const r of w.regions) r.members.clear();
+  // Region membership maps are kept in instance order, as an evaluation fills them.
+  for (const inst of list)
+    for (const m of plans.get(inst.id)!.regions) w.regions.find((r) => r.name === m.region)!.members.set(inst.id, m.handles);
+  w.setInstances(list);
+  // §14.3.6: a snapshot's controller stream, as it is; none leaves the stream of the created
+  // controller's Seed, with no word drawn (rule 8).
   s.Instances.forEach((saved, n) => keepControllerStream(list[n]!.gc, saved.Snapshot.Stream));
+  const ext = s.Extensions?.[WORLD_SAVE_EXTENSION];
   const tick = isObj(ext) && Number.isInteger(ext.Tick) && (ext.Tick as number) >= 0 ? ext.Tick as number : 0;
   w.install({ tick });
 }

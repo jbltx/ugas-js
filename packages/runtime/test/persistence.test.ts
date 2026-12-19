@@ -749,7 +749,9 @@ describe('a world save (§14.6)', () => {
     expect(moving(w)).toEqual(['goblin-1']);
   });
 
-  test('refuses a load into a world of another scene, leaving it unchanged', () => {
+  // The data has scene Arena; this world holds another: the call is made too early (§14.4), no
+  // reason of §14.4.1 and not an invalid saved state.
+  test('a load into a world of another scene the data has is refused as too early, leaving it unchanged', () => {
     const s = text(inLava());
     const g = game();
     const target = createWorld(g, undefined, { scene: { ...g.byType.scene!.Arena, Name: 'Arena2' } });
@@ -757,7 +759,8 @@ describe('a world save (§14.6)', () => {
     const snap = JSON.stringify(target.getSnapshot());
     let err: unknown;
     try { target.load(s); } catch (e) { err = e; }
-    expect(errorCode(err)).toBe('unknown-reference');
+    expect(errorCode(err)).toBe('load-too-early');
+    expect(err).not.toBeInstanceOf(InvalidSavedStateError);
     expect(JSON.stringify(target.getSnapshot())).toBe(snap);
   });
 });
@@ -1008,7 +1011,8 @@ describe('a world load ends with exactly the instances the save lists (§14.6 ru
     expect(w.instanceIds).toEqual(['player-1', 'goblin-1', 'goblin-2', 'goblin-9']);
     const gc = w.controller('goblin-9');
     expect(gc.team).toBe('Rogue');
-    expect(gc.group.idOf(gc)).toBe(3);
+    // Every listed instance is created by the load (§14.6 rule 8): goblin-9 is the fourth in creation order.
+    expect(gc.group.controllers.indexOf(gc)).toBe(3);
     const snap = w.getSnapshot().instances[3]!;
     expect(snap).toMatchObject({ id: 'goblin-9', controller: 'Goblin', team: 'Rogue', position: [1, 0, 1], controlled: false });
     expect(snap.tags).not.toContain('Rank.Runt'); // no placement data: no StartupTags
@@ -1175,7 +1179,7 @@ describe('a world capture applies "as if cancelled" to the whole world at once (
       game, scene: 'S', group, anchors: new AnchorStore(), regions: [],
       instances: [{ id: 'a', controller: 'C', gc: a, placement: true }, { id: 'b', controller: 'C', gc: b, placement: true }],
       clock: () => ({ tick: 0, time: group.time }), install: () => {}, isPlacement: () => true,
-      create: () => { throw new Error('not used'); }, setInstances: () => {},
+      create: () => { throw new Error('not used'); }, setInstances: () => {}, attemptIds: new Map(),
     };
     const s = saveWorld(w);
     const values = (i: number) => Object.fromEntries(s.Instances[i]!.Snapshot.AttributeSets[0]!.Attributes.map((x) => [x.Name, x.CurrentValue]));
@@ -1300,14 +1304,17 @@ describe('spec main df36cc5 (jbltx/ugas#232)', () => {
     player.applyEffect('Might');
     expect(outside.currentValue('Armor')).toBe(5 + 25);
     w.load(s);
-    expect(w.controller('player-1')).toBe(player);
-    expect(player.currentValue('AttackPower')).toBe(15);
+    // The load ended the player's controller and created another of its identity (§14.6 rules 4, 8).
+    const loaded = w.controller('player-1');
+    expect(loaded).not.toBe(player);
+    expect(player.destroyed).toBe(true);
+    expect(loaded.currentValue('AttackPower')).toBe(15);
     // Not relinked: the magnitude keeps the value it read before the load (§9.4.2), and the instance has no instigator.
     expect(outside.currentValue('Armor')).toBe(5 + 25);
     const e = outside.captureState().effects.find((x) => x.handle === siphon)!;
     expect(e.source).toBeUndefined();
     expect(e.modifiers[0]).toMatchObject({ magnitude: 25, last: 25 });
-    player.applyEffect('Might');
+    loaded.applyEffect('Might');
     expect(outside.currentValue('Armor')).toBe(5 + 25);
     // Otherwise untouched: its handle sequence and its effects are its own.
     expect(outside.applyEffect('Siphon').outcome).toBe('applied');

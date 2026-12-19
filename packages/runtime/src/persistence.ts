@@ -7,6 +7,7 @@ import type { ControllerCheckpoint, EffectInstanceState, ModifierState } from '.
 import { type ControllerGroup, GameplayController, OWNED_TAGS_EFFECT, sameInstant } from './gc/controller.ts';
 import { evaluateAttributeBased, type EffectDefinition, type EffectModifier } from './gc/effects.ts';
 import { RNG_PROFILE, type RngState } from './gc/rng.ts';
+import { dropRequest } from './gc/abilities.ts';
 import { snapshotSchemaErrors } from './save-schemas.ts';
 
 /** The `Version` this runtime writes and reads (§14.2). */
@@ -113,6 +114,15 @@ const unsupported = (why: string): never => { throw new UgasError('capture-unsup
 export function checkCaptureAllowed(group: ControllerGroup): void {
   if (group.operationOpen)
     throw new UgasError('capture-refused', 'capture: an operation is open (an application, execution, removal or expiry, a wait\'s continuation, or a callback inside one); capture between calls (§14.2)');
+}
+
+/**
+ * A restore and a world load are made between operations (§14.4): requested while one is open,
+ * the call is refused (`load-too-early`, no reason of §14.4.1) and changes nothing.
+ */
+export function checkLoadAllowed(group: ControllerGroup): void {
+  if (group.operationOpen)
+    throw new UgasError('load-too-early', 'load: an operation is open (an application, execution, removal or expiry, a wait\'s continuation, or a callback inside one); load between calls (§14.4)');
 }
 
 /** @internal A capture with the ordering keys of its running records, for a world save. */
@@ -337,6 +347,8 @@ export interface RestorePlan {
   /** The running checkpoint entries with their `ActivationOrder`, in record order. */
   ranked: { entry: EffectInstanceState; order: number | undefined }[];
   expected: Map<string, number>;
+  /** The controllers other than the target that an `InstigatorGC` resolved to and that a record reads late, after application, as its Source (§14.3.2, §14.4 step 6). */
+  lateSources: Set<GameplayController>;
 }
 
 /** Throws the §14.4.1 refusal. */
@@ -585,6 +597,7 @@ export function planRestore(gc: GameplayController, data: unknown, options: Plan
   /** The grants the running records hold, under their saved handles, in declaration order (§14.4 step 2). */
   const held: ControllerCheckpoint['abilities']['grants'] = [];
   const ranked: RestorePlan['ranked'] = [];
+  const lateSources = new Set<GameplayController>();
   const effects: EffectInstanceState[] = [];
   for (const r of inQueueOrder(s.ActiveEffects)) {
     const at = `effect ${JSON.stringify(r.EffectClass)} (handle ${r.Handle})`;
@@ -618,6 +631,9 @@ export function planRestore(gc: GameplayController, data: unknown, options: Plan
       if (source && gc.group.idOf(source) < 0) source = undefined;
     }
     const gone = r.InstigatorGC !== undefined && !source;
+    // §14.4 step 6: only a late Source read (a live Source magnitude, or an OnExecution Source
+    // capture) of another GC counts; a record with captured values only keeps the copies compared.
+    const readsLate = () => { if (source && source !== gc) lateSources.add(source); };
 
     // The modifiers as the application bound them: curves at the Level, Snapshot magnitudes from
     // CapturedAttributes, live ones bound to the controller they read.
@@ -650,6 +666,7 @@ export function planRestore(gc: GameplayController, data: unknown, options: Plan
         modifiers.push({ ...base, magnitude: evaluateAttributeBased(mag, last!), last: last! });
         continue;
       }
+      if (mag.source === 'Source') readsLate();
       const reads = mag.source === 'Source' && source ? source : gc;
       if (!reads.attributeNames.includes(mag.backingAttribute)) mismatch(`${at}: attribute ${JSON.stringify(mag.backingAttribute)} is not registered`);
       modifiers.push({ ...base, magnitude: mag, ...(reads !== gc && { from: gc.group.idOf(reads) }) });
@@ -666,7 +683,9 @@ export function planRestore(gc: GameplayController, data: unknown, options: Plan
             const v = r.CapturedAttributes?.[side]?.[c.attribute];
             if (v === undefined) mismatch(`${at}: no captured ${side} value of ${JSON.stringify(c.attribute)}`);
             (captures[side] ??= {})[c.attribute] = v!;
-          } else if (side === 'Source' && r.InstigatorGC !== undefined && r.InstigatorGC !== options.ownerActorId) {
+          } else if (side === 'Source') {
+            readsLate();
+            if (r.InstigatorGC === undefined || r.InstigatorGC === options.ownerActorId) continue;
             const v = r.SourceLastValues?.[c.attribute];
             if (v === undefined) mismatch(`${at}: its instigator ${JSON.stringify(r.InstigatorGC)} is another GC and SourceLastValues has no ${JSON.stringify(c.attribute)}`);
             (sourceLast ??= {})[c.attribute] = v!;
@@ -740,7 +759,8 @@ export function planRestore(gc: GameplayController, data: unknown, options: Plan
       nextEffectHandle: nextHandle,
       nextGeneratedHandle: generatedHandle,
       abilities: {
-        grants, nextHandle: nextGrant, nextAttempt: pre.abilities.nextAttempt, active: [], requests: [],
+        // Pending attempts are dropped, with no outcome and no event; every known ID stays used (§8.8.1, §14.4).
+        grants, nextHandle: nextGrant, nextAttempt: pre.abilities.nextAttempt, active: [], requests: pre.abilities.requests.map(dropRequest),
         // Held input belongs to the host: what the target holds now stays held.
         heldInputs: pre.abilities.heldInputs,
       },
@@ -748,6 +768,7 @@ export function planRestore(gc: GameplayController, data: unknown, options: Plan
     regions,
     ranked,
     expected,
+    lateSources,
   };
 }
 
@@ -804,9 +825,13 @@ export function installPlans(plans: readonly RestorePlan[], keepOrder: boolean, 
  * generated GrantedTags effect; the membership itself is the caller's (a world keeps it).
  */
 export function restoreController(gc: GameplayController, data: unknown, options: RestoreOptions): void {
+  checkLoadAllowed(gc.group);
   // A destroyed controller is not restored into (§14.4, §14.4.1).
   if (gc.destroyed) throw new InvalidSavedStateError('unknown-reference', 'load: the controller no longer exists (§4.3)');
   const plan = planRestore(gc, data, options, gc.time);
+  // §14.4 step 6: a record that reads late, as its Source, a GC that exists and that this document
+  // does not restore reads values that are not those of the capture: no copy of the document is compared.
+  if (plan.lateSources.size) plan.expected.clear();
   // §14.4 "dependency-cycle": the dependencies of the world as it would be after the restore,
   // followed through every controller they reach. A new cycle passes through `gc` (only its
   // modifiers change), and the check of `gc` follows the reads of every controller on the way.

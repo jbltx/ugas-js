@@ -247,10 +247,8 @@ function Driver({ port, feed, bodies, paused, onPlaced, onStatics }: {
       set: (input, value) => port.setRawInput(input, value),
       drainCues: () => feed.drainForAgent(),
       save: () => port.save(),
-      load: (data, options) => {
-        port.load(data, options);
-        follow();
-      },
+      // A completed load tells `subscribeLoad`, which follows (below).
+      load: (data, options) => port.load(data, options),
       destroy: (id) => {
         port.destroy(id);
         follow();
@@ -270,7 +268,10 @@ function Driver({ port, feed, bodies, paused, onPlaced, onStatics }: {
         return new Promise<void>((resolve) => waiters.current.push({ left: n, resolve }));
       },
     });
+    // Every completed world load, whoever made it: the instances are new controllers (§14.6).
+    const unsubscribe = port.subscribeLoad(follow);
     return () => {
+      unsubscribe();
       delete window.ugas;
       window.ugasReady = false;
     };
