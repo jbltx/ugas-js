@@ -513,7 +513,8 @@ describe('modifiers on Digital bindings (§11.6)', () => {
   });
 
   test('a DeadZone on one component rescales: 0 at or below I, sign at or above O, (a - I) / (O - I) between', async () => {
-    const { modifierStep } = await import('../src/input.ts');
+    const { modifierStep: stepOf } = await import('../src/input.ts');
+    const modifierStep = (m: Parameters<typeof stepOf>[0]) => stepOf(m) as (v: number) => number;
     const dz = modifierStep({ Name: 'D', Type: 'DeadZone', Params: { InnerThreshold: 0.2, OuterThreshold: 0.6 } })!;
     expect([dz(0.2), dz(-0.2), dz(0.6), dz(-0.6), dz(0.9), dz(0)]).toEqual([0, 0, 1, -1, 1, 0]);
     expect(dz(0.4)).toBeCloseTo(0.5, 12);
@@ -525,7 +526,8 @@ describe('modifiers on Digital bindings (§11.6)', () => {
   });
 
   test('TriggerThreshold on one component gives sign(c) strictly above PressThreshold; Normalize gives sign(c)', async () => {
-    const { modifierStep } = await import('../src/input.ts');
+    const { modifierStep: stepOf } = await import('../src/input.ts');
+    const modifierStep = (m: Parameters<typeof stepOf>[0]) => stepOf(m) as (v: number) => number;
     const t = modifierStep({ Name: 'T', Type: 'TriggerThreshold', Params: { PressThreshold: 0.5 } })!;
     expect([t(0.5), t(0.51), t(-0.51), t(-0.5), t(0)]).toEqual([0, 1, -1, 0, 0]);
     const n = modifierStep({ Name: 'N', Type: 'Normalize' })!;
@@ -1442,9 +1444,8 @@ describe('Axis2D and Axis3D bindings (§11.5, §11.6)', () => {
   });
 
   test.each([
-    ['ResponseCurve Custom with points', 'ResponseCurve', 'CurveType: Custom, CurvePoints: [{ In: 0, Out: 0 }, { In: 1, Out: 0.5 }]', 'Move'],
     ['Custom', 'Custom', 'CalculatorClass: X', 'Move'],
-    ['ResponseCurve Custom with points on Axis3D', 'ResponseCurve', 'CurveType: Custom, CurvePoints: [{ In: 0, Out: 0 }, { In: 1, Out: 0.5 }]', 'Hand'],
+    ['Custom on Axis3D', 'Custom', 'CalculatorClass: X', 'Hand'],
   ])('%s is left out and listed as not-implemented', (_label, type, params, action) => {
     const bind = action === 'Hand'
       ? '  - Action: Hand\n    Inputs:\n      - { Device: Gyro, Input: Gyro.Pitch }\n      - { Device: Gyro, Input: Gyro.Yaw }\n      - { Device: Gyro, Input: Gyro.Roll }\n    Modifiers: [M]\n'
@@ -1495,7 +1496,7 @@ describe('Axis2D and Axis3D bindings (§11.5, §11.6)', () => {
 
   test('a Move whose bindings are all refused gives zeros, not WASD or the refused composite', () => {
     const w = axes('  - Action: Move\n    CompositeInputs:\n      Up: { Device: Keyboard, Input: Key.W }\n    Modifiers: [S]\n',
-      [modifier('S', 'ResponseCurve', 'CurveType: Custom, CurvePoints: [{ In: 0, Out: 0 }, { In: 1, Out: 0.5 }]')]);
+      [modifier('S', 'Custom', 'CalculatorClass: X')]);
     w.setRawInput('Key.W', 1);
     expect(w.getSnapshot().actions.Move).toEqual([0, 0]);
   });
@@ -1903,5 +1904,175 @@ describe('one value per Action (§11.10 "One value per Action")', () => {
     expect(r.vectorValue('Move', r.sets, (i) => raw.get(i) ?? 0)).toEqual([0, 0.25]);
     raw.set('Mouse.Axis.X', -0.125);
     expect(r.vectorValue('Move', r.sets, (i) => raw.get(i) ?? 0)).toEqual([-0.125, 0]);
+  });
+});
+
+describe('an Action\'s value comes only from bindings that are on (§11.10 "One value per Action")', () => {
+  const close = (got: readonly number[], want: readonly number[]) => want.forEach((c, i) => expect(got[i]).toBeCloseTo(c, 12));
+  const stickPair = (side: string, extra = '') =>
+    `  - Action: Move\n    Inputs:\n      - { Device: Gamepad, Input: Gamepad.${side}Stick.X }\n      - { Device: Gamepad, Input: Gamepad.${side}Stick.Y }\n${extra}`;
+  /** `Move` (Axis2D) and `Act` (Digital, OnPressed, ConsumeInput) in `Main`, with the binding lines given. */
+  const game = (bindings: string, extra: Partial<Parameters<typeof world>[0]> = {}) => world({
+    actions: doc('input_action', 'Name: Move\nValueType: Axis2D\nTriggerBehavior: WhileHeld\n') + '\n' + action('Act', 'OnPressed'),
+    sets: set('Main', ['Move', 'Act']),
+    mappings: doc('input_mapping', `ActionSet: Main\nPlatform: PC\nBindings:\n${bindings}`),
+    ...extra,
+  });
+  const moveOf = (w: World) => w.getSnapshot().actions.Move as number[];
+  const velocity = (w: World) => w.getSnapshot().instances.find((i) => i.id === 'p')!.intent!.velocity;
+  /** Act on the chord Gamepad.LeftStick.X + Key.LeftShift at Priority 1: it hides the left stick from Move. */
+  const actChord = '  - Action: Act\n    Inputs:\n      - { Device: Gamepad, Input: Gamepad.LeftStick.X }\n      - { Device: Keyboard, Input: Key.LeftShift }\n    Priority: 1\n';
+
+  test('a hidden Move binding gives zero and the mover does not move', () => {
+    const w = game(stickPair('Left') + actChord);
+    w.setRawInput('Key.LeftShift', 1);
+    w.setRawInput('Gamepad.LeftStick.X', 0.5);
+    expect(moveOf(w)).toEqual([0, 0]); // before the update too
+    w.advance(0.1);
+    expect(hits(w)).toBe(1); // Act is on
+    expect(moveOf(w)).toEqual([0, 0]);
+    close(velocity(w), [0, 0, 0]);
+  });
+
+  test('a binding latched until release gives zero until it is released; the next press moves', () => {
+    const w = game(stickPair('Left') + actChord);
+    w.setRawInput('Gamepad.LeftStick.X', 0.5);
+    w.advance(0.1);
+    close(moveOf(w), [0.5, 0]); // a key pressed this tick moves this tick
+    w.setRawInput('Key.LeftShift', 1); // Shift+X hides the stick
+    w.advance(0.1);
+    expect(moveOf(w)).toEqual([0, 0]);
+    w.setRawInput('Key.LeftShift', 0); // the stick is still held: latched off
+    w.advance(0.1);
+    expect(moveOf(w)).toEqual([0, 0]);
+    close(velocity(w), [0, 0, 0]);
+    w.setRawInput('Gamepad.LeftStick.X', 0);
+    w.advance(0.1);
+    w.setRawInput('Gamepad.LeftStick.X', 0.25);
+    w.advance(0.1);
+    close(moveOf(w), [0.25, 0]);
+    expect(velocity(w)[0]).toBeGreaterThan(0);
+  });
+
+  test('a Move held when its set becomes active (rule 5) gives zero until release; the next press moves', () => {
+    const w = world({
+      actions: doc('input_action', 'Name: Move\nValueType: Axis2D\nTriggerBehavior: WhileHeld\n') + '\n' + action('Act', 'OnPressed'),
+      sets: set('Main', ['Act']) + '\n' + set('Walk', ['Move'], 'ActivationTags: { RequiredTags: [State.Busy] }\n'),
+      mappings: rawMapping('Main', [['Act', 'Key.Space']]) + '\n' + doc('input_mapping', `ActionSet: Walk\nPlatform: PC\nBindings:\n${stickPair('Left')}`),
+      tasks: '  - Type: ApplyEffectToOwner\n    Params: { EffectClass: Busy }\n',
+    });
+    w.setRawInput('Gamepad.LeftStick.Y', 0.5);
+    w.advance(0.1);
+    expect(moveOf(w)).toEqual([0, 0]); // Walk is not active
+    w.setRawInput('Key.Space', 1); // State.Busy: Walk becomes active with the stick held
+    w.advance(0.1);
+    expect(w.getSnapshot().actionSets).toContain('Walk');
+    expect(moveOf(w)).toEqual([0, 0]);
+    w.setRawInput('Gamepad.LeftStick.Y', 0);
+    w.advance(0.1);
+    w.setRawInput('Gamepad.LeftStick.Y', 0.5);
+    w.advance(0.1);
+    close(moveOf(w), [0, 0.5]);
+  });
+
+  test('a Move binding with a HoldThreshold gives zero until the hold completes', () => {
+    const w = game(stickPair('Left', '    HoldThreshold: 0.25\n'));
+    w.setRawInput('Gamepad.LeftStick.X', 0.5);
+    expect(moveOf(w)).toEqual([0, 0]);
+    w.advance(0.1);
+    expect(moveOf(w)).toEqual([0, 0]);
+    close(velocity(w), [0, 0, 0]);
+    w.advance(0.1);
+    expect(moveOf(w)).toEqual([0, 0]);
+    w.advance(0.1); // 0.3: pressed at 0.1, the hold completes at 0.35
+    expect(moveOf(w)).toEqual([0, 0]);
+    w.advance(0.1);
+    close(moveOf(w), [0.5, 0]);
+    expect(velocity(w)[0]).toBeGreaterThan(0);
+  });
+
+  test('when the higher-Priority binding is hidden, the lower one that is on gives the value', () => {
+    const w = game(stickPair('Left', '    Priority: 1\n') + stickPair('Right') + actChord.replace('Priority: 1', 'Priority: 2'));
+    w.setRawInput('Gamepad.LeftStick.X', 0.5);
+    w.setRawInput('Gamepad.RightStick.Y', 0.25);
+    w.advance(0.1);
+    close(moveOf(w), [0.5, 0]); // both on: the higher Priority
+    w.setRawInput('Key.LeftShift', 1); // the left stick is hidden
+    w.advance(0.1);
+    close(moveOf(w), [0, 0.25]);
+  });
+});
+
+describe('the Custom response curve (§11.6)', () => {
+  const points = '[{ In: 1, Out: 0.5 }, { In: 0.2, Out: 0 }, { In: 0.6, Out: 0.4 }]'; // unsorted
+
+  test('on one component: sign(c) × f(|c|), linear between the points in ascending In, flat outside', async () => {
+    const { modifierStep } = await import('../src/input.ts');
+    const f = modifierStep({ Name: 'C', Type: 'ResponseCurve', Params: { CurveType: 'Custom', CurvePoints: [{ In: 1, Out: 0.5 }, { In: 0.2, Out: 0 }, { In: 0.6, Out: 0.4 }] } }) as (v: number) => number;
+    expect(f(0)).toBe(0);
+    expect(f(0.1)).toBe(0); // below the first In: the first Out
+    expect(f(0.4)).toBeCloseTo(0.2, 12);
+    expect(f(0.8)).toBeCloseTo(0.45, 12);
+    expect(f(-0.4)).toBeCloseTo(-0.2, 12);
+    expect(f(2)).toBe(0.5); // above the last In: the last Out
+    expect(f(-2)).toBe(-0.5);
+    const one = modifierStep({ Name: 'C', Type: 'ResponseCurve', Params: { CurveType: 'Custom', CurvePoints: [{ In: 0.5, Out: 0.75 }] } }) as (v: number) => number;
+    expect([one(0.1), one(-3), one(0)]).toEqual([0.75, -0.75, 0]); // one point: constant
+  });
+
+  test('on a vector: v × f(m) / m on the length m, direction kept', async () => {
+    const { vectorModifierStep } = await import('../src/input.ts');
+    const f = vectorModifierStep({ Name: 'C', Type: 'ResponseCurve', Params: { CurveType: 'Custom', CurvePoints: [{ In: 1, Out: 0.5 }, { In: 0.2, Out: 0 }, { In: 0.6, Out: 0.4 }] } }, 2) as (v: number[]) => number[];
+    const close = (got: number[], want: number[]) => want.forEach((c, i) => expect(got[i]).toBeCloseTo(c, 12));
+    close(f([0.3, 0.4]), [0.18, 0.24]); // m 0.5, f 0.3
+    close(f([3, 4]), [0.3, 0.4]); // m 5 above the last In: f 0.5
+    expect(f([0.1, 0])).toEqual([0, 0]); // below the first In: f 0
+    expect(f([0, 0])).toEqual([0, 0]);
+  });
+
+  test('a Move binding with the curve moves the mover by the curved value', () => {
+    const w = world({
+      actions: action('Act', 'OnPressed') + '\n' + doc('input_action', 'Name: Move\nValueType: Axis2D\nTriggerBehavior: WhileHeld\n') + '\n'
+        + doc('input_modifier', `Name: C\nType: ResponseCurve\nParams: { CurveType: Custom, CurvePoints: ${points} }\n`),
+      sets: set('Main', ['Act', 'Move']),
+      mappings: doc('input_mapping', 'ActionSet: Main\nPlatform: PC\nBindings:\n  - Action: Move\n    Inputs:\n      - { Device: Gamepad, Input: Gamepad.LeftStick }\n    Modifiers: [C]\n'),
+    });
+    expect(w.getSnapshot().refusedBindings).toEqual([]);
+    w.setRawInput('Gamepad.LeftStick', [0.3, 0.4]);
+    w.advance(0.1);
+    const m = w.getSnapshot().actions.Move as number[];
+    expect(m[0]).toBeCloseTo(0.18, 12);
+    expect(m[1]).toBeCloseTo(0.24, 12);
+  });
+
+  test('two CurvePoints with the same In are data-refused, on one component and on a vector', () => {
+    const w = world({
+      actions: action('Act', 'OnPressed') + '\n' + doc('input_action', 'Name: Move\nValueType: Axis2D\nTriggerBehavior: WhileHeld\n') + '\n'
+        + doc('input_modifier', 'Name: C\nType: ResponseCurve\nParams: { CurveType: Custom, CurvePoints: [{ In: 0.5, Out: 0 }, { In: 0.5, Out: 1 }] }\n'),
+      sets: set('Main', ['Act', 'Move']),
+      mappings: doc('input_mapping', 'ActionSet: Main\nPlatform: PC\nBindings:\n  - Action: Act\n    Inputs:\n      - { Device: Keyboard, Input: Key.Space }\n    Modifiers: [C]\n'
+        + '  - Action: Move\n    Inputs:\n      - { Device: Gamepad, Input: Gamepad.LeftStick }\n    Modifiers: [C]\n'),
+    });
+    expect(w.getSnapshot().refusedBindings.map((r) => [r.action, r.code])).toEqual([['Act', 'data-refused'], ['Move', 'data-refused']]);
+  });
+});
+
+describe('a vector Device Input on a one-component binding (§11.4, §11.5)', () => {
+  test('is data-refused; its component inputs stay valid', () => {
+    const w = world({
+      actions: action('Act', 'OnPressed') + '\n' + doc('input_action', 'Name: Aim\nValueType: Axis1D\nTriggerBehavior: OnPressed\n'),
+      sets: set('Main', ['Act', 'Aim']),
+      mappings: doc('input_mapping', 'ActionSet: Main\nPlatform: PC\nBindings:\n'
+        + '  - Action: Act\n    Inputs:\n      - { Device: Gamepad, Input: Gamepad.LeftStick }\n'
+        + '  - Action: Aim\n    Inputs:\n      - { Device: Mouse, Input: Mouse.Axis }\n'
+        + '  - Action: Act\n    Inputs:\n      - { Device: Gamepad, Input: Gamepad.RightStick.X }\n'),
+    });
+    expect(w.getSnapshot().refusedBindings).toEqual([
+      { set: 'Main', action: 'Act', input: 'Gamepad.LeftStick', code: 'data-refused', reason: 'Gamepad.LeftStick reports a 2D vector; a Digital binding reads one component, such as Gamepad.LeftStick.X (§11.4, §11.5)' },
+      { set: 'Main', action: 'Aim', input: 'Mouse.Axis', code: 'data-refused', reason: 'Mouse.Axis reports a 2D vector; a Axis1D binding reads one component, such as Mouse.Axis.X (§11.4, §11.5)' },
+    ]);
+    w.setRawInput('Gamepad.RightStick', [0.75, 0]);
+    w.advance(0.1);
+    expect(hits(w)).toBe(1);
   });
 });
