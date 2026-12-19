@@ -35,7 +35,7 @@ export function duplicateNames(game: Game): Issue[] {
   return issues;
 }
 
-/** What the driver gives a controller it creates: its group, anchor and `team` (engine part "Several controllers"). */
+/** What the driver gives a controller it creates: its group, anchor, and `team` (engine part "Several controllers"). */
 export type PackPlacement = Pick<ControllerOptions, 'group' | 'anchor' | 'team'>;
 
 /**
