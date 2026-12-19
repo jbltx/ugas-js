@@ -3,7 +3,8 @@ name: release
 # On each push to main, changesets/action either opens or updates the "chore: release" PR
 # (while changesets are pending) or, once that PR is merged, runs `pnpm run release`, which
 # builds @ugas/runtime and publishes it with `changeset publish`, then tags and creates the
-# GitHub release. npm auth is trusted publishing (OIDC): no npm token. See RELEASING.md.
+# GitHub release. After a publish, it builds the standalone replay page and attaches
+# ugas-replay.html to the @ugas/runtime GitHub release. npm auth is trusted publishing (OIDC): no npm token. See RELEASING.md.
 
 on:
   push:
@@ -35,6 +36,7 @@ jobs:
       - run: pnpm test
       - run: pnpm -s conformance
       - name: Version PR or publish
+        id: changesets
         uses: changesets/action@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
         with:
           version-script: pnpm run version
@@ -44,3 +46,15 @@ jobs:
         env:
           # pnpm publish exchanges the GitHub OIDC token with npm (trusted publishing).
           NPM_CONFIG_PROVENANCE: "true"
+      - name: Build the standalone replay page
+        if: steps.changesets.outputs.published == 'true'
+        run: |
+          pnpm build:replay
+          pnpm check:replay
+      - name: Attach the replay page to the runtime release
+        if: steps.changesets.outputs.published == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(node -p "require('./packages/runtime/package.json').version")
+          gh release upload "@ugas/runtime@${version}" packages/viewer/dist-replay/ugas-replay.html --clobber
