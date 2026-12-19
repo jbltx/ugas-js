@@ -29,6 +29,22 @@ Saves, restores and loads (series S, §14). The driver plays three timeline entr
 - The trace has one `saved` or `restored` event per save or restore entry, with `save`, `timeline` and the state after it. A load has one event: `loaded`, or `refused` with `reason`, both with `load` (the entry's id) and `timeline`. A refused load's state is the state before it. A load has no `applied` and no other event.
 - A save, a restore or a load in a scenario with several controllers or a scene is `scenario-invalid`.
 
+## Grant scenarios on spec main
+
+Spec main (unreleased) adds `H01` to `H14` and `S45` to `S53`. The driver plays them; they join the baseline at the next pin bump. The pinned `format.schema.json` does not know `grant`, `world.grants` or the `grants` check, so `gradeScenario` refuses these scenarios until then.
+
+- `world.grants` are granted with `GrantAbility` once the controller exists, in listed order, so they are in the trace's `initial` state.
+- An inline world gets a stub ability (no cost, no cooldown, no task) for every name its `grants`, its effects' `GrantedAbilities` and its `grant` entries use. A loaded document that names another ability is refused with `unknown-reference`.
+- A `grant` entry calls `grantAbility` with the applications of its instant and keeps the handle. `ungrant_at` calls `removeAbility` on it with the explicit removals.
+- A `grants` check reads `grantedAbilities()`. `held_by` is the id of the first `apply` entry whose result handle is the holder's handle and is not a merge: the entry that started or queued the instance.
+- A `saved` check compares `GrantedAbilities` without `Handle`, and `GrantHandles` as a count. It also checks grant order.
+- A trace state has `grants` only when the world knows an ability. A `grant` entry has a `granted` event, and its `ungrant_at` an `ungranted` event when it removed the grant. An effect grant has no event.
+- A pack world knows no ability here, so its traces carry no `grants`, as in the reference. The pack loader already refuses an effect with `GrantedAbilities` (it is not a converted field). The pack controller still makes its configuration's grants, which series E activates; the reference makes none, and a `saved` check never compares them (`S44`).
+
+`activate` also takes `handle` (`held_by`, `grant`, `position`). With two grants of the ability and no `handle`, it calls `tryActivateAbilityByName`.
+
+On spec main, `run_core_conformance.py --results` and `--traces` pass on all 168 core scenarios (686 checks).
+
 `test/persistence-schema.test.ts` plays series S from the package and validates every saved document against the package's `gc_snapshot.json` and every trace against `trace.schema.json`. The official `run_core_conformance.py` passes `--results` on all 145 core scenarios (616 checks), and `--traces` matches the reference on all 145.
 
 The pack adapter refuses a scenario, rather than guessing, when an effect in the pack uses a field outside the core shape (an engine seam or a multi-controller feature), or when an `AttributeBased` magnitude is not constant for the whole scenario. The runtime itself drops nothing; these refusals live only in the scenario driver (`src/scenario/pack.ts`).

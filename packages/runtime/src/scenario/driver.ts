@@ -4,7 +4,7 @@
 import { InvalidSavedStateError, SceneRefusedError, UgasError, type SaveRefusalReason } from '../errors.ts';
 import { gameCurves, type Entity, type Game } from '../game.ts';
 import { createWorld, regionTagsEffect, STARTUP_TAGS_EFFECT, type World } from '../world.ts';
-import type { ActivationResult } from '../gc/abilities.ts';
+import type { ActivationResult, AbilityHandle, GrantedAbility } from '../gc/abilities.ts';
 import type { AttributeDefinition } from '../gc/attributes.ts';
 import { activationOwnedTagsEffect } from '../gc/abilities.ts';
 import {
@@ -13,7 +13,7 @@ import {
 import { tagAndParents } from '../gc/tags.ts';
 import { attributeSetsOf, captureController, restoreController, type AttributeSetLayout, type GCSnapshot } from '../persistence.ts';
 import { packController, type PackSpec } from './pack.ts';
-import { ScenarioError, UNSUPPORTED, type CoreObservation, type CoreScenario, type Json } from './types.ts';
+import { ScenarioError, UNSUPPORTED, type CoreObservation, type CoreScenario, type GrantRef, type Json, type ObservedGrant } from './types.ts';
 
 type Position = [number, number, number];
 
@@ -26,6 +26,8 @@ export interface ControllerState {
   /** Active effect instances by name, in application order (the generated owned-tags effect left out). */
   effects: string[];
   abilities: { ability: string; active: boolean }[];
+  /** Every grant in grant order, as `grantedAbilities()` lists it; only when the world can hold a grant. */
+  grants?: GrantedAbility[];
 }
 
 /** Every controller's state at one instant, keyed by controller id (`''` for a single controller). */
@@ -40,6 +42,11 @@ export interface EventRecord { at: number; controller: string; effect: string; e
 export interface TraceState {
   current: Record<string, number>; base: Record<string, number>; tags: Record<string, number>;
   position?: Position; regions?: string[];
+  /**
+   * Every grant in grant order, only in a scenario whose world can hold a grant (README, "Run
+   * traces"); `held_by` is the timeline position of the application whose instance holds it.
+   */
+  grants?: { ability: string; level: number; input?: string; held_by?: number }[];
 }
 
 /** One event of a run trace: `state` with one controller, `controller` and `states` with several. */
@@ -107,6 +114,24 @@ export function snapshotSets(s: CoreScenario, game?: Game, kept?: readonly strin
   return [{ name: 'attributes', attributes: kept ? [...kept] : (s.world?.attributes ?? []).map((a) => (a as { Name: string }).Name) }];
 }
 
+/**
+ * The abilities an inline world knows (README, "world"): the names its `grants`, its effects'
+ * `GrantedAbilities` and its `grant` entries name, in first-seen order. A pack world knows none
+ * here: the reference makes no grant in a pack world, so its traces carry no `grants`.
+ */
+export function worldAbilities(s: CoreScenario): string[] {
+  if (!s.world) return [];
+  const names = new Set<string>();
+  for (const g of s.world.grants ?? []) names.add(g.AbilityClass);
+  for (const e of s.world.effects ?? [])
+    for (const g of ((e as { GrantedAbilities?: { AbilityClass: string }[] } | null)?.GrantedAbilities ?? [])) names.add(g.AbilityClass);
+  for (const e of s.timeline) if (e.grant !== undefined) names.add(e.grant);
+  return [...names];
+}
+
+/** A stub ability for a name a core world uses: no cost, no cooldown, no task (README, "Adapter"). */
+const stubAbility = (name: string) => ({ Name: name });
+
 /** The key of the one controller of a single-controller scenario. */
 const ONLY = '';
 
@@ -142,8 +167,10 @@ function controllersFor(s: CoreScenario, group: ControllerGroup, game: Game | un
     return new Map([[ONLY, packController(s, game, undefined, { group })]]);
   }
   const world = s.world!;
+  const abilities = worldAbilities(s).map(stubAbility);
   const make = (attributes: Json[], ownedTags: string[] = []) => new GameplayController({
     attributes: attributes as unknown as AttributeDefinition[], effects: world.effects, ownedTags, group,
+    ...(abilities.length && { abilities }),
   });
   if (!world.controllers) return new Map([[ONLY, make(world.attributes ?? [], world.owned_tags)]]);
   return new Map(world.controllers.map((c) => [c.id, make(c.attributes, c.owned_tags)]));
@@ -189,7 +216,7 @@ function sceneOf(s: CoreScenario, game: Game | undefined): SceneSpec | undefined
   return { game, scene, ...(curves.length && { curves }) };
 }
 
-function controllerState(gc: GameplayController): ControllerState {
+function controllerState(gc: GameplayController, withGrants = false): ControllerState {
   const current: Record<string, number> = {};
   const base: Record<string, number> = {};
   for (const n of gc.attributeNames) {
@@ -202,6 +229,7 @@ function controllerState(gc: GameplayController): ControllerState {
     current, base, tags,
     effects: gc.activeEffects().filter((e) => e.effect !== OWNED_TAGS_EFFECT).map((e) => e.effect),
     abilities: gc.grantedAbilities().map((g) => ({ ability: g.ability, active: gc.isAbilityActive(g.handle) })),
+    ...(withGrants && { grants: gc.grantedAbilities() }),
   };
 }
 
@@ -223,7 +251,9 @@ export function playCoreScenario(s: CoreScenario, options: PlayOptions = {}): Pl
   const packCurves = options.game && !s.world ? gameCurves(options.game) : [];
   const curves = s.world?.curves ?? sceneSpec?.curves ?? (packCurves.length ? packCurves : undefined);
   const group = new ControllerGroup(curves ? { curves } : {});
-  const recorder = trace ? traceRecorder(group, sceneSpec) : undefined;
+  // Only a world that can hold a grant observes grants: its trace states carry them (README, "Run traces").
+  const withGrants = worldAbilities(s).length > 0;
+  const recorder = trace ? traceRecorder(group, sceneSpec, withGrants) : undefined;
   const positions = new Map<string, Position>();
   let world: World | undefined;
   let gcs: Map<string, GameplayController>;
@@ -244,6 +274,17 @@ export function playCoreScenario(s: CoreScenario, options: PlayOptions = {}): Pl
     const w = world;
     gcs = new Map(w.instanceIds.map((id) => [id, w.controller(id)]));
   } else gcs = controllersFor(s, group, options.game, positions);
+  const grantsOk = !s.pack && !sceneSpec && gcs.size === 1;
+  if ((s.world?.grants?.length || s.timeline.some((e) => e.grant !== undefined)) && !grantsOk)
+    throw new ScenarioError('scenario-invalid', `${s.id}: grants and grant entries need one controller in an inline world`);
+  if (s.world?.grants?.length) {
+    // The configuration's grants, made at creation in listed order (§4.3 step 4, §4.6): part of the
+    // state the controller is created with.
+    const gc = gcs.get(ONLY)!;
+    for (const g of s.world.grants)
+      gc.grantAbility(g.AbilityClass, { ...(g.Level !== undefined && { level: g.Level }), ...(g.InputID !== undefined && { inputId: g.InputID }) });
+    recorder?.created(gc);
+  }
   options.onControllers?.(gcs);
   const all = [...gcs.values()];
   const idOf = new Map([...gcs].map(([id, gc]) => [gc, id]));
@@ -272,6 +313,17 @@ export function playCoreScenario(s: CoreScenario, options: PlayOptions = {}): Pl
     return grants[0]!.handle;
   };
 
+  /** The handle a `grant` entry's `GrantAbility` returned, by timeline position. */
+  const grantHandles = new Map<number, AbilityHandle | null>();
+  /** The grant an activation names with `handle` (README, "activate"), or undefined when there is none now. */
+  const grantRef = (gc: GameplayController, ability: string, ref: GrantRef): AbilityHandle | undefined => {
+    const grants = gc.grantedAbilities().filter((g) => g.ability === ability);
+    if ('position' in ref) return grants[ref.position]?.handle;
+    if ('grant' in ref) return grantHandles.get(indexOf(ref.grant)) ?? undefined;
+    const holder = results.get(indexOf(ref.held_by))?.handle;
+    return grants.filter((g) => holder != null && g.sourceEffect?.handle === holder)[ref.entry ?? 0]?.handle;
+  };
+
   // Everything the scenario names, before anything is played.
   const worldEffects = s.world ? new Set((s.world.effects ?? []).map((e) => (e as { Name?: unknown } | null)?.Name)) : undefined;
   for (const e of s.timeline) {
@@ -284,7 +336,19 @@ export function playCoreScenario(s: CoreScenario, options: PlayOptions = {}): Pl
     } else if (e.activate !== undefined) gcOf(e.controller); else if (!isCall(e)) gcOf(e.target);
     if (e.apply !== undefined && worldEffects && !worldEffects.has(e.apply))
       throw new ScenarioError('scenario-missing', `${s.id}: no effect named ${JSON.stringify(e.apply)}`);
-    if (e.activate !== undefined) grantOf(gcOf(e.controller), e.activate);
+    if (e.activate !== undefined && e.handle === undefined) {
+      const gc = gcOf(e.controller);
+      if (gc.grantedAbilities().filter((g) => g.ability === e.activate).length <= 1) grantOf(gc, e.activate);
+    }
+    if (e.handle !== undefined) {
+      const ref = e.handle as Record<string, unknown>;
+      if (typeof ref.held_by === 'string' && s.timeline[indexOf(ref.held_by)]!.apply === undefined)
+        throw new ScenarioError('scenario-invalid', `${s.id}: handle held_by ${JSON.stringify(ref.held_by)} is not an apply entry`);
+      if (typeof ref.grant === 'string' && s.timeline[indexOf(ref.grant)]!.grant === undefined)
+        throw new ScenarioError('scenario-invalid', `${s.id}: handle grant ${JSON.stringify(ref.grant)} is not a grant entry`);
+    }
+    if (e.ungrant_at !== undefined && (e.grant === undefined || e.ungrant_at < e.at))
+      throw new ScenarioError('scenario-invalid', `${s.id}: ungrant_at needs a grant entry and cannot be before it`);
   }
   // Saves, restores and loads (README, "Saves and restores"): one controller, a restore of an
   // earlier save, a load with an id.
@@ -312,6 +376,12 @@ export function playCoreScenario(s: CoreScenario, options: PlayOptions = {}): Pl
       continue;
     }
     if (e.check === 'application' || e.check === 'activation') { indexOf(e.id); continue; }
+    if (e.check === 'grants') {
+      if (!grantsOk) throw new ScenarioError('scenario-invalid', `${s.id}: a grants check needs one controller in an inline world`);
+      if (e.before !== undefined) indexOf(e.before);
+      if (e.after !== undefined) indexOf(e.after);
+      continue;
+    }
     const gc = gcOf(e.controller);
     if (e.check === 'state') {
       if (e.before !== undefined) indexOf(e.before);
@@ -326,14 +396,14 @@ export function playCoreScenario(s: CoreScenario, options: PlayOptions = {}): Pl
   }
 
   const times = [0, s.duration, ...s.timeline.flatMap((e) => [e.at, ...(e.remove_at === undefined ? [] : [e.remove_at]),
-    ...(e.cancel_at === undefined ? [] : [e.cancel_at])])];
+    ...(e.cancel_at === undefined ? [] : [e.cancel_at]), ...(e.ungrant_at === undefined ? [] : [e.ungrant_at])])];
   for (const e of s.expect)
-    if ((e.check === 'state' || e.check === 'affordable' || e.check === 'active') && e.at !== undefined) times.push(e.at);
+    if ((e.check === 'state' || e.check === 'affordable' || e.check === 'active' || e.check === 'grants') && e.at !== undefined) times.push(e.at);
   const instants = [...new Set(times)].sort((a, b) => a - b).filter((t, i, a) => i === 0 || !sameInstant(t, a[i - 1]!));
 
   /** A snapshot of every controller at one moment. */
   type Moment = Map<GameplayController, ControllerState>;
-  const snapAll = (): Moment => new Map(all.map((gc) => [gc, controllerState(gc)]));
+  const snapAll = (): Moment => new Map(all.map((gc) => [gc, controllerState(gc, withGrants)]));
   const frames: Frame[] = [];
   const frame = (at: number, moment: Moment) => {
     const last = frames[frames.length - 1];
@@ -347,9 +417,11 @@ export function playCoreScenario(s: CoreScenario, options: PlayOptions = {}): Pl
   const results = new Map<number, ApplyResult>();
   const activations = new Map<number, ActivationResult>();
   const active = new Map<number, boolean>();
+  /** The grant an activation entry attempted, when it named one. */
+  const activationGrant = new Map<number, AbilityHandle | undefined>();
   const wantBefore = new Set<number>();
   const wantAfter = new Set<number>();
-  for (const e of s.expect) if (e.check === 'state') {
+  for (const e of s.expect) if (e.check === 'state' || e.check === 'grants') {
     if (e.before !== undefined) wantBefore.add(indexOf(e.before));
     if (e.after !== undefined) wantAfter.add(indexOf(e.after));
   }
@@ -409,9 +481,31 @@ export function playCoreScenario(s: CoreScenario, options: PlayOptions = {}): Pl
         if (wantAfter.has(i)) after.set(i, snapAll());
         return;
       }
+      if (e.grant !== undefined) {
+        // Title code's GrantAbility (§4.5): the handle is kept for `ungrant_at`, across a restore too.
+        const gc = gcOf(e.target);
+        const handle = gc.grantAbility(e.grant, { ...(e.level !== undefined && { level: e.level }), ...(e.input !== undefined && { inputId: e.input }) });
+        grantHandles.set(i, handle);
+        recorder?.granted(gc, t, e.grant, i);
+        if (wantAfter.has(i)) after.set(i, snapAll());
+        return;
+      }
       if (e.activate !== undefined) {
         const gc = gcOf(e.controller);
-        activations.set(i, gc.tryActivateAbility(grantOf(gc, e.activate), e.target === undefined ? undefined : gcOf(e.target)));
+        const on = e.target === undefined ? undefined : gcOf(e.target);
+        if (e.handle !== undefined) {
+          const h = grantRef(gc, e.activate, e.handle);
+          activationGrant.set(i, h);
+          // No such grant now: the Granted check fails, with the invalid handle.
+          activations.set(i, gc.tryActivateAbility(h ?? (0 as AbilityHandle), on));
+        } else if (gc.grantedAbilities().filter((g) => g.ability === e.activate).length > 1) {
+          // Two grants of the ability: TryActivateAbilityByName, in grant order (§8.3).
+          activations.set(i, gc.tryActivateAbilityByName(e.activate, on));
+        } else {
+          const h = grantOf(gc, e.activate);
+          activationGrant.set(i, h);
+          activations.set(i, gc.tryActivateAbility(h, on));
+        }
       } else {
         const target = gcOf(e.target);
         results.set(i, target.applyEffect(e.apply!, { source: e.source === undefined ? target : gcOf(e.source), ...(e.level !== undefined && { level: e.level }) }));
@@ -425,7 +519,16 @@ export function playCoreScenario(s: CoreScenario, options: PlayOptions = {}): Pl
       // Cancelling the grant cancels this entry's attempt; nothing happens if it was rejected or has ended.
       if (e.cancel_at !== undefined && sameInstant(e.cancel_at, t) && activations.get(i)?.activated) {
         const gc = gcOf(e.controller);
-        gc.cancelAbility(grantOf(gc, e.activate!));
+        const h = activationGrant.has(i) ? activationGrant.get(i) : undefined;
+        if (h === undefined)
+          throw new ScenarioError('scenario-invalid', `${s.id}: cancel_at on an activation by name of an ability held twice`);
+        gc.cancelAbility(h);
+      }
+      // RemoveAbility on the handle GrantAbility returned; nothing happens if the grant is gone.
+      const granted = grantHandles.get(i);
+      if (e.ungrant_at !== undefined && sameInstant(e.ungrant_at, t) && granted != null) {
+        const gc = gcOf(e.target);
+        if (gc.removeAbility(granted)) recorder?.ungranted(gc, t, e.grant!);
       }
     });
     group.flush();
@@ -475,6 +578,15 @@ export function playCoreScenario(s: CoreScenario, options: PlayOptions = {}): Pl
   const pick = <V>(names: Record<string, unknown>, read: (n: string) => V) =>
     Object.fromEntries(Object.keys(names).map((n) => [n, read(n)]));
 
+  /**
+   * The timeline position of the application that created the instance of this handle: the entry
+   * that started or queued it, for a merge the one that started it (README, "grants").
+   */
+  const holderPosition = (handle: number): number => {
+    for (const [i, r] of [...results].sort(([a], [b]) => a - b)) if (r.handle === handle && r.outcome !== 'merged') return i;
+    throw new ScenarioError('scenario-invalid', `${s.id}: a grant is held by an instance no timeline entry applied`);
+  };
+
   const observations = s.expect.map((e, j): CoreObservation => {
     switch (e.check) {
       case 'state': {
@@ -490,6 +602,18 @@ export function playCoreScenario(s: CoreScenario, options: PlayOptions = {}): Pl
         if (e.tags) o.tags = pick(e.tags, (n) => (Object.hasOwn(snap.tags, n) ? snap.tags[n]! : 0));
         if (e.all_tags) o.all_tags = pick(e.all_tags, (n) => allTags.get(n) ?? 0);
         return o;
+      }
+      case 'grants': {
+        const moment = e.at !== undefined ? stateAt(e.at)
+          : e.after !== undefined ? after.get(indexOf(e.after)) : before.get(indexOf(e.before!));
+        const snap = moment?.get(gcOf(e.controller));
+        if (!snap) throw new Error(`${s.id}: expect[${j}] names a moment that was never reached`);
+        return { grants: snap.grants!.map((g) => listedGrant(g, (h) => {
+          const p = holderPosition(h);
+          const id = s.timeline[p]!.id;
+          if (id === undefined) throw new ScenarioError('scenario-invalid', `${s.id}: timeline[${p}] holds a grant a grants check lists, and has no id`);
+          return id;
+        })) };
       }
       case 'executions': return { count: gcOf(e.controller).executions(e.effect, e.until) };
       case 'application': {
@@ -519,7 +643,15 @@ export function playCoreScenario(s: CoreScenario, options: PlayOptions = {}): Pl
   // The group's log is in processing order, which is also time order.
   const events = group.events.map(({ controller, event }) =>
     ({ at: event.at, controller: idOf.get(controller)!, effect: event.effect, event: event.event }));
-  return { observations, states: frames, events, ...(recorder && { trace: recorder.finish(s, idOf) }) };
+  return { observations, states: frames, events, ...(recorder && { trace: recorder.finish(s, idOf, holderPosition) }) };
+}
+
+/** One grant as a `grants` check (`held_by` an id) or a trace (`held_by` a position) lists it. */
+function listedGrant<H>(g: GrantedAbility, holder: (instance: number) => H): { ability: string; level: number; input?: string; held_by?: H } {
+  return {
+    ability: g.ability, level: g.level, ...(g.inputId !== undefined && { input: g.inputId }),
+    ...(g.sourceEffect !== undefined && { held_by: holder(g.sourceEffect.handle) }),
+  };
 }
 
 /** The ids a scene's placements get (`InstanceId`, as `createWorld` names them), in order. */
@@ -541,8 +673,10 @@ interface Recorded { gc: GameplayController; event: TraceEvent; states: Map<Game
  * has an anchor, in every scenario. With a scene, it also has its `regions`, which follow the
  * `entered` and `left` events.
  */
-function traceRecorder(group: ControllerGroup, scene: SceneSpec | undefined) {
+function traceRecorder(group: ControllerGroup, scene: SceneSpec | undefined, withGrants: boolean) {
   const initial = new Map<GameplayController, TraceState>();
+  /** The grants of each recorded state, kept as the runtime lists them until `finish` names their holders. */
+  const held = new WeakMap<TraceState, GrantedAbility[]>();
   const events: Recorded[] = [];
   const declared: string[] = ((scene?.scene.Regions ?? []) as Entity[]).map((r) => r.Name);
   const members = new Map<GameplayController, Set<string>>();
@@ -550,9 +684,11 @@ function traceRecorder(group: ControllerGroup, scene: SceneSpec | undefined) {
     const { current, base, tags } = controllerState(gc);
     const a = gc.anchor;
     const position = a && { position: [a[0], a[1], a[2]] as Position };
-    if (!scene) return { current, base, tags, ...position };
     const inside = members.get(gc);
-    return { current, base, tags, ...position, regions: declared.filter((r) => inside?.has(r)) };
+    const out: TraceState = scene ? { current, base, tags, ...position, regions: declared.filter((r) => inside?.has(r)) }
+      : { current, base, tags, ...position };
+    if (withGrants) held.set(out, gc.grantedAbilities());
+    return out;
   };
   const push = (gc: GameplayController, event: TraceEvent) =>
     events.push({ gc, event, states: new Map(group.controllers.map((c) => [c, traceState(c)])) });
@@ -563,6 +699,16 @@ function traceRecorder(group: ControllerGroup, scene: SceneSpec | undefined) {
   };
   return {
     events,
+    /** The state a controller is created with, again: after the configuration's grants. */
+    created(gc: GameplayController) { initial.set(gc, traceState(gc)); },
+    /** A `grant` entry's `granted` event, with the state once GrantAbility returned. */
+    granted(gc: GameplayController, at: number, ability: string, i: number) {
+      push(gc, { at, event: 'granted', ability, timeline: i });
+    },
+    /** An `ungrant_at` removal's `ungranted` event. */
+    ungranted(gc: GameplayController, at: number, ability: string) {
+      push(gc, { at, event: 'ungranted', ability });
+    },
     /** A region entry or exit, after its applications or removals. */
     region(gc: GameplayController, event: 'entered' | 'left', region: string) {
       const set = members.get(gc) ?? new Set<string>();
@@ -604,8 +750,19 @@ function traceRecorder(group: ControllerGroup, scene: SceneSpec | undefined) {
       if (first.event.event === 'applied' && second?.event.event === 'executed' && second.gc === first.gc &&
         second.event.effect === first.event.effect && second.event.at === first.event.at) second.event.timeline = i;
     },
-    finish(s: CoreScenario, idOf: ReadonlyMap<GameplayController, string>): RunTrace {
+    finish(s: CoreScenario, idOf: ReadonlyMap<GameplayController, string>, holder: (instance: number) => number): RunTrace {
       group.observer = undefined;
+      // `grants` goes last in a state, as the reference writes it.
+      const named = new Map<TraceState, TraceState>();
+      const name = (st: TraceState): TraceState => {
+        const raw = held.get(st);
+        if (!raw) return st;
+        let out = named.get(st);
+        if (!out) named.set(st, out = { ...st, grants: raw.map((g) => listedGrant(g, holder)) });
+        return out;
+      };
+      for (const r of events) for (const [c, st] of r.states) r.states.set(c, name(st));
+      for (const [c, st] of initial) initial.set(c, name(st));
       const many = group.controllers.length > 1 || scene !== undefined;
       // A controller created after an event has, in that event's states, the state it is created with.
       const statesOf = (m: Map<GameplayController, TraceState>) =>

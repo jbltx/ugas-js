@@ -64,9 +64,8 @@ export interface ActiveEffectRecord {
   /** The instance's effect stream (§14.3.6), when it holds one; a waiting record's has Draws 0. */
   Stream?: StreamState;
   /**
-   * The handles of the grants the instance holds (§9.8), in declaration order; present exactly when
-   * a running instance holds at least one. This runtime refuses an effect with `GrantedAbilities`,
-   * so it writes none.
+   * The handles of the grants the instance holds (§9.8), in declaration order, skipping the entries
+   * whose ability the runtime refuses; present exactly when a running instance holds at least one.
    */
   GrantHandles?: string[];
 }
@@ -215,10 +214,12 @@ export function captureOne(gc: GameplayController, options: CaptureOptions): Cap
     if (captured.Source || captured.Target) record.CapturedAttributes = captured;
     if (Object.keys(last).length) record.SourceLastValues = last;
     if (e.stream) record.Stream = toStreamState(e.stream);
+    if (active && e.grants?.length) record.GrantHandles = e.grants.map(String);
     return record;
   });
 
   const handles = new Set(records.map((r) => r.Handle));
+  const held = new Set(cp.effects.flatMap((e) => e.grants ?? []));
   const regions = (options.regions ?? []).map((r) => ({ Region: r.region, AppliedEffects: r.applied.map(String).filter((h) => handles.has(h)) }));
   const snapshot: GCSnapshot = {
     Version: SAVE_VERSION,
@@ -230,7 +231,9 @@ export function captureOne(gc: GameplayController, options: CaptureOptions): Cap
     })),
     ActiveEffects: records,
     LastEffectHandle: String(cp.nextEffectHandle - 1),
-    GrantedAbilities: cp.abilities.grants.map((g): SerializedAbilityGrant => {
+    // The grants no instance holds (§14.2). An instance the as-if-cancelled state leaves out is left
+    // out with its grants: they are in no record and not here.
+    GrantedAbilities: cp.abilities.grants.filter((g) => !held.has(g.handle)).map((g): SerializedAbilityGrant => {
       if (typeof g.ability !== 'string') return unsupported(`ability ${JSON.stringify(g.ability.name)} was granted as an inline definition`);
       return { AbilityClass: g.ability, Level: g.level, ...(g.inputId !== undefined && { InputID: g.inputId }), Handle: String(g.handle) };
     }),
@@ -257,7 +260,24 @@ export function asIfCancelled(gc: GameplayController, cp: ControllerCheckpoint):
     for (const t of def.tasks.slice(a.cursor + 1)) if (t.type === 'RemoveEffectFromOwner') dropped.add(t.effect);
   }
   const owned = new Set(cp.abilities.active.map((a) => a.ownedTags));
-  return { ...cp, effects: cp.effects.filter((e) => !owned.has(e.handle) && !(typeof e.effect === 'string' && dropped.has(e.effect))) };
+  const effects = cp.effects.filter((e) => !owned.has(e.handle) && !(typeof e.effect === 'string' && dropped.has(e.effect)));
+  // An instance left out is left out with the grants it holds (§14.2, §9.8), and with their attempts.
+  const kept = new Set(effects.flatMap((e) => e.grants ?? []));
+  const gone = new Set(cp.effects.flatMap((e) => e.grants ?? []).filter((h) => !kept.has(h)));
+  if (!gone.size) return { ...cp, effects };
+  return {
+    ...cp, effects,
+    abilities: {
+      ...cp.abilities,
+      grants: cp.abilities.grants.filter((g) => !gone.has(g.handle)),
+      active: cp.abilities.active.filter((a) => !gone.has(a.grant)),
+      requests: cp.abilities.requests.map((r) => {
+        if (r.grant === undefined || !gone.has(r.grant)) return r;
+        const { grant: _grant, ...rest } = r;
+        return rest;
+      }),
+    },
+  };
 }
 
 /** The definition's modifiers on attributes the controller registers, in order: one per bound modifier of an instance (§9.1). */
@@ -562,6 +582,8 @@ export function planRestore(gc: GameplayController, data: unknown, options: Plan
 
   // 2. Effect records (§14.4 step 2), in InQueueOrder.
   const merges = new Set<string>();
+  /** The grants the running records hold, under their saved handles, in declaration order (§14.4 step 2). */
+  const held: ControllerCheckpoint['abilities']['grants'] = [];
   const ranked: RestorePlan['ranked'] = [];
   const effects: EffectInstanceState[] = [];
   for (const r of inQueueOrder(s.ActiveEffects)) {
@@ -572,9 +594,16 @@ export function planRestore(gc: GameplayController, data: unknown, options: Plan
     if (def.period && r.PeriodicState!.PeriodElapsed >= def.period.period) mismatch(`${at}: PeriodElapsed ${r.PeriodicState!.PeriodElapsed} is not below the Period ${def.period.period}`);
     const sequenced = def.executionPolicy === 'RunInSequence';
     if (sequenced !== !!r.ExecutionPolicyState) mismatch(`${at}: the execution policy is ${def.executionPolicy}, the save ${r.ExecutionPolicyState ? 'has' : 'has no'} ExecutionPolicyState`);
-    // This runtime refuses an effect with GrantedAbilities (§9.1): no instance holds a grant, so any
-    // GrantHandles is a count other than none (§14.4.1).
-    if (r.GrantHandles !== undefined) mismatch(`${at}: GrantHandles names grants, and the effect grants no ability`);
+    // §14.4.1: a running record holds as many grants as its effect makes here, computed again from
+    // the content (§9.8 rule 7: refused entries make none); an absent GrantHandles counts as none.
+    // A waiting record with GrantHandles is malformed (checkSnapshot).
+    const plan = isWaiting(r) ? [] : gc.effectGrants(def);
+    const saved = r.GrantHandles ?? [];
+    if (saved.length !== plan.length)
+      mismatch(`${at}: GrantHandles has ${saved.length} grant handle(s), and the effect makes ${plan.length} grant(s) here (§9.8)`);
+    plan.forEach(({ def: ability, entry }, i) => held.push({
+      handle: Number(saved[i]!), ability: ability.name, level: entry.level, ...(entry.inputId !== undefined && { inputId: entry.inputId }),
+    }));
     if (def.executionPolicy === 'RunInMerge') {
       if (merges.has(def.name)) mismatch(`${at}: a RunInMerge effect has one record`);
       merges.add(def.name);
@@ -631,6 +660,7 @@ export function planRestore(gc: GameplayController, data: unknown, options: Plan
       ...(r.SourceAbility !== undefined && { ability: r.SourceAbility }),
       // §14.4 step 2: the stream is installed as is; no seed is drawn.
       ...(r.Stream && { stream: streamOf(r.Stream, at) }),
+      ...(saved.length > 0 && { grants: saved.map(Number) }),
     };
     if (r.RemainingDuration !== undefined) {
       e.duration = r.RemainingDuration;
@@ -667,11 +697,12 @@ export function planRestore(gc: GameplayController, data: unknown, options: Plan
     return { region: m.Region, handles };
   });
 
-  // 3. Grants not sourced from an effect (§14.4 step 3), each with its Handle, in grant order by
-  // handle (§8.1). Restored grants are inactive (§14.2). The sequence goes on above LastGrantHandle:
-  // like effect handles, those issued between a capture and a restore into the same GC are issued again.
-  const grants = s.GrantedAbilities
-    .map((g) => ({ handle: Number(g.Handle), ability: g.AbilityClass, level: g.Level, ...(g.InputID !== undefined && { inputId: g.InputID }) }))
+  // 3. Grants not sourced from an effect (§14.4 step 3), each with its Handle; with the grants the
+  // records hold, in grant order by handle (§8.1), whichever step restored them. Restored grants are
+  // inactive (§14.2). The sequence goes on above LastGrantHandle: like effect handles, those issued
+  // between a capture and a restore into the same GC are issued again.
+  const grants = [...held, ...s.GrantedAbilities
+    .map((g) => ({ handle: Number(g.Handle), ability: g.AbilityClass, level: g.Level, ...(g.InputID !== undefined && { inputId: g.InputID }) }))]
     .sort((a, b) => a.handle - b.handle);
   const nextGrant = Math.max(Number(s.LastGrantHandle ?? 0), ...grants.map((g) => g.handle)) + 1;
 

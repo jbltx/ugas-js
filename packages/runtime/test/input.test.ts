@@ -2599,3 +2599,17 @@ describe('inputs outside the catalogue report what the host declares (§11.4)', 
     expect(game('      - { Device: Gamepad, Input: Gamepad.LeftStick }\n', { 'Gamepad.LeftStick': 2, 'Key.Space': 1 }).getSnapshot().refusedBindings).toEqual([]);
   });
 });
+
+describe('grants made by effects on an input (§9.8, §11.9)', () => {
+  test('a trigger attempts every bound grant in grant order: the configuration\'s and an effect\'s', () => {
+    const w = basic('OnPressed', {
+      grants: '  - AbilityClass: Count\n    InputID: Act\nStartupEffects:\n  - EffectClass: Gear\n',
+      mappings: mapping('Main', { Act: ['Key.Space'] }) + doc('gameplay_effect', 'Name: Gear\nDurationPolicy: Infinite\nGrantedAbilities:\n  - AbilityClass: Count\n    InputID: Act\n'),
+    });
+    const gc = w.controller('p');
+    expect(gc.grantedAbilities().map((g) => [g.handle, g.sourceEffect?.effect])).toEqual([[1, undefined], [2, 'Gear']]);
+    w.setRawInput('Key.Space', 1);
+    w.advance(0.1);
+    expect(hits(w)).toBe(2);
+  });
+});

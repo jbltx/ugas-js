@@ -538,3 +538,199 @@ describe('PredictionClient: looping cues follow the net result of a rollback', (
     expect(cues(again.group)).toEqual(['GameplayCue.Aura:Remove']);
   });
 });
+
+describe('PredictionClient: grants made and removed by effects (§9.8, §13.7, §13.8)', () => {
+  const grantEffects: Record<string, unknown> = {
+    ...effects,
+    Kit: { Name: 'Kit', DurationPolicy: 'Infinite', GrantedAbilities: [{ AbilityClass: 'Held' }] },
+  };
+  const grantAbilities: Record<string, unknown> = {
+    ...abilities,
+    // Its cleanup task removes Aura when it is cancelled (§8.6).
+    Held: { Name: 'Held', Tasks: [wait, { Type: 'RemoveEffectFromOwner', Params: { EffectClass: 'Aura' } }] },
+    Arm: { Name: 'Arm', Tasks: [{ Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Kit' } }, wait] },
+    Disarm: { Name: 'Disarm', Tasks: [{ Type: 'RemoveEffectFromOwner', Params: { EffectClass: 'Kit' } }, wait] },
+  };
+  function grantSetup() {
+    const group = new ControllerGroup({ monotonicClock: 'host' });
+    const gc = new GameplayController({
+      group, attributes: [{ Name: 'Mana', BaseValue: 100 }],
+      resolveEffect: (n) => grantEffects[n], resolveAbility: (n) => grantAbilities[n],
+    });
+    for (const a of ['Fire', 'Arm', 'Disarm']) gc.grantAbility(a);
+    const client = new PredictionClient(gc, { epoch: 1, owner: 'p', resolveTarget: () => gc });
+    const send = (base: number, ability: string, grant?: number) =>
+      client.submit({ base, seed: '42', nodes: [{ sub: 0, parent: null, ability, ...(grant !== undefined && { grant }) }] });
+    const update = (u: Partial<PredictionUpdate> & { revision: number; state: ControllerCheckpoint }): PredictionUpdate => ({
+      epoch: 1, owner: 'p', checkpointFrame: 0, resolvedThrough: 0, outcomes: [], includedBases: [], completeHistory: true, ...u,
+    });
+    const held = () => gc.grantedAbilities().filter((g) => g.ability === 'Held');
+    // Ability events go to the group's observer only.
+    const abilityEvents: string[] = [];
+    group.observer = { created: () => {}, effect: () => {}, ability: (_, e) => { abilityEvents.push(`${e.event} ${e.ability}`); } };
+    return { group, gc, client, send, update, held, abilityEvents };
+  }
+
+  test('a predicted application makes no grant; the State the authority installs carries it', () => {
+    const { gc, client, send, update, held } = grantSetup();
+    const before = gc.captureState();
+    send(1, 'Arm');
+    expect(gc.activeEffects().map((e) => e.effect)).toContain('Kit');
+    expect(held()).toEqual([]);
+    // The authority ran Arm: its State holds Kit with its grant.
+    gc.restoreState(before);
+    gc.tryActivateAbilityByName('Arm');
+    const authoritative = gc.captureState();
+    gc.restoreState(before);
+    client.step(16, 16);
+    client.receive(update({ revision: 1, resolvedThrough: 1, outcomes: [{ base: 1, accepted: [true] }], checkpointFrame: 1, state: authoritative }));
+    expect(held().length).toBe(1);
+    expect(held()[0]!.sourceEffect?.effect).toBe('Kit');
+  });
+
+  test('a predicted removal removes the grants and cancels their attempts; a rollback gives them back', () => {
+    const { gc, group, client, send, update, held, abilityEvents } = grantSetup();
+    gc.applyEffect('Aura');
+    gc.applyEffect('Kit');
+    const [grant] = held();
+    expect(gc.tryActivateAbility(grant!.handle).activated).toBe(true);
+    const before = gc.captureState();
+    group.drainCues();
+    const mark = abilityEvents.length;
+    send(1, 'Disarm');
+    expect(held()).toEqual([]);
+    expect(abilityEvents.slice(mark).filter((e) => e.startsWith('cancelled'))).toEqual(['cancelled Held']);
+    expect(gc.isAbilityActive(grant!.handle)).toBe(false);
+    // The cancelled attempt ran its cleanup task inside the speculation.
+    expect(gc.activeEffects().map((e) => e.effect)).not.toContain('Aura');
+    client.step(16, 16);
+    client.receive(update({ revision: 1, resolvedThrough: 1, outcomes: [{ base: 1, accepted: [false] }], checkpointFrame: 1, state: before }));
+    expect(held().map((g) => g.handle)).toEqual([grant!.handle]);
+    expect(gc.isAbilityActive(grant!.handle)).toBe(true);
+    expect(gc.activeEffects().map((e) => e.effect)).toContain('Aura');
+  });
+
+  test('an installed State that drops a grant removes it and its attempt with no cancellation, cleanup task or cue; a replay of it fails Granted', () => {
+    const { gc, group, client, send, update, held, abilityEvents } = grantSetup();
+    gc.applyEffect('Aura');
+    const withoutKit = gc.captureState();
+    gc.applyEffect('Kit');
+    const [grant] = held();
+    send(1, 'Held', grant!.handle);
+    expect(gc.isAbilityActive(grant!.handle)).toBe(true);
+    const events = abilityEvents.length;
+    group.drainCues();
+    client.receive(update({ revision: 1, state: withoutKit }));
+    expect(held()).toEqual([]);
+    expect(gc.captureState().abilities.active).toEqual([]);
+    // Nothing was cancelled and no cleanup ran: Aura stays, and no cue was sent.
+    expect(abilityEvents.slice(events).filter((e) => e.startsWith('cancelled') || e.startsWith('ended'))).toEqual([]);
+    expect(gc.activeEffects().map((e) => e.effect)).toContain('Aura');
+    expect(group.drainCues()).toEqual([]);
+    // The replayed request names a grant the State does not hold: the Granted check fails.
+    expect(client.events.slice(-2)).toEqual([{ type: 'ineligible', base: 1, sub: 0 }, { type: 'update', revision: 1 }]);
+  });
+
+  test('by name, a predicted node attempts the grants in grant order and the request names the one that activated (§8.8.1)', () => {
+    const { gc, client, send, update } = grantSetup();
+    gc.applyEffect('Kit');
+    gc.grantAbility('Held');
+    const [first, second] = gc.grantedAbilities().filter((g) => g.ability === 'Held');
+    const before = gc.captureState();
+    gc.tryActivateAbility(first!.handle);
+    send(1, 'Held');
+    expect(gc.isAbilityActive(second!.handle)).toBe(true);
+    expect(client.request(1)!.nodes[0]!.grant).toBe(second!.handle);
+    // A retransmission by name is the same request.
+    send(1, 'Held');
+    // The replay names the second grant, even where the first would now activate.
+    client.receive(update({ revision: 1, state: before }));
+    expect([gc.isAbilityActive(first!.handle), gc.isAbilityActive(second!.handle)]).toEqual([false, true]);
+  });
+
+  test('by name and not predicted, the request names the first grant; with none, no request is made', () => {
+    const { gc, client, update } = grantSetup();
+    gc.applyEffect('Kit');
+    const before = gc.captureState();
+    expect(client.submit({ base: 1, nodes: [{ sub: 0, parent: null, ability: 'Held' }] })).toBeUndefined();
+    const [held] = gc.grantedAbilities().filter((g) => g.ability === 'Held');
+    expect(client.request(1)!.nodes[0]!.grant).toBe(held!.handle);
+    // No grant of the ability: Granted fails locally, no Base is allocated, nothing is sent.
+    const sends = client.events.filter((e) => e.type === 'send').length;
+    expect(client.submit({ base: 2, nodes: [{ sub: 0, parent: null, ability: 'Nothing' }] })).toEqual({ failed: 'Granted', sub: 0 });
+    expect(client.request(2)).toBeUndefined();
+    expect(client.events.filter((e) => e.type === 'send').length).toBe(sends);
+    // A dependent with no grant, and its child, are no nodes; the root and the sibling go.
+    const nodes = [{ sub: 0, parent: null, ability: 'Held' }, { sub: 1, parent: 0, ability: 'Nothing' }, { sub: 2, parent: 1, ability: 'Held' }, { sub: 3, parent: 0, ability: 'Fire' }];
+    expect(client.submit({ base: 2, nodes })).toEqual({ failed: 'Granted', dropped: [1, 2] });
+    expect(client.request(2)!.nodes.map((n) => [n.sub, n.parent, n.grant])).toEqual([[0, null, held!.handle], [3, 0, gc.grantedAbilities().find((g) => g.ability === 'Fire')!.handle]]);
+    // A retransmission of the declared request is the same request.
+    expect(client.submit({ base: 2, nodes })).toBeUndefined();
+    expect(client.pending()).toEqual([1, 2]);
+    client.receive(update({ revision: 1, state: before }));
+    expect(client.events.filter((e) => e.type === 'authority')).toEqual([{ type: 'authority', base: 1 }, { type: 'authority', base: 2 }]);
+  });
+
+  test('by name and not predicted, the request names the first grant whose checks pass on the client state, changing nothing', () => {
+    const { gc, group, client, abilityEvents } = grantSetup();
+    gc.applyEffect('Kit');
+    gc.grantAbility('Held');
+    const [first, second] = gc.grantedAbilities().filter((g) => g.ability === 'Held');
+    gc.tryActivateAbility(first!.handle); // busy: ConflictingActivation
+    const before = JSON.stringify(gc.captureState());
+    const events = [gc.events.length, abilityEvents.length];
+    group.drainCues();
+    client.submit({ base: 1, nodes: [{ sub: 0, parent: null, ability: 'Held' }] });
+    expect(client.request(1)!.nodes[0]!.grant).toBe(second!.handle);
+    expect(JSON.stringify(gc.captureState())).toBe(before);
+    expect([gc.events.length, abilityEvents.length]).toEqual(events);
+    expect(group.drainCues()).toEqual([]);
+  });
+
+  test('a grant removed earlier in the prediction: by handle the dependent is a node, ineligible; by name it is no node', () => {
+    const { gc, client } = grantSetup();
+    gc.applyEffect('Kit');
+    const [held] = gc.grantedAbilities().filter((g) => g.ability === 'Held');
+    // Disarm (the root) removes Kit, and with it the Held grant, before the dependents run.
+    const r = client.submit({ base: 1, seed: '42', nodes: [
+      { sub: 0, parent: null, ability: 'Disarm' },
+      { sub: 1, parent: 0, ability: 'Held', grant: held!.handle }, { sub: 2, parent: 1, ability: 'Fire' },
+      { sub: 3, parent: 0, ability: 'Held' }, { sub: 4, parent: 3, ability: 'Fire' },
+    ] });
+    expect(r).toEqual({ failed: 'Granted', dropped: [3, 4] });
+    expect(client.events.filter((e) => e.type === 'ineligible')).toEqual([{ type: 'ineligible', base: 1, sub: 1 }, { type: 'ineligible', base: 1, sub: 2 }]);
+    expect(client.request(1)!.nodes.map((n) => [n.sub, n.grant === held!.handle])).toEqual([[0, false], [1, true], [2, false]]);
+    expect(client.journalBases()).toEqual([1]);
+  });
+
+  test('a request names a grant by its handle (§8.8.1)', () => {
+    const { gc, client, send } = grantSetup();
+    gc.applyEffect('Kit');
+    gc.grantAbility('Held');
+    const [first, second] = gc.grantedAbilities().filter((g) => g.ability === 'Held');
+    send(1, 'Held', second!.handle);
+    expect(gc.isAbilityActive(second!.handle)).toBe(true);
+    expect(gc.isAbilityActive(first!.handle)).toBe(false);
+    // A handle that is not a grant of the named ability makes the node ineligible.
+    send(2, 'Fire', first!.handle);
+    expect(client.events.filter((e) => e.type === 'ineligible')).toEqual([{ type: 'ineligible', base: 2, sub: 0 }]);
+  });
+});
+
+test('a predicted dependent with no grant adds no node and no event; the root goes and its outcome is by position', () => {
+  const group = new ControllerGroup({ monotonicClock: 'host' });
+  const gc = new GameplayController({ group, attributes: [{ Name: 'Mana', BaseValue: 100 }], resolveEffect: (n) => effects[n], resolveAbility: (n) => abilities[n] });
+  gc.grantAbility('Fire');
+  gc.grantAbility('Bolt');
+  const client = new PredictionClient(gc, { epoch: 1, owner: 'p' });
+  const before = gc.captureState();
+  expect(client.submit({ base: 1, seed: '42', nodes: [{ sub: 0, parent: null, ability: 'Fire' }, { sub: 1, parent: 0, ability: 'Nothing' }, { sub: 2, parent: 0, ability: 'Bolt' }] }))
+    .toEqual({ failed: 'Granted', dropped: [1] });
+  expect(client.events).toEqual([{ type: 'predict', base: 1 }, { type: 'send', base: 1 }]);
+  expect(client.request(1)!.nodes.map((n) => n.sub)).toEqual([0, 2]);
+  expect(JSON.stringify(client.request(1))).not.toMatch(/"grant":0/);
+  expect(client.journalBases()).toEqual([1]);
+  client.step(16, 16);
+  expect(client.receive({ epoch: 1, owner: 'p', revision: 1, checkpointFrame: 1, resolvedThrough: 1, outcomes: [{ base: 1, accepted: [true, true] }], includedBases: [], completeHistory: true, state: before }))
+    .toEqual({ status: 'applied' });
+});

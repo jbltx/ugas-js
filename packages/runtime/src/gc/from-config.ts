@@ -1,5 +1,5 @@
 // A Gameplay Controller created from a `gameplay_controller` configuration (§4.3, §4.6, §6.2).
-import { rethrown, UgasError } from '../errors.ts';
+import { errorCode, isDataErrorCode, rethrown, UgasError } from '../errors.ts';
 import { gameCurves, type Entity, type Game } from '../game.ts';
 import type { AttributeDefinition } from './attributes.ts';
 import { GameplayController, type ControllerOptions } from './controller.ts';
@@ -44,7 +44,9 @@ const isObj = (v: unknown): v is Entity => typeof v === 'object' && v !== null &
  *    grant; the game's `gameplay_ability` entities are looked up by `AbilityClass`. An ability this
  *    runtime refuses (an extension task type, §10.7; a cost or cooldown of the wrong kind, §8.3; an
  *    `AbilityClass` the game does not define) does not stop the initialisation: the controller
- *    is created without it and lists it in `refusedGrants()` (§4.3).
+ *    is created without it and lists it in `refusedGrants()` (§4.3);
+ * 5. the `GrantedAbilities` of each game effect that grants are read: an entry whose ability the
+ *    runtime refuses is listed in `refusedGrants()` once, with its `effect` (§9.8 rule 7).
  * Throws on anything it cannot resolve, naming the configuration.
  */
 export function controllerFromConfig(game: Game, controllerName: string, options: ControllerFromConfigOptions = {}): GameplayController {
@@ -143,6 +145,19 @@ export function controllerFromConfig(game: Game, controllerName: string, options
       }
     });
   }
+
+  // §9.8 rule 7: an effect entry whose ability the runtime refuses is reported once, at load, and
+  // left out of every application. Each game effect that grants is read now; one this runtime
+  // cannot read is refused when it is applied, as before.
+  if (!options.effects)
+    for (const [name, raw] of Object.entries(effects)) {
+      if ((raw as { GrantedAbilities?: unknown }).GrantedAbilities === undefined) continue;
+      try {
+        gc.checkEffectGrants(name);
+      } catch (e) {
+        if (!isDataErrorCode(errorCode(e))) throw e;
+      }
+    }
 
   if (options.startupEffects ?? true) {
     const startup: unknown = config.StartupEffects ?? [];

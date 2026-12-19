@@ -1379,3 +1379,119 @@ describe('a MaxInstances lowered since the save (§14.4)', () => {
     expect(fresh.applyEffect('Buff').outcome).toBe('applied');
   });
 });
+
+describe('grants held by effect instances (§9.8, §14.2, §14.3 GrantHandles, §14.4 steps 2 and 3)', () => {
+  const grantEffects = [
+    { Name: 'Kit', DurationPolicy: 'Infinite', GrantedAbilities: [{ AbilityClass: 'Zap' }, { AbilityClass: 'Wait', Level: 2, InputID: 'Use' }] },
+    { Name: 'Stance', DurationPolicy: 'HasDuration', Duration: 2, ExecutionPolicy: 'RunInSequence', GrantedAbilities: [{ AbilityClass: 'Zap' }] },
+    { Name: 'Odd', DurationPolicy: 'Infinite', GrantedAbilities: [{ AbilityClass: 'Nope' }, { AbilityClass: 'Zap' }] },
+    { Name: 'HoldKit', DurationPolicy: 'Infinite', GrantedAbilities: [{ AbilityClass: 'Zap' }] },
+  ];
+  const build = (extraEffects: unknown[] = []) => new GameplayController({
+    effects: [...effects, ...grantEffects, ...extraEffects], abilities, ownedTags: ['State.Alive'],
+    attributes: [{ Name: 'Power', BaseValue: 10 }, { Name: 'Health', BaseValue: 50, Clamping: { Min: 0, Max: 100 } }],
+  });
+  const scene = () => {
+    const gc = build();
+    gc.grantAbility('Zap'); // 1
+    gc.applyEffect('Kit'); // grants 2, 3
+    gc.applyEffect('Stance'); // grant 4
+    gc.applyEffect('Stance'); // waits
+    gc.grantAbility('Wait'); // 5
+    return gc;
+  };
+
+  test('GrantedAbilities holds the grants no instance holds; a running record its GrantHandles; a waiting one none', () => {
+    const s = save(scene());
+    expect(s.GrantedAbilities).toEqual([{ AbilityClass: 'Zap', Level: 1, Handle: '1' }, { AbilityClass: 'Wait', Level: 1, Handle: '5' }]);
+    expect(s.ActiveEffects.map((r) => [r.EffectClass, r.GrantHandles])).toEqual([['Kit', ['2', '3']], ['Stance', ['4']], ['Stance', undefined]]);
+    expect(s.LastGrantHandle).toBe('5');
+  });
+  test('a restore gives each grant its handle, its holder and grant order back; the sequence goes on above LastGrantHandle', () => {
+    const gc = scene();
+    const s = save(gc);
+    const fresh = build();
+    load(fresh, s);
+    expect(fresh.grantedAbilities()).toEqual(gc.grantedAbilities());
+    expect(fresh.grantedAbilities().map((g) => [g.handle, g.ability, g.sourceEffect?.effect])).toEqual([
+      [1, 'Zap', undefined], [2, 'Zap', 'Kit'], [3, 'Wait', 'Kit'], [4, 'Zap', 'Stance'], [5, 'Wait', undefined],
+    ]);
+    expect(fresh.removeAbility(2)).toBe(false);
+    // The hand-over grants above every saved handle, as the original does.
+    for (const x of [gc, fresh]) x.advance(2);
+    expect(fresh.grantedAbilities()).toEqual(gc.grantedAbilities());
+    expect(fresh.grantedAbilities().map((g) => g.handle)).toEqual([1, 2, 3, 5, 6]);
+    expect(fresh.grantAbility('Zap')).toBe(7);
+    gc.grantAbility('Zap');
+    expect(save(fresh)).toEqual(save(gc));
+  });
+  test('a refused entry is skipped in GrantHandles and in the count', () => {
+    const gc = build();
+    gc.applyEffect('Odd');
+    const s = save(gc);
+    expect(record(s, 'Odd').GrantHandles).toEqual(['1']);
+    const fresh = build();
+    load(fresh, s);
+    expect(fresh.grantedAbilities().map((g) => [g.handle, g.ability, g.sourceEffect?.effect])).toEqual([[1, 'Zap', 'Odd']]);
+  });
+  test('as if cancelled: cancelling an attempt removes no grant, so the grants of a running instance stay (restored inactive)', () => {
+    const gc = build([{ Name: 'WaitKit', DurationPolicy: 'Infinite', GrantedAbilities: [{ AbilityClass: 'Wait' }] }]);
+    gc.applyEffect('WaitKit'); // grant 1
+    expect(gc.tryActivateAbility(1).activated).toBe(true);
+    const s = save(gc);
+    expect(record(s, 'WaitKit').GrantHandles).toEqual(['1']);
+    expect(s.GrantedAbilities).toEqual([]);
+    const fresh = build([{ Name: 'WaitKit', DurationPolicy: 'Infinite', GrantedAbilities: [{ AbilityClass: 'Wait' }] }]);
+    load(fresh, s);
+    expect(fresh.grantedAbilities()).toEqual([{ handle: 1, ability: 'Wait', level: 1, active: false, sourceEffect: { handle: 1, effect: 'WaitKit' } }]);
+    expect(gc.isAbilityActive(1)).toBe(true);
+  });
+  test('an instance left out by the as-if-cancelled capture is left out with its grants', () => {
+    const extra = [{ Name: 'Temp', DurationPolicy: 'Infinite', GrantedAbilities: [{ AbilityClass: 'Zap' }] }];
+    const gc = new GameplayController({
+      effects: [...effects, ...grantEffects, ...extra], ownedTags: ['State.Alive'],
+      abilities: [...abilities, { Name: 'Keep', Tasks: [task('WaitGameplayEvent', { EventTag: 'Event.Go' }), task('RemoveEffectFromOwner', { EffectClass: 'Temp' })] }],
+      attributes: [{ Name: 'Power', BaseValue: 10 }, { Name: 'Health', BaseValue: 50, Clamping: { Min: 0, Max: 100 } }],
+    });
+    gc.applyEffect('Temp'); // grant 1
+    const keep = gc.grantAbility('Keep')!; // 2
+    gc.tryActivateAbility(keep);
+    const s = save(gc);
+    expect(s.ActiveEffects).toEqual([]);
+    expect(s.GrantedAbilities.map((g) => g.Handle)).toEqual(['2']);
+    expect(s.LastGrantHandle).toBe('2');
+    expect(gc.grantedAbilities().map((g) => g.handle)).toEqual([1, 2]); // the live controller goes on unchanged
+  });
+
+  const refusedLoad = (mutate: (s: GCSnapshot) => void, code: string) => {
+    const s = save(scene());
+    mutate(s);
+    const target = build();
+    target.grantAbility('Wait');
+    const before = JSON.stringify(target.captureState());
+    expect(() => load(target, s)).toThrow(expect.objectContaining({ code }));
+    expect(JSON.stringify(target.captureState())).toBe(before);
+  };
+  test('a count that differs from the grants the effect makes here is content-mismatch; absent counts as none', () => {
+    refusedLoad((s) => { record(s, 'Kit').GrantHandles = ['2']; }, 'content-mismatch');
+    refusedLoad((s) => { record(s, 'Kit').GrantHandles = ['2', '3', '6']; s.LastGrantHandle = '6'; }, 'content-mismatch');
+    refusedLoad((s) => { delete record(s, 'Kit').GrantHandles; }, 'content-mismatch');
+  });
+  test('grant handles used twice, LastGrantHandle below one, GrantHandles on a waiting record or empty are malformed', () => {
+    refusedLoad((s) => { record(s, 'Kit').GrantHandles = ['2', '2']; }, 'malformed');
+    refusedLoad((s) => { record(s, 'Kit').GrantHandles = ['1', '3']; }, 'malformed'); // 1 is a GrantedAbilities handle
+    refusedLoad((s) => { record(s, 'Kit').GrantHandles = ['2', '9']; }, 'malformed'); // above LastGrantHandle 5
+    refusedLoad((s) => { s.ActiveEffects[2]!.GrantHandles = ['7']; s.LastGrantHandle = '7'; }, 'malformed');
+    refusedLoad((s) => { record(s, 'Kit').GrantHandles = []; }, 'malformed');
+  });
+  test('without LastGrantHandle the sequence goes on above the greatest grant handle, a held one included', () => {
+    const gc = build();
+    gc.grantAbility('Zap');
+    gc.applyEffect('Kit');
+    const s = save(gc);
+    delete s.LastGrantHandle;
+    const fresh = build();
+    load(fresh, s);
+    expect(fresh.grantAbility('Zap')).toBe(4);
+  });
+});

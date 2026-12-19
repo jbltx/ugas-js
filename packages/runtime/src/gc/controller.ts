@@ -8,9 +8,10 @@ import { DeterministicRng } from './rng.ts';
 import type { ControllerCheckpoint, EffectInstanceState, RestoreOptions } from './checkpoint.ts';
 import {
   AbilitySystem, normalizeAbility,
-  type AbilityDefinition, type AbilityHandle, type ActivationResult, type GrantedAbility, type GrantOptions,
+  type AbilityDefinition, type AbilityHandle, type ActivationCheck, type ActivationResult, type GrantedAbility, type GrantOptions,
   type AsyncActivationRequest, type AsyncValidationOptions, type AttemptEvent, type AttemptStatus, type RefusedGrant,
 } from './abilities.ts';
+import type { EffectAbilityGrant } from './effects.ts';
 
 /**
  * Time resolution (§9.3 rule 7). Two due times are the same instant when they differ by at most
@@ -443,7 +444,12 @@ interface Instance {
   modifiers: readonly BoundModifier[];
   /** Its effect stream (§9.5 rule 3), when it holds one. */
   stream?: DeterministicRng;
+  /** The handles of the grants it holds (§9.8), in declaration order; empty unless it runs. */
+  grants: AbilityHandle[];
 }
+
+/** One `GrantedAbilities` entry the runtime grants on this controller (§9.8 rule 7: refused ones are left out). */
+export interface PlannedGrant { def: AbilityDefinition; entry: EffectAbilityGrant }
 
 /**
  * One Gameplay Controller, headless and deterministic.
@@ -471,6 +477,10 @@ export class GameplayController {
   /** Abilities given to the constructor that cannot be read: refused when granted (§4.3). */
   private readonly unreadableAbilities = new Map<string, { code: DataErrorCode; reason: string }>();
   private readonly refused: RefusedGrant[] = [];
+  /** Per effect definition, the entries of its `GrantedAbilities` this controller grants (§9.8 rule 7). */
+  private readonly grantPlans = new WeakMap<EffectDefinition, { plan: PlannedGrant[]; refused: RefusedGrant[] }>();
+  /** The effect definitions whose refused entries `refusedGrants()` already lists: each is reported once. */
+  private readonly reportedPlans = new WeakSet<EffectDefinition>();
   private readonly resolveAbility?: (name: string) => unknown;
   private readonly abilities: AbilitySystem;
   /**
@@ -662,6 +672,7 @@ export class GameplayController {
         ...(m.last !== undefined && { last: m.last }),
       })),
       ...(i.stream && { stream: i.stream.save() }),
+      ...(i.grants.length > 0 && { grants: [...i.grants] }),
     });
     // A deep copy, shared with nothing the controller keeps; the data is JSON throughout.
     return JSON.parse(JSON.stringify({
@@ -717,9 +728,21 @@ export class GameplayController {
         source: typeof e.source === 'number' ? member(e.source) : null,
         ...(e.ability !== undefined && { ability: e.ability }),
         ...(e.duration !== undefined && { duration: e.duration }), ...(e.expireAt !== undefined && { expireAt: e.expireAt }),
+        // A checkpoint written before grants were held restores none held.
+        grants: e.state === 'active' ? [...e.grants ?? []] : [],
       };
     });
     const grants = new Map(cp.abilities.grants.map((g) => [g.handle, ability(g.ability)]));
+    const holders = new Map<number, { handle: number; effect: string }>();
+    restored.forEach((inst, i) => {
+      // §9.8: a waiting instance holds no grant.
+      if (cp.effects[i]!.state === 'queued' && cp.effects[i]!.grants?.length) fail(`queued effect ${JSON.stringify(inst.def.name)} (handle ${inst.handle}) holds grants`);
+      for (const h of inst.grants) {
+        if (!grants.has(h)) fail(`effect ${JSON.stringify(inst.def.name)} (handle ${inst.handle}) holds unknown grant ${h}`);
+        if (holders.has(h)) fail(`grant ${h} is held twice`);
+        holders.set(h, { handle: inst.handle, effect: inst.def.name });
+      }
+    });
     for (const a of cp.abilities.active) {
       if (!grants.has(a.grant)) fail(`attempt ${a.id} names unknown grant ${a.grant}`);
       if (a.target !== undefined) member(a.target);
@@ -754,7 +777,7 @@ export class GameplayController {
       this.active.push(inst);
       for (const t of def.grantedTags) this.tags.add(t);
     }
-    this.abilities.restoreState(cp.abilities, { ability: (a) => ability(a), member }, shift, options.keepOrder ?? false);
+    this.abilities.restoreState(cp.abilities, { ability: (a) => ability(a), member, holder: (h) => holders.get(h) }, shift, options.keepOrder ?? false);
   }
 
   // -------------------------------------------------------------- effects
@@ -826,11 +849,13 @@ export class GameplayController {
     if (def.maxInstances !== undefined && running.length + queue.length >= def.maxInstances)
       return this.reject(def, now);
 
-    const inst: Instance = { handle: def.name.startsWith('<') ? this.nextGenerated-- : this.nextHandle++, def, state: 'queued', start: now, order: -1, level, source: instigator, ticks: 0, duration, modifiers };
+    const inst: Instance = { handle: def.name.startsWith('<') ? this.nextGenerated-- : this.nextHandle++, def, state: 'queued', start: now, order: -1, level, source: instigator, ticks: 0, duration, modifiers, grants: [] };
     if (options.stream) inst.stream = options.stream;
     if (options.sourceAbility !== undefined) inst.ability = options.sourceAbility;
     this.instances.set(inst.handle, inst);
-    if (def.executionPolicy === 'RunInSequence' && running.length) {
+    // An instance whose removal has begun is not running (§9.8 rule 6): an application made then
+    // goes behind the instances already waiting, and runs at once only when none waits.
+    if (def.executionPolicy === 'RunInSequence' && (running.length || queue.length)) {
       queue.push(inst);
       this.attributes.hold(inst.handle, this.currentValueModifiers(inst));
       this.emit('queued', def.name, now, inst.handle);
@@ -969,6 +994,82 @@ export class GameplayController {
     }
   }
 
+  /**
+   * `RemoveAbility` (§4.5): removes a grant, cancelling its active attempts and retiring its pending
+   * ones first (§8.6 case 5, §8.8.1). Returns false and changes nothing for a handle the controller
+   * does not hold, or for a grant an effect instance holds: remove the instance instead (§9.8 rule 5).
+   */
+  removeAbility(handle: AbilityHandle): boolean {
+    return this.group.operate(() => this.abilities.remove(handle));
+  }
+
+  /**
+   * `TryActivateAbilityByName` (§4.5, §8.3) at the current time: the controller's grants of the
+   * ability, in grant order, stopping at the first that activates. With no grant of it, the
+   * Granted check fails once. When grants exist and none activates, the result is the last attempt's.
+   */
+  /**
+   * The §8.3 checks of one grant now, without activating: the first that fails, or undefined when
+   * all pass. Nothing is committed, logged or cued.
+   */
+  checkAbilityActivation(handle: AbilityHandle, target?: GameplayController): ActivationCheck | undefined {
+    return this.abilities.checkOnly(handle, target);
+  }
+
+  tryActivateAbilityByName(ability: string, target?: GameplayController): ActivationResult {
+    return this.group.operate(() => this.abilities.tryActivateByName(ability, target));
+  }
+
+  /**
+   * @internal The entries of an effect's `GrantedAbilities` this controller grants, in declaration
+   * order, with the ability each names (§9.8 rule 7: an entry whose ability the runtime refuses is
+   * left out). Computed once per definition. `report`: list the refused entries in
+   * `refusedGrants()`, once per definition.
+   */
+  effectGrants(def: EffectDefinition, report = false): readonly PlannedGrant[] {
+    let known = this.grantPlans.get(def);
+    if (!known) {
+      known = { plan: [], refused: [] };
+      for (const entry of def.grantedAbilities ?? []) {
+        try {
+          const ability = this.abilityDefinition(entry.ability);
+          this.abilities.checkGrant(ability, { level: entry.level });
+          known.plan.push({ def: ability, entry });
+        } catch (e) {
+          const code = errorCode(e);
+          if (!isDataErrorCode(code)) throw e;
+          known.refused.push({ ability: entry.ability, code, reason: (e as Error).message, effect: def.name });
+        }
+      }
+      this.grantPlans.set(def, known);
+    }
+    if (report && !this.reportedPlans.has(def)) {
+      this.reportedPlans.add(def);
+      this.refused.push(...known.refused);
+    }
+    return known.plan;
+  }
+
+  /**
+   * Reads the `GrantedAbilities` of an effect now and lists its refused entries in
+   * `refusedGrants()` (§9.8 rule 7), as a load does for each effect of the game that grants.
+   * An application reports nothing again. Throws as `applyEffect` does for an effect it cannot read.
+   */
+  checkEffectGrants(effect: string | EffectDefinition): RefusedGrant[] {
+    const def = this.definition(effect);
+    this.effectGrants(def, true);
+    return this.grantPlans.get(def)!.refused.map((r) => ({ ...r }));
+  }
+
+  /** §9.8 rule 1: a starting instance makes one grant per granted entry, in declaration order, and holds them. */
+  private makeGrants(inst: Instance): void {
+    // §13.7: only the authority makes grants; a predicted application makes none.
+    if (!inst.def.grantedAbilities || this.speculation) return;
+    const holder = { handle: inst.handle, effect: inst.def.name };
+    inst.grants = this.effectGrants(inst.def, true).map(({ def, entry }) =>
+      this.abilities.grant(def, { level: entry.level, ...(entry.inputId !== undefined && { inputId: entry.inputId }) }, holder));
+  }
+
   /** Every curve of the data set this controller reads that the runtime refused (§9.4.2), in data order. */
   refusedCurves(): RefusedCurve[] {
     return this.curves.refused();
@@ -979,9 +1080,9 @@ export class GameplayController {
     return this.refused.map((r) => ({ ...r }));
   }
 
-  /** Removes a grant, cancelling its active attempts and retiring its pending ones (§8.6 case 5, §8.8.1). */
+  /** The same as `removeAbility`, its earlier name. */
   ungrantAbility(handle: AbilityHandle): boolean {
-    return this.group.operate(() => this.abilities.ungrant(handle));
+    return this.removeAbility(handle);
   }
 
   /**
@@ -1006,12 +1107,15 @@ export class GameplayController {
     return this.abilities.isActive(handle);
   }
 
-  /** Every grant, in grant order. */
+  /** `GetGrantedAbilities` (§4.5): every grant, in grant order (§8.1), with the instance that holds it, if any (§9.8). */
   grantedAbilities(): GrantedAbility[] {
     return this.abilities.list();
   }
 
-  /** Removes several grants at once; their attempts, active or pending, are retired in start order (§8.6, §8.8.1). */
+  /**
+   * Removes several grants at once; their attempts, active or pending, are retired in start order
+   * (§8.6, §8.8.1). A grant an effect instance holds is left as it is (§9.8 rule 5). Returns how many went.
+   */
   ungrantAbilities(handles: readonly AbilityHandle[]): number {
     return this.group.operate(() => this.abilities.ungrantAll(handles));
   }
@@ -1161,6 +1265,7 @@ export class GameplayController {
     if (def.durationPolicy === 'HasDuration') inst.expireAt = now + inst.duration!;
     this.active.push(inst);
     for (const t of def.grantedTags) this.tags.add(t);
+    this.makeGrants(inst);
     this.emit('applied', def.name, now, inst.handle);
     for (const c of def.cues ?? []) if (this.cueCount(c) === 1) this.cue(c, 'Add', def, now, inst.level, inst.source);
     if (def.period?.executeOnApplication) this.execute(inst, now);
@@ -1217,14 +1322,24 @@ export class GameplayController {
   }
 
   private end(inst: Instance, kind: 'expired' | 'removed', at: number): void {
+    // From here the instance is no longer an instance of its effect (§9.8 rule 6): removing it
+    // again returns false, a merge does not find it, and it counts toward no cap.
     inst.state = 'ended';
     this.active = this.active.filter((i) => i !== inst);
+    // §9.8 rule 4: the attempts of its grants are cancelled, in activation order across them, and
+    // its pending ones retired; then its grants go; then its modifiers and tags, events and cues.
+    if (inst.grants.length) {
+      const held = inst.grants;
+      inst.grants = [];
+      this.abilities.ungrantAll(held, true);
+    }
     this.attributes.removeModifiers(inst.handle);
     for (const t of inst.def.grantedTags) this.tags.remove(t);
     this.emit(kind, inst.def.name, at, inst.handle);
     for (const c of inst.def.cues ?? []) if (this.cueCount(c) === 0) this.cue(c, 'Remove', inst.def, at, inst.level, inst.source);
-    // RunInSequence: the next queued application starts the instant this one ends.
-    const next = this.queue(inst.def.name).shift();
+    // RunInSequence: the next queued application starts the instant this one ends, unless an
+    // application made during the removal already runs (§9.8 rule 6: none waited then).
+    const next = this.active.some((i) => i.def.name === inst.def.name) ? undefined : this.queue(inst.def.name).shift();
     if (next) this.start(next, at);
     this.abilities.settleTagWaits();
   }
