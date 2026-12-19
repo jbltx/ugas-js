@@ -1,5 +1,6 @@
 // Comparing observations with core expectations, after the run (conformance/core/README.md,
 // "Tolerance"). Mirrors the spec's scripts/run_core_conformance.py.
+import { checkSnapshot, type AttributeSetLayout } from '../persistence.ts';
 import type { CoreExpectation, CoreObservation, CoreScenario } from './types.ts';
 
 /** The corpus's own tolerance, and the floor of any other. */
@@ -32,16 +33,19 @@ const intEqual = (actual: unknown, expected: number) =>
 export function expectedValue(exp: CoreExpectation): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   const e = exp as unknown as Record<string, unknown>;
-  for (const k of ['current', 'base', 'tags', 'all_tags', 'count', 'outcome', 'sequence', 'affordable', 'active'])
+  for (const k of ['current', 'base', 'tags', 'all_tags', 'count', 'outcome', 'reason', 'sequence', 'affordable', 'active', 'effects'])
     if (e[k] !== undefined) out[k] = e[k];
   return out;
 }
 
 /**
  * The comparison of one expectation with its observation: structured `diffs`, one per differing
- * field, and the `problems` the conformance scoreboard prints. Both are empty on a pass.
+ * field, and the `problems` the conformance scoreboard prints. Both are empty on a pass. `sets` is
+ * the Attribute Sets a snapshot of the scenario holds (driver.ts `snapshotSets`): a `saved` check
+ * compares the document's set names and each set's attribute names with them.
  */
-export function judgeCoreExpectation(exp: CoreExpectation, obs: unknown, tol: Tolerance = DEFAULT): { diffs: Diff[]; problems: string[] } {
+export function judgeCoreExpectation(exp: CoreExpectation, obs: unknown, tol: Tolerance = DEFAULT,
+  sets?: readonly AttributeSetLayout[]): { diffs: Diff[]; problems: string[] } {
   if (!isObj(obs))
     return { diffs: [{ path: '', expected: expectedValue(exp), observed: seen(obs) }],
       problems: [`observation must be an object, got ${JSON.stringify(obs)}`] };
@@ -105,19 +109,101 @@ export function judgeCoreExpectation(exp: CoreExpectation, obs: unknown, tol: To
     case 'scene':
       exact('loaded', exp.loaded, obs.loaded);
       break;
+    case 'saved':
+      judgeSaved(exp, obs.document, tol, diff, problems, sets);
+      break;
+    case 'load':
+      exact('outcome', exp.outcome, obs.outcome);
+      exact('reason', seen(exp.reason), seen(obs.reason));
+      break;
   }
   return { diffs, problems };
 }
 
-/** Differences between one core expectation and its observation; empty means pass. */
-export function compareCoreExpectation(exp: CoreExpectation, obs: unknown, tol: Tolerance = DEFAULT): string[] {
-  return judgeCoreExpectation(exp, obs, tol).problems;
+/**
+ * The fields of an expected record a `saved` check compares (README, "Expectations"); `Handle`,
+ * `ActivationOrder` and `SourceLastValues` are never compared. `QueueIndex` is written flat.
+ */
+const RECORD_FIELDS = ['EffectClass', 'DurationPolicy', 'Level', 'InstigatorGC', 'SourceAbility', 'RemainingDuration',
+  'PeriodicState', 'QueueIndex', 'CapturedAttributes', 'SetByCallerMagnitudes', 'Stream'] as const;
+/** Integer record fields, compared exactly; every other number within the tolerance. */
+const INTEGER_FIELDS = new Set(['Level', 'ExecutionCount', 'QueueIndex']);
+
+function valuesEqual(want: unknown, got: unknown, tol: Tolerance, key: string): boolean {
+  if (isObj(want)) {
+    if (!isObj(got)) return false;
+    const w = Object.keys(want), g = Object.keys(got);
+    return w.length === g.length && w.every((k) => Object.hasOwn(got, k) && valuesEqual(want[k], got[k], tol, k));
+  }
+  if (isNum(want)) return INTEGER_FIELDS.has(key) ? intEqual(got, want) : numbersEqual(got, want, tol);
+  if (Array.isArray(want)) return Array.isArray(got) && got.length === want.length && want.every((w, i) => valuesEqual(w, got[i], tol, key));
+  return got === want;
 }
 
-/** All differences for one core scenario; empty means pass. */
-export function compareCore(scenario: CoreScenario, observations: readonly CoreObservation[], tol: Tolerance = DEFAULT): string[] {
+/** A `saved` check: a well-formed snapshot (§14.4.1 rules that need no game data), then `base` and `effects`. */
+function judgeSaved(exp: Extract<CoreExpectation, { check: 'saved' }>, doc: unknown, tol: Tolerance,
+  diff: (path: string, want: unknown, got: unknown) => void, problems: string[], sets?: readonly AttributeSetLayout[]): void {
+  try {
+    checkSnapshot(doc, 'document');
+  } catch (e) {
+    diff('document', 'a GCSnapshot', doc);
+    problems.push(`document: ${e instanceof Error ? e.message : String(e)}`);
+    return;
+  }
+  if (doc.OwnerActorID !== 'controller') diff('document.OwnerActorID', 'controller', doc.OwnerActorID);
+  if (sets) {
+    const names = doc.AttributeSets.map((x) => x.Name);
+    const want = sets.map((x) => x.name);
+    if (names.length !== want.length || names.some((n, i) => n !== want[i])) diff('document.AttributeSets', want, names);
+    else sets.forEach((x, i) => {
+      const held = doc.AttributeSets[i]!.Attributes.map((a) => a.Name).sort();
+      const wanted = [...x.attributes].sort();
+      if (held.length !== wanted.length || held.some((n, k) => n !== wanted[k])) diff(`document.AttributeSets.${x.name}`, wanted, held);
+    });
+  }
+  if (exp.base) {
+    const bases = new Map(doc.AttributeSets.flatMap((set) => set.Attributes.map((a) => [a.Name, a.BaseValue] as const)));
+    for (const [name, w] of Object.entries(exp.base)) if (!numbersEqual(bases.get(name), w, tol)) diff(`base.${name}`, w, bases.get(name));
+  }
+  if (exp.effects) {
+    const got = doc.ActiveEffects as unknown as Record<string, unknown>[];
+    if (got.length !== exp.effects.length) {
+      diff('effects', exp.effects.map((r) => r.EffectClass), got.map((r) => r.EffectClass));
+      return;
+    }
+    exp.effects.forEach((w, i) => {
+      const g = got[i]!;
+      for (const field of RECORD_FIELDS) {
+        const key = field === 'QueueIndex' ? 'ExecutionPolicyState' : field;
+        const want = field === 'QueueIndex' ? (w.QueueIndex === undefined ? undefined : { QueueIndex: w.QueueIndex }) : w[field];
+        if (want === undefined) {
+          if (Object.hasOwn(g, key)) diff(`effects[${i}].${key}`, null, g[key]);
+        } else if (!valuesEqual(want, g[key], tol, key)) diff(`effects[${i}].${key}`, want, g[key]);
+      }
+    });
+  }
+}
+
+/** Differences between one core expectation and its observation; empty means pass. */
+export function compareCoreExpectation(exp: CoreExpectation, obs: unknown, tol: Tolerance = DEFAULT,
+  sets?: readonly AttributeSetLayout[]): string[] {
+  return judgeCoreExpectation(exp, obs, tol, sets).problems;
+}
+
+/**
+ * All differences for one core scenario; empty means pass. `sets` as for `judgeCoreExpectation`;
+ * an inline world with one controller has its own (one set, `attributes`, with its attributes).
+ */
+export function compareCore(scenario: CoreScenario, observations: readonly CoreObservation[], tol: Tolerance = DEFAULT,
+  sets: readonly AttributeSetLayout[] | undefined = inlineSets(scenario)): string[] {
   if (!Array.isArray(observations) || observations.length !== scenario.expect.length)
     return [`expected ${scenario.expect.length} observations, got ${Array.isArray(observations) ? observations.length : 'none'}`];
   return scenario.expect.flatMap((e, i) =>
-    compareCoreExpectation(e, observations[i], tol).map((p) => `expect[${i}] ${e.check}: ${p}`));
+    compareCoreExpectation(e, observations[i], tol, sets).map((p) => `expect[${i}] ${e.check}: ${p}`));
+}
+
+/** The one Attribute Set of an inline world's snapshot (README, "Saves and restores"), or undefined. */
+function inlineSets(s: CoreScenario): AttributeSetLayout[] | undefined {
+  if (!s.world || s.world.controllers || s.world.scene) return undefined;
+  return [{ name: 'attributes', attributes: (s.world.attributes ?? []).map((a) => (a as { Name: string }).Name) }];
 }

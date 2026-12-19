@@ -278,11 +278,21 @@ describe('levels, curves and scenes', () => {
     expect(r.pass).toBe(true);
   });
 
-  test('a save scenario (series S, §14) is unsupported', () => {
+  test('a save scenario (series S, §14) grades: the saved document is observed', () => {
     const r = gradeScenarioDir(join(tmp, 'none'), byId('S01'));
-    expect(r.status).toBe('unsupported');
-    expect(r.error).toMatchObject({ stage: 'scenario', code: 'not-implemented' });
-    expect(r.error!.message).toMatch(/§14/);
+    expect(r.status).toBe('graded');
+    expect(r.pass).toBe(true);
+    expect(r.checks.length).toBeGreaterThan(0);
+    expect(r.checks.every((c) => c.pass && c.diffs.length === 0)).toBe(true);
+    expect(r.observations![0]).toHaveProperty('document.ActiveEffects');
+  });
+
+  test('a refused load grades with its reason', () => {
+    const r = gradeScenarioDir(join(tmp, 'none'), byId('S20'));
+    expect(r.status).toBe('graded');
+    expect(r.pass).toBe(true);
+    const load = r.checks.find((c) => (c.expected as { outcome?: string }).outcome === 'refused');
+    expect(load?.observed).toMatchObject({ outcome: 'refused', reason: 'unsupported-version' });
   });
 });
 

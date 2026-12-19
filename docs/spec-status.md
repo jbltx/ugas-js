@@ -11,11 +11,9 @@ Nothing the runtime follows is ahead of the pin.
 ## Released and not implemented yet
 
 - Abilities granted by an effect (§8.1, §9.8, §13.7). An effect with `GrantedAbilities` is still refused (`not-implemented`). The released schema no longer has `RemoveOnEffectRemoval`.
-- Persistence (§14): `gc_snapshot`, `world_save`, save, restore and load. It comes with a later change. Series S of the core corpus (38 scenarios) is unsupported, and the grading API reports a save scenario as `unsupported`.
 - `Executions` and `Area` on an effect are still refused. So the controller stream of a GC (§9.5 rule 5, §18.6), activation streams drawn from it when there is no `PredictionKey`, and the effect stream drawn by the applier before the §9.1 tests are not implemented. `PredictionClient` hands each node its activation stream, and an effect's seed is `deriveSeed()` on it.
-- Generated effects take no handle (§9.9, §9.7). The runtime still gives the `OwnedTags`, `StartupTags`, `ActivationOwnedTags` and region `GrantedTags` effects a number from the effect handle sequence, so authored applications get higher numbers than the text gives them. No conformance scenario observes it.
 - An asynchronous activation request names a grant by its handle (§8.8.1). `startAsyncActivation` still names the ability and takes its first current grant.
-- `TryActivateAbilityByName` and `RemoveAbility` (§4.5, §8.1, §8.3), and destroying a GC (§4.5, §8.6). Grant handles already ascend, and `grantedAbilities()` lists grants in grant order. A supplied target that no longer exists (§10) cannot happen yet: the runtime never destroys a GC.
+- `TryActivateAbilityByName` and `RemoveAbility` (§4.5, §8.1, §8.3), and destroying a GC (§4.5, §8.6). Grant handles already ascend, and `grantedAbilities()` lists grants in grant order. A supplied target that no longer exists (§10): the runtime never destroys a GC, and an ability in progress on a GC kept outside the world still targets an instance a world load replaced ([persistence.md](persistence.md#world-save-146)).
 
 ## Followed and released
 
@@ -39,3 +37,6 @@ These were followed on spec `main` before draft.18 to draft.20 shipped them.
 - [jbltx/ugas#205](https://github.com/jbltx/ugas/pull/205), [jbltx/ugas#221](https://github.com/jbltx/ugas/pull/221), [jbltx/ugas#224](https://github.com/jbltx/ugas/pull/224), [jbltx/ugas#225](https://github.com/jbltx/ugas/pull/225) (§9.5, §9.5.1, §13.8.3, §13.8.6): random draws under prediction, derived seeds, and stream positions as plain data on their holders, in checkpoints and installed State.
 - Effect handles (§9.1, §9.9), decided after [jbltx/ugas#230](https://github.com/jbltx/ugas/pull/230) and now in the §9.9 text: every successful application takes the next effect handle, Instant included. A merge takes none and returns the handle it merged into.
 - The startup effects rename (§4.6, §18.2). A controller's startup effects are `StartupEffects`, entries `{EffectClass, Level?}`; the old `ActiveEffects` key is refused. A placement's `StartupEffects` entries are `{EffectClass, Level?}` objects, applied at `Level` (1 when absent). The core format's `configuration.startup_effects` replaces `active_effects`.
+- State persistence (§14): a controller's `GCSnapshot` and a world save, with the six refusals of §14.4.1. A load validates the document against the package's `gc_snapshot.json` or `world_save.json`. Series S passes, and the grading API grades it. See [persistence.md](persistence.md).
+- Player control after a world load (§14.6, §11.9) follows a maintainer decision that is not text yet: each placement in the world with a `PlayerIndex` is the GC that player controls, and the load is a change of GC for every player.
+- Generated effects take no handle (§9.9, §9.7). The `OwnedTags`, `StartupTags`, `ActivationOwnedTags` and region `GrantedTags` effects take handles below zero, one sequence per controller, so authored applications get the numbers the text gives them.

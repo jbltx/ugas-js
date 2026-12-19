@@ -1,5 +1,7 @@
 // The core conformance scenario format of the UGAS spec (conformance/core/README.md, "Scenario format").
 
+import type { SaveRefusalReason } from '../errors.ts';
+
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
 /** One scenario of conformance/core or conformance/engine. */
@@ -26,7 +28,18 @@ export interface CoreScenario {
     comment?: string; source?: string; target?: string; controller?: string;
     move?: string; to?: [number, number, number]; evaluate?: 'regions';
     /** With `apply`: the application's `Level` (§9.9), 1 when absent. */
-    level?: number }[];
+    level?: number;
+    /**
+     * A save of the controller as a §14 snapshot of this name, or a restore of the snapshot of this
+     * name, at the end of the instant (series S).
+     */
+    save?: string; restore?: string;
+    /**
+     * A `GCSnapshot` written in the scenario, loaded into the controller at the end of the instant
+     * (§14.4): accepted, or refused with a reason of §14.4.1 and nothing changed. Needs `id`
+     * (series S).
+     */
+    load?: Json }[];
   duration: number;
   expect: CoreExpectation[];
 }
@@ -49,7 +62,19 @@ export type CoreExpectation =
   | { check: 'activation'; id: string; outcome: ActivationOutcome }
   | { check: 'active'; controller?: string; at: number; ability: string; active: boolean }
   /** Whether the scene was loaded; the corpus only asserts `false`, a refused scene (§18.2). */
-  | { check: 'scene'; loaded: boolean };
+  | { check: 'scene'; loaded: boolean }
+  /**
+   * The snapshot a `save` entry wrote (§14.2, §14.3; series S): `base` compares its Base
+   * Values, `effects` its whole `ActiveEffects` list, record by record (`QueueIndex` written flat).
+   */
+  | { check: 'saved'; save: string; base?: Record<string, number>; effects?: { [key: string]: Json }[] }
+  /** What a `load` entry did (§14.4, §14.4.1; series S): `reason` when refused. */
+  | { check: 'load'; id: string; outcome: LoadOutcome; reason?: LoadRefusalReason };
+
+export type LoadOutcome = 'loaded' | 'refused';
+
+/** The reasons of §14.4.1. */
+export type LoadRefusalReason = SaveRefusalReason;
 
 export type ActivationOutcome = 'activated' | 'rejected';
 
@@ -62,11 +87,15 @@ export interface CoreObservation {
   tags?: Record<string, number>;
   all_tags?: Record<string, number>;
   count?: number;
-  outcome?: Outcome | ActivationOutcome;
+  outcome?: Outcome | ActivationOutcome | LoadOutcome;
+  /** `load`: the §14.4.1 reason of a refusal. */
+  reason?: LoadRefusalReason;
   active?: boolean;
   sequence?: { event: string; at: number }[];
   affordable?: boolean;
   loaded?: boolean;
+  /** `saved`: the `GCSnapshot` the save wrote, as JSON. */
+  document?: Json;
 }
 
 /** What the driver returns for a scenario that uses a part it does not run. */

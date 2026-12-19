@@ -20,6 +20,10 @@ export interface ModifierState {
   magnitude: number | AttributeBasedMagnitude;
   channel?: string;
   from?: number;
+  /** A `Snapshot` magnitude: the backing attribute's value it was captured from (§14.3 `CapturedAttributes`). */
+  captured?: number;
+  /** A live `Source` magnitude whose instigator is gone: the last value it read (§14.3.2 `SourceLastValues`). */
+  last?: number;
 }
 
 /** One active or queued effect instance with its timers. Times are on the controller's clock. */
@@ -41,6 +45,8 @@ export interface EffectInstanceState {
   order: number;
   /** The instigator's id in the group (§9.9); absent or null when the instance has none. */
   source?: number | null;
+  /** `SourceAbility` (§14.3.2): the ability whose Commit or task applied it, when one did. */
+  ability?: string;
   modifiers: ModifierState[];
   /**
    * The instance's effect stream (§9.5 rule 3), where it is now: absent when the instance holds
@@ -88,6 +94,8 @@ export interface ControllerCheckpoint {
   /** Active instances in activation order, then queued ones in queue order. */
   effects: EffectInstanceState[];
   nextEffectHandle: number;
+  /** The next handle of a runtime-generated effect: below zero, outside the controller's sequence. Absent: below every handle held. */
+  nextGeneratedHandle?: number;
   abilities: {
     grants: GrantState[];
     nextHandle: number;

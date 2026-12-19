@@ -49,6 +49,9 @@ test('parseScript rejects bad shapes', () => {
     { steps: [{ advance: -1 }] },
     { steps: [{ advance: 'x' }] },
     { steps: [{ observe: '' }] },
+    { steps: [{ save: '' }] },
+    { steps: [{ load: 'never-saved' }] },
+    { steps: [{ load: 'a' }, { save: 'a' }] },
   ]) {
     expect(() => parseScript(bad), JSON.stringify(bad)).toThrow(Error);
   }
@@ -81,4 +84,24 @@ test('a set step may name a local player; absent, it feeds player 0', async () =
     set: (i, v, p) => void calls.push([i, v, p]), advance: () => {}, snapshot: () => snap,
   });
   expect(calls).toEqual([['Key.D', 1, 2], ['Key.A', 1, undefined]]);
+});
+
+test('save and load steps: a script that saves, walks on and loads back observes the saved state again', async () => {
+  const script = parseScript({ steps: [
+    { set: { 'Key.D': 1 } }, { advance: 0.5 }, { observe: 'a' }, { save: 'here' },
+    { advance: 0.5 }, { observe: 'b' }, { load: 'here' }, { observe: 'c' }, { advance: 0.5 }, { observe: 'd' },
+  ] });
+  const out = await runScript(script, host());
+  expect(player(out.c!).position).toEqual(player(out.a!).position);
+  expect(out.c!.time).toBe(out.a!.time);
+  // Observations keep main's fields across a load; the load itself adds no cue.
+  expect(out.c!.cues).toEqual([]);
+  expect(out.c!.refusedBindings).toEqual(out.a!.refusedBindings);
+  // The host still holds Key.D, but a load is a change of GC (§14.6, §11.9): it stays off until released.
+  expect(player(out.d!).position).toEqual(player(out.a!).position);
+});
+
+test('save and load steps need a host that saves and loads', async () => {
+  const { save: _s, load: _l, ...bare } = host();
+  await expect(runScript(parseScript({ steps: [{ save: 'x' }] }), bare)).rejects.toThrow(/cannot save/);
 });

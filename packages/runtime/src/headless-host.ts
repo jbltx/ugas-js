@@ -4,13 +4,30 @@ import type { World } from './world.ts';
 /**
  * Physics-free host: no gravity, no collisions. Positions follow the move intent directly.
  * advance(seconds) runs ceil(seconds / step) equal sub-steps, so long and short advances agree.
+ * load(data) loads a save into the world in place: the inputs the host holds and its binding remaps
+ * are the host's, not part of a save, and stay; a held input stays off until released. Cues of the replaced world
+ * not drained yet are kept for the next drain; the load itself emits none.
  */
-export function createHeadlessHost(world: World, options?: { step?: number }): PlaytestHost {
+export function createHeadlessHost(initial: World, options?: { step?: number }): PlaytestHost & Required<Pick<PlaytestHost, 'save' | 'load'>> & { readonly world: World } {
   const step = options?.step ?? 1 / 60;
   if (!(step > 0)) throw new Error(`createHeadlessHost: step must be positive, got ${step}`);
+  const world = initial;
+  let earlier: ReturnType<World['drainCues']> = [];
   return {
+    get world() {
+      return world;
+    },
     set(input, value, player) {
       world.setRawInput(input, value, player);
+    },
+    save() {
+      return world.save();
+    },
+    load(data) {
+      // Loaded in place: the world keeps its remaps and raw input (an input held across the load
+      // stays off until released, §11.9).
+      earlier.push(...world.drainCues());
+      world.load(data);
     },
     advance(seconds) {
       if (!(seconds >= 0)) throw new Error(`advance: seconds must be a non-negative number, got ${seconds}`);
@@ -31,7 +48,9 @@ export function createHeadlessHost(world: World, options?: { step?: number }): P
       return world.getSnapshot();
     },
     drainCues() {
-      return world.drainCues();
+      const out = [...earlier, ...world.drainCues()];
+      earlier = [];
+      return out;
     },
   };
 }

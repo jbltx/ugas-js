@@ -4,7 +4,7 @@ import type { CueSnapshot, Snapshot } from './snapshot.ts';
  * A `set` step feeds local player `player` (§11.9), 0 when absent. A value of 2 or 3 numbers sets a
  * vector Device Input in one call (§11.10 "Vector inputs").
  */
-export type PlaytestStep = { set: Record<string, number | number[]>; player?: number } | { advance: number } | { observe: string };
+export type PlaytestStep = { set: Record<string, number | number[]>; player?: number } | { advance: number } | { observe: string } | { save: string } | { load: string };
 export interface PlaytestScript {
   steps: PlaytestStep[];
 }
@@ -14,6 +14,10 @@ export interface PlaytestHost {
   snapshot(): Snapshot;
   /** The cues since the last call, if the host has them (§12); an observation then lists the cues since the previous one. */
   drainCues?(): CueSnapshot[];
+  /** The state as plain JSON (§14), for a `save` step. */
+  save?(): unknown;
+  /** Replaces the state with a save, for a `load` step. */
+  load?(data: unknown): void;
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -22,12 +26,13 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 export function parseScript(json: unknown): PlaytestScript {
   if (!isObject(json) || !Array.isArray(json.steps)) throw new Error('Playtest script must be an object with a "steps" array');
   const labels = new Set<string>();
+  const saves = new Set<string>();
   const steps = json.steps.map((step: unknown, i: number): PlaytestStep => {
     const at = `steps[${i}]`;
     const keys = isObject(step) ? Object.keys(step) : [];
     const setWithPlayer = keys.length === 2 && keys.includes('set') && keys.includes('player');
     if (!isObject(step) || (keys.length !== 1 && !setWithPlayer)) {
-      throw new Error(`${at}: must be an object with exactly one of "set", "advance", "observe" (a "set" may add "player")`);
+      throw new Error(`${at}: must be an object with exactly one of "set", "advance", "observe", "save", "load" (a "set" may add "player")`);
     }
     if ('set' in step) {
       if (!isObject(step.set)) throw new Error(`${at}.set: must be an object of input name -> number or vector`);
@@ -55,17 +60,37 @@ export function parseScript(json: unknown): PlaytestScript {
       labels.add(label);
       return { observe: label };
     }
+    if ('save' in step || 'load' in step) {
+      const kind = 'save' in step ? 'save' : 'load';
+      const label = step[kind];
+      if (typeof label !== 'string' || label === '') throw new Error(`${at}.${kind}: must be a non-empty string`);
+      if (kind === 'save') saves.add(label);
+      else if (!saves.has(label)) throw new Error(`${at}.load: no earlier save step labelled "${label}"`);
+      return kind === 'save' ? { save: label } : { load: label };
+    }
     throw new Error(`${at}: unknown step "${Object.keys(step)[0]}"`);
   });
   return { steps };
 }
 
-/** Runs the steps in order and returns label -> snapshot. */
+/**
+ * Runs the steps in order and returns label -> snapshot. A `save` step keeps the host's save in
+ * memory under its label, as the JSON text would give it back; a `load` step loads the latest save
+ * of its label (a later save of a label replaces it).
+ */
 export async function runScript(script: PlaytestScript, host: PlaytestHost): Promise<Record<string, Snapshot>> {
   const out: Record<string, Snapshot> = {};
   host.drainCues?.();
+  const saves = new Map<string, unknown>();
   for (const step of script.steps) {
-    if ('set' in step) {
+    if ('save' in step) {
+      if (!host.save) throw new Error('This host cannot save');
+      saves.set(step.save, JSON.parse(JSON.stringify(host.save())));
+    } else if ('load' in step) {
+      if (!host.load) throw new Error('This host cannot load');
+      if (!saves.has(step.load)) throw new Error(`No save labelled "${step.load}"`);
+      host.load(saves.get(step.load));
+    } else if ('set' in step) {
       for (const [k, v] of Object.entries(step.set)) {
         if (step.player === undefined) host.set(k, v);
         else host.set(k, v, step.player);

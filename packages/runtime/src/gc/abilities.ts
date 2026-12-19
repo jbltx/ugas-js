@@ -487,7 +487,7 @@ export class AbilitySystem {
     const cooldown = def.cooldown === undefined ? undefined : this.cooldownDefinition(def);
     const cost = def.cost === undefined ? undefined : gc.effectDefinition(def.cost);
     // Cost and Cooldown are applied at the level of the grant (§9.9).
-    const level = { level: grant.level };
+    const level = { level: grant.level, sourceAbility: def.name };
     if (cost && !gc.wouldAccept(cost, level)) return null;
     if (cooldown && !gc.wouldAccept(cooldown, level)) return null;
     if (cost) gc.applyEffect(cost, level);
@@ -844,7 +844,7 @@ export class AbilitySystem {
     const level = a.grant.level;
     switch (task.type) {
       case 'Presentation': return; // completes at once (§10.7, presentation class)
-      case 'ApplyEffectToOwner': gc.applyEffect(task.effect, { level }); return; // a rejection does not stop the sequence
+      case 'ApplyEffectToOwner': gc.applyEffect(task.effect, { level, sourceAbility: a.grant.def.name }); return; // a rejection does not stop the sequence
       case 'RemoveEffectFromOwner': gc.removeEffectsNamed(task.effect); return;
       case 'ApplyEffectToTarget': {
         // Range: the task's MaxRange, else the ability's; 0 is unbounded (§10.8).
@@ -862,7 +862,7 @@ export class AbilitySystem {
           target = nearest(gc, at, 1, task.filter)[0];
           if (!target || !inRange(target)) return;
         }
-        gc.applyToOther(target, gc.effectDefinition(task.effect), level, a.id);
+        gc.applyToOther(target, gc.effectDefinition(task.effect), level, a.id, a.grant.def.name);
         return;
       }
       case 'ApplyEffectToActorsInRadius': {
@@ -871,7 +871,7 @@ export class AbilitySystem {
         if (!at) return;
         const def = gc.effectDefinition(task.effect);
         for (const t of overlapSphere(gc, at, task.radius, { ...task.filter, maxResults: task.maxTargets }))
-          gc.applyToOther(t, def, level, a.id);
+          gc.applyToOther(t, def, level, a.id, a.grant.def.name);
         return;
       }
       default:
@@ -892,7 +892,7 @@ export class AbilitySystem {
         if (t.type === 'RemoveEffectFromOwner') this.owner.removeEffectsNamed(t.effect);
       }
     }
-    if (a.ownedTags !== null) this.owner.removeEffect(a.ownedTags);
+    if (a.ownedTags !== null) this.owner.removeAnyEffect(a.ownedTags);
     a.ownedTags = null;
     this.owner.group.observer?.ability(this.owner, { event: cancelled ? 'cancelled' : 'ended', ability: a.grant.def.name, at: this.owner.time });
     if (a.request) {

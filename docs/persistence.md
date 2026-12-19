@@ -1,0 +1,136 @@
+# Persistence
+
+Saving and loading gameplay state (spec §14). A save is plain JSON. Load it into a world created from the same game data and continue: the later events are those of the run that never saved. The exceptions are listed under [Not saved](#not-saved).
+
+## API
+
+```ts
+import { createWorld, captureController, restoreController, InvalidSavedStateError } from '@ugas/runtime';
+
+const text = JSON.stringify(world.save());               // or world.save({ captureTimestamp })
+const fresh = createWorld(world.game, world.sceneName);
+fresh.load(JSON.parse(text));
+```
+
+- `world.save({ captureTimestamp? })` returns a `WorldSave` (§14.6). `captureTimestamp` is the host's clock reading; it is written only when given. The runtime reads no clock of its own.
+- `world.load(data)` replaces the world's state. The clock is set to the save's `Time`. A load evaluates no region and emits no event and no cue. A host that shows looping cues reads `world.activeCues()` after the load (§12.4).
+- `captureController(gc, { ownerActorId, attributeSets, captureTimestamp?, actorId?, regions? })` returns one controller's `GCSnapshot` (§14.2). `actorId` gives the identity of another controller, for `InstigatorGC`.
+- `restoreController(gc, snapshot, { ownerActorId, attributeSets, actor?, regions? })` restores it at the controller's current time. The restored instances rank after every instance already active in the group, in record order (§14.3.5). `attributeSetsOf(game, controller)` gives the `attributeSets` of a configuration.
+- Playtests: the `save` and `load` steps, and `ugas-play --save` / `--load` ([playtest.md](playtest.md)).
+
+### Capture
+
+- A capture closes the instant first: events due at the current time are processed (§14.2).
+- A capture while an operation is open throws `capture-refused` and changes nothing. That is inside a callback during an application, an execution, a removal or an expiry, inside a wait's continuation, or between a `RunInSequence` instance's end and its successor's start. Capture between calls.
+- An active ability is saved as if cancelled at the capture (§14.2). The save has no attempt, no `ActivationOwnedTags` effect, and no instance of an effect that a later `RemoveEffectFromOwner` task names. The live world is not changed and nothing is emitted. A world save applies it to the whole world at once: every derived copy (`CurrentValue`, `SourceLastValues`) is of that state, also one read from another controller. A lone `captureController` applies it to its own controller only; when this leaves out an instance with modifiers, that snapshot has no `CurrentValue` copies.
+- A capture throws `capture-unsupported` for state a save cannot name: an effect or ability given as an inline definition.
+- A capture throws `instigator-without-identity` when a record's instigator exists and has no identity (§14.3.2): another controller that `actorId` does not name. In a world, that is a controller of the group that is not a world instance. It changes nothing.
+
+### Refusals
+
+A load checks the whole document before it changes anything. A refused load throws an `InvalidSavedStateError` and leaves the world or controller as it was. Its `reason` (also its `code`) is one of the six of §14.4.1, checked in this order:
+
+| Reason | When |
+| --- | --- |
+| `unsupported-version` | `Version` is not 1. |
+| `malformed` | The document does not validate against the package's `gc_snapshot.json` or `world_save.json`, or breaks a rule of the form: a missing or mistyped field, a handle that is not a positive integer or is used twice, `QueueIndex` values that are not `0 .. n−1`, a waiting record with period progress or an `ActivationOrder`, `ActivationOrder` values that repeat or do not ascend along the running records, a `Regions` handle no record has, a `LastEffectHandle` below a `Handle`, a `LastGrantHandle` below a grant handle, a running record listed after a waiting one (a load does not reorder them), `ActivationOrder` on some running records but not all, a field the schema does not list, a grant handle used twice, a grant without `Handle`, an empty `GrantHandles`, a `GrantHandles` on a waiting record, a `Stream` whose `State` or `Increment` is not a canonical decimal or is above 2^64−1, an even `Increment`, a waiting record whose `Stream.Draws` is not 0. In a world save also: a running record without `ActivationOrder`, an `ActivationOrder` or `InstanceId` used twice, an `OwnerActorID` that is not its `InstanceId`. |
+| `unknown-reference` | A name the data does not have: scene, instance, region, attribute set, attribute, effect, ability (also `SourceAbility`), an `OwnerActorID` that is not the target, a world save entry with no `Controller` that is no placement of the scene, or a `Stream` profile other than `ugas-pcg32-v1`. |
+| `content-mismatch` | A record that disagrees with its definition: `DurationPolicy`, `Period`, `ExecutionPolicy`, two records of one `RunInMerge` effect, a missing captured value or `SourceLastValues` entry, an unreadable curve, an attribute with no Base Value, a `GrantHandles` on a running record (the runtime refuses an effect's `GrantedAbilities`, so an instance holds no grant). |
+| `dependency-cycle` | The restored live magnitudes and attribute bounds form a cycle (§9.4.2), followed through every controller they reach. |
+| `value-mismatch` | A recomputed Current Value differs from the save's `CurrentValue` copy by more than 1e-12 (relative, or absolute near zero). |
+
+## World save (§14.6)
+
+`ugas-play games/arena - --save save.json` with `{"steps":[{"set":{"Key.S":1}},{"advance":1.6},{"set":{"Key.S":0}},{"advance":0.4}]}` writes this (attribute lists shortened):
+
+```jsonc
+{
+  "Version": 1,
+  "Scene": "Arena",
+  "Time": 1.9999999999999978,
+  "Instances": [
+    {
+      "InstanceId": "player-1",
+      "Position": [0, 0, 7.9999999999999885],
+      "Rotation": [0, 0, 0, 1],
+      "Snapshot": {
+        "Version": 1,
+        "OwnerActorID": "player-1",
+        "AttributeSets": [
+          { "Name": "VitalStatsSet", "Attributes": [{ "Name": "MaxHealth", "BaseValue": 100, "CurrentValue": 100 }, { "Name": "Health", "BaseValue": 95, "CurrentValue": 95 }] }
+          // SpellcastingSet, CombatStatsSet
+        ],
+        "ActiveEffects": [
+          {
+            "Handle": "1", "EffectClass": "LavaBurnEffect", "DurationPolicy": "Infinite", "Level": 1,
+            "PeriodicState": { "PeriodElapsed": 0.7666666666666639, "ExecutionCount": 0 },
+            "ActivationOrder": 0
+          }
+        ],
+        "LastEffectHandle": "1",
+        "GrantedAbilities": [{ "AbilityClass": "FireballAbility", "Level": 1, "InputID": "Fire", "Handle": "1" }],
+        "Regions": [{ "Region": "LavaPit", "AppliedEffects": ["1"] }],
+        "LastGrantHandle": "1"
+      }
+    },
+    { "InstanceId": "goblin-1", "Snapshot": { "Version": 1, "OwnerActorID": "goblin-1", /* ... */ "ActiveEffects": [], "GrantedAbilities": [] } },
+    { "InstanceId": "goblin-2", "Snapshot": { "Version": 1, "OwnerActorID": "goblin-2", /* ... */ "ActiveEffects": [], "GrantedAbilities": [] } }
+  ],
+  "Extensions": { "@ugas/runtime": { "Tick": 120 } }
+}
+```
+
+- `Time` is the world clock. A load sets the clock to it; records carry remaining durations.
+- `Instances` are the instances in creation order, which is also the order of their identifiers in the group. A load creates them in that order. An instance that is not a placement of the scene has `Controller` (its configuration) and `Team`; a placement's entry has neither, and a load ignores them there.
+- A load ends with exactly the instances the save lists. A placement the save does not list is removed from the world. An entry that is no placement is created from its `Controller` and `Team`, with no placement data. An entry with no `Controller` is read as a placement: when the scene has no placement of that `InstanceId` it is `unknown-reference`; a configuration the game does not have is `unknown-reference`. `Position` and `Rotation` are the anchor the host last reported, absent when it reported none.
+- A created instance gets its configuration's `OwnedTags` and no `StartupTags`. No instance gets its startup effects or abilities again: it has what its snapshot lists.
+- A GC the host keeps in the world's group but outside the world is not restored. Its effects instigated by a world instance lose their instigator, and their live `Source` magnitudes keep the value they read before the load. They are not linked to the restored instance. Limit: an ability in progress on such a GC that targets a world instance keeps its target object, so after the load it targets the restored instance. §10 "Target selection" says a supplied target replaced by a world load is not selected.
+- The spec's valid world save fixtures name scene `SchemaFixture`: the arena refuses them, `unknown-reference`.
+- `ActivationOrder` ranks every running record of the world in the order it became active (§14.3.5). A world load orders the restored instances of all controllers by it.
+- `Regions` is per controller: each region it is a member of, with the instances that region applied and that still run or wait. The region's `GrantedTags` effect is generated again. The region's `LavaBurnEffect` has no `InstigatorGC`: a region is no instigator.
+- `Extensions["@ugas/runtime"].Tick` is this runtime's tick count. Another runtime ignores it.
+- `LavaBurnEffect` executes on application. `ExecutionCount` counts only the scheduled executions, so it is 0 here.
+
+## Controller snapshot (§14.2, §14.3)
+
+The fields are the spec's. Some notes:
+
+- Records are in activation order: the running instances, then the waiting instances of each `RunInSequence` queue, grouped by queue in the order of their running instance, by `QueueIndex`.
+- `InstigatorGC` is present exactly when the instance has an instigator that exists at capture. Absent means none, never self.
+- `SourceAbility` names the ability whose Commit (cost, cooldown) or task applied the instance.
+- `CapturedAttributes` is keyed by side: `{ "Source": { ... }, "Target": { ... } }`.
+- `SourceLastValues` keeps the last value of each live `Source` magnitude that reads another controller. When that controller does not exist at load, the instance has no instigator and the magnitude keeps this value.
+- `LastEffectHandle` is the greatest handle issued, an Instant application's included (§9.9). After a load, new handles are above it. A restore into the controller the snapshot came from takes the sequence back too: a handle issued between the capture and the restore names nothing after it, and its number is issued again (§14.4 step 2).
+- `RemainingDuration` and `PeriodElapsed` are in seconds, the unit of the world's `advance`.
+- The form is the package's `gc_snapshot.json` and `world_save.json`. A load validates the document against them first; a failure is `malformed`. The loader then checks in code the rules a schema cannot say: unique handles, queue positions, record order, handle and stream bounds. `test/persistence-schema.test.ts` checks that both agree on the package's save fixtures.
+- `GrantedAbilities` is in grant order, by ascending `Handle`; every grant has one. A load restores them in that order.
+- `LastGrantHandle` is the greatest grant handle issued. After a load, new grant handles are above it. A restore into the controller the snapshot came from takes the sequence back, as for effect handles (§14.4 step 3).
+- A record's `GrantHandles` is never written: the runtime refuses an effect's `GrantedAbilities`.
+- Canonical decimals: a handle is `^[1-9][0-9]*$`; a stream's `State` and `Increment` are `^(0|[1-9][0-9]*)$`, the `Increment` odd.
+
+### Streams (§14.3.6)
+
+- An effect instance that holds a stream (`ApplyOptions.stream`) writes it on its record as `Stream: { Profile, State, Increment, Draws }`. A load gives the restored instance that stream as is: no seed is drawn, and its next execution draws the word it would have drawn without the save. A waiting record's stream has `Draws` 0.
+- The runtime has no controller stream. A snapshot with `Stream` keeps it on the controller as it is and writes it back unchanged at the next capture. A snapshot without `Stream` leaves the one the controller has.
+- An activation stream is never saved: a save holds no ability in progress.
+- §14.4.1 makes a `Stream` on an effect without `Executions`, or none on one with them, `content-mismatch`. The runtime refuses `Executions`, and a host gives an instance its stream, so the load does not check this.
+
+## Not saved
+
+- Runtime-generated effects (§14.2): `<OwnedTags>`, `<StartupTags>`, a region's GrantedTags and an ability's `<ActivationOwnedTags …>`. A load generates them again from the configuration, the placement and the saved memberships.
+- Abilities in progress (§14.2): see [Capture](#capture). Restored grants are inactive.
+- Input (§14.2): every player's raw input, pending input, pending holds, the input buffer, the router's state and held inputs. A load clears all but the raw input, which is the host's. Binding remaps are the host's to save (§11.8); a load keeps the world's.
+- Which GC a player controls. After a world load, each placement in the world with a `PlayerIndex` is the GC that player controls; any other instance has no player. A player whose placement the save does not hold controls nothing. A host that had given a player another GC gives it again. For every player the load is a change of GC (§11.9): its actions turn off, its buffer is cleared, and an input held across the load stays off until released. The headless host loads in place and keeps its inputs.
+- Cues not drained yet: a load drops them.
+- Asynchronous attempt IDs and event logs.
+- The position of the generated effects in a snapshot's `effects` list: a load generates them after the saved records (§14.4 step 4), so they come last in the list, where the run that never saved has them in the order they became active.
+
+Limits of this runtime:
+
+- While `Executions` is refused and a host gives streams through `ApplyOptions.stream`, a load accepts a `Stream` on any record. §14.4.1 makes a `Stream` on an effect without `Executions` `content-mismatch`.
+- The runtime has no controller stream: a load keeps a snapshot's `Stream` untouched and the next capture writes it back.
+- Offline advancement (§14.5, a MAY) is not done: a load resumes the timers as saved, and no record starts or expires in the gap.
+
+Not designed yet in the spec, so not done:
+
+- `DurationOverride` and `PeriodOverride` on a record.

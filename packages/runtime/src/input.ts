@@ -773,6 +773,14 @@ export class InputRouter {
     return { bindings, refused, refusedKeys, declared };
   }
 
+  /**
+   * Forgets every player's input: raw values, actions on, latches and pending holds, as at
+   * creation, with the clock at `now`. A player's remaps are the host's (§11.8) and stay.
+   */
+  reset(now: number): void {
+    for (const [player, st] of this.players) this.players.set(player, { ...this.newState(), bindings: st.bindings, latest: st.latest, inert: st.inert, raw: st.raw, now });
+  }
+
   /** Bindings left out at creation, in mapping order. */
   refusedBindings(): readonly RefusedBinding[] {
     return this.refused;
@@ -993,14 +1001,18 @@ export class InputRouter {
   private state(player: number): PlayerState {
     let st = this.players.get(player);
     if (!st) {
-      st = {
-        raw: new Map(), held: new Set(), onSince: new Map(), latched: new Set(), hiddenLatch: new Set(), holdDue: new Map(),
-        holdLatch: new Set(), holdLimit: -Infinity, onBindings: new Set(), now: 0, lastSets: undefined, turnedOn: new Set(),
-        firstTap: new Map(), bindings: this.base, latest: new Map(), inert: new Map(), reboundActions: new Set(), fresh: [],
-      };
+      st = this.newState();
       this.players.set(player, st);
     }
     return st;
+  }
+
+  private newState(): PlayerState {
+    return {
+      raw: new Map(), held: new Set(), onSince: new Map(), latched: new Set(), hiddenLatch: new Set(), holdDue: new Map(),
+      holdLatch: new Set(), holdLimit: -Infinity, onBindings: new Set(), now: 0, lastSets: undefined, turnedOn: new Set(),
+      firstTap: new Map(), bindings: this.base, latest: new Map(), inert: new Map(), reboundActions: new Set(), fresh: [],
+    };
   }
 
   /** The active sets (§11.3 rules 1, 2, 4), in declaration order, given the owner's tag test. */

@@ -33,13 +33,13 @@ describe('run trace', () => {
     let graded = 0;
     for (const s of all) {
       const r = grade(structuredClone(s), { trace: true });
-      if (r.status !== 'graded') { expect(s.series, `${s.id}: ${JSON.stringify(r.error)}`).toBe('S'); continue; }
+      expect(r.status, `${s.id}: ${JSON.stringify(r.error)}`).toBe('graded');
       graded++;
       // A scenario of a refused scene has no trace (conformance/core/README.md, "Scenes").
       if (s.expect.some((e) => e.check === 'scene')) { expect(r).not.toHaveProperty('trace'); continue; }
       expect(validate(r.trace), `${s.id}: ${JSON.stringify(validate.errors)}`).toBe(true);
     }
-    expect(graded).toBe(107 + 36); // every core scenario but series S (saves), and every engine scenario
+    expect(graded).toBe(145 + 36); // every core scenario and every engine scenario
   });
 
   test('absent without the option', () => {

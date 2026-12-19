@@ -1,0 +1,264 @@
+// A world save (§14.6): the scene, the clock, and every instance in creation order with its anchor
+// and its §14 `GCSnapshot`. Region membership is in each snapshot; the order of events across
+// controllers is each running record's `ActivationOrder`.
+import type { AnchorStore } from './anchors.ts';
+import type { Game } from './game.ts';
+import type { ControllerGroup, EffectHandle, GameplayController } from './gc/controller.ts';
+import type { EffectDefinition } from './gc/effects.ts';
+import type { ControllerCheckpoint } from './gc/checkpoint.ts';
+import {
+  asIfCancelled, attributeSetsOf, captureOne, checkCaptureAllowed, checkSnapshot, installPlans, isWaiting, keepControllerStream, only, planRestore, refuse, SAVE_VERSION,
+  type Capture, type GCSnapshot, type RestorePlan,
+} from './persistence.ts';
+import type { Quat, Vec3 } from './snapshot.ts';
+import { worldSaveSchemaErrors } from './save-schemas.ts';
+
+/** The key of this runtime's own data in `Extensions` (§14.6): `{ Tick }`, the world's tick count. */
+export const WORLD_SAVE_EXTENSION = '@ugas/runtime';
+
+/** §14.6 `SavedInstance`. */
+export interface SavedInstance {
+  InstanceId: string;
+  /**
+   * The controller configuration, written and read only for an instance that is not a placement of
+   * the scene (one a load created). A placement's entry has none; a loader ignores it there.
+   */
+  Controller?: string;
+  /** The team of an instance that is not a placement, as `Controller`. */
+  Team?: string;
+  /** The anchor the host last reported; absent for none. */
+  Position?: Vec3;
+  /** The anchor's orientation, a quaternion [x, y, z, w]; identity when absent. */
+  Rotation?: Quat;
+  Snapshot: GCSnapshot;
+}
+
+/** §14.6 `WorldSave`, the form of `schemas/world_save.json`. Every field is plain JSON. See docs/persistence.md. */
+export interface WorldSave {
+  /** The schema URL the document declares; written by no save, ignored by a load. */
+  $schema?: string;
+  Version: number;
+  ContentVersion?: string;
+  /** The host's clock reading at capture; written only when the host gives one. Not tick time. */
+  CaptureTimestamp?: number;
+  Scene: string;
+  /** The world's tick-time clock at capture. A load sets the clock to it. */
+  Time: number;
+  /** Every instance, in creation order. */
+  Instances: SavedInstance[];
+  /** Runtime data by runtime name; this runtime writes `{ "@ugas/runtime": { Tick } }`. */
+  Extensions?: Record<string, unknown>;
+}
+
+/** @internal One instance of a world: `placement` when the scene places it. */
+export interface WorldInstance { id: string; controller: string; gc: GameplayController; placement: boolean }
+
+/** @internal What a world hands to its save and load. */
+export interface WorldState {
+  game: Game;
+  scene: string;
+  group: ControllerGroup;
+  anchors: AnchorStore;
+  /** The instances, in creation order. */
+  instances: readonly WorldInstance[];
+  /** Whether `id` is an enabled placement of the scene. */
+  isPlacement(id: string): boolean;
+  /**
+   * Creates the controller of an instance that is not in the world, in the world's group: a
+   * placement from its placement (controller, team, StartupTags; no startup effect), another from
+   * the configuration `controller` and `team`. Emits nothing; the world does not list it yet.
+   */
+  create(id: string, controller?: string, team?: string): WorldInstance;
+  /** Makes `list` the world's instances, in that order (players, lookups, ids); the group is the caller's. */
+  setInstances(list: readonly WorldInstance[]): void;
+  regions: readonly { name: string; tagsEffect: EffectDefinition | null; members: Map<string, EffectHandle[]> }[];
+  clock(): { tick: number; time: number };
+  /** Sets the clock, clears the input state (raw input, router, pending input, buffer) and undrained cues, and tells the listeners. */
+  install(clock: { tick: number; time: number }): void;
+}
+
+export function saveWorld(w: WorldState, options: { captureTimestamp?: number } = {}): WorldSave {
+  checkCaptureAllowed(w.group);
+  // One instant, closed once for the whole world (§14.6 rule 1).
+  w.group.flush();
+  const { tick, time } = w.clock();
+  const stamp = options.captureTimestamp;
+  if (stamp !== undefined && !Number.isFinite(stamp)) throw new Error(`save: captureTimestamp must be a finite number, got ${stamp}`);
+  const idOf = new Map(w.instances.map((i) => [i.gc, i.id]));
+  // §14.6: "as if cancelled" applies to the whole world at once. Every controller with an active
+  // attempt is put in that state first (no event, nothing called back), then every controller is
+  // captured, so each derived copy (CurrentValue, SourceLastValues) is of the saved state, also
+  // one that reads another controller. The live state comes back after.
+  const live = w.instances.map((i) => i.gc.captureState());
+  const asIf = w.instances.map((i, k) => asIfCancelled(i.gc, live[k]!));
+  let captures: Capture[];
+  try {
+    asIf.forEach((cp, k) => { if (cp) w.instances[k]!.gc.restoreState(cp, { keepOrder: true }); });
+    captures = w.instances.map((inst) => captureOne(inst.gc, {
+      ownerActorId: inst.id, attributeSets: attributeSetsOf(w.game, inst.controller), actorId: (gc) => idOf.get(gc),
+      ...(stamp !== undefined && { captureTimestamp: stamp }),
+      regions: w.regions.filter((r) => r.members.has(inst.id)).map((r) => ({ region: r.name, applied: r.members.get(inst.id)! })),
+    }));
+  } finally {
+    asIf.forEach((cp, k) => { if (cp) w.instances[k]!.gc.restoreState(live[k]!, { keepOrder: true }); });
+  }
+  // §14.3.5: every running record ranks among the world's, in the order they became active.
+  const running = captures.flatMap((c) => c.snapshot.ActiveEffects.filter((r) => !isWaiting(r)).map((r, i) => ({ r, key: c.keys[i]! })));
+  running.sort((a, b) => a.key - b.key).forEach((x, rank) => { x.r.ActivationOrder = rank; });
+  return {
+    Version: SAVE_VERSION,
+    ...(stamp !== undefined && { CaptureTimestamp: stamp }),
+    Scene: w.scene,
+    Time: time,
+    Instances: w.instances.map((inst, i): SavedInstance => {
+      const pose = w.anchors.get(inst.id);
+      const team = inst.gc.team;
+      return {
+        InstanceId: inst.id,
+        ...(!inst.placement && { Controller: inst.controller, ...(team !== undefined && { Team: team }) }),
+        ...(pose && { Position: [...pose.position] as unknown as Vec3, Rotation: [...pose.rotation] as unknown as Quat }),
+        Snapshot: captures[i]!.snapshot,
+      };
+    }),
+    Extensions: { [WORLD_SAVE_EXTENSION]: { Tick: tick } },
+  };
+}
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const isVec = (v: unknown, n: number) => Array.isArray(v) && v.length === n && v.every((x) => typeof x === 'number' && Number.isFinite(x));
+const malformed = (why: string): never => refuse('malformed', why);
+
+/** The world save's form (§14.4.1 `unsupported-version`, `malformed`), every snapshot included. */
+export function checkWorldSave(data: unknown): asserts data is WorldSave {
+  if (!isObj(data)) return malformed('not a world save');
+  if (!Number.isInteger(data.Version)) malformed('Version must be an integer');
+  if (data.Version !== SAVE_VERSION) refuse('unsupported-version', `Version ${data.Version as number} is not ${SAVE_VERSION}, the only one this runtime reads`);
+  // The package's `world_save.json` first; the checks below also hold the rules it cannot say
+  // (§14.4.1): unique instance ids and activation orders, each snapshot's own rules.
+  const schemaErrors = worldSaveSchemaErrors(data);
+  if (schemaErrors !== undefined) malformed(`does not validate against world_save.json: ${schemaErrors}`);
+  only(data, 'world save', ['$schema', 'Version', 'ContentVersion', 'CaptureTimestamp', 'Scene', 'Time', 'Instances', 'Extensions']);
+  if (data.$schema !== undefined && typeof data.$schema !== 'string') malformed('$schema must be a string');
+  if (typeof data.Scene !== 'string') malformed('Scene must be a string');
+  if (typeof data.Time !== 'number' || !Number.isFinite(data.Time) || data.Time < 0) malformed('Time must be a time');
+  if (data.ContentVersion !== undefined && typeof data.ContentVersion !== 'string') malformed('ContentVersion must be a string');
+  if (data.CaptureTimestamp !== undefined && !(typeof data.CaptureTimestamp === 'number' && Number.isFinite(data.CaptureTimestamp))) malformed('CaptureTimestamp must be a number');
+  if (data.Extensions !== undefined && !isObj(data.Extensions)) malformed('Extensions must be an object');
+  if (!Array.isArray(data.Instances)) malformed('Instances must be a list');
+  const ids = new Set<string>();
+  const orders = new Set<number>();
+  (data.Instances as unknown[]).forEach((i, n) => {
+    const at = `Instances[${n}]`;
+    if (!isObj(i) || typeof i.InstanceId !== 'string') return malformed(`${at} names no InstanceId`);
+    only(i, at, ['InstanceId', 'Controller', 'Team', 'Position', 'Rotation', 'Snapshot']);
+    if (i.Snapshot === undefined) malformed(`${at} has no Snapshot`);
+    if (ids.has(i.InstanceId)) malformed(`InstanceId ${JSON.stringify(i.InstanceId)} is used twice`);
+    ids.add(i.InstanceId);
+    for (const k of ['Controller', 'Team'] as const) if (i[k] !== undefined && typeof i[k] !== 'string') malformed(`${at}.${k} must be a string`);
+    if (i.Position !== undefined && !isVec(i.Position, 3)) malformed(`${at}.Position must be three numbers`);
+    if (i.Rotation !== undefined && !isVec(i.Rotation, 4)) malformed(`${at}.Rotation must be four numbers`);
+    checkSnapshot(i.Snapshot, `instance ${JSON.stringify(i.InstanceId)}`);
+    if (i.Snapshot.OwnerActorID !== i.InstanceId) malformed(`${at}: OwnerActorID ${JSON.stringify(i.Snapshot.OwnerActorID)} is not the InstanceId`);
+    for (const r of i.Snapshot.ActiveEffects) {
+      if (isWaiting(r)) continue;
+      if (r.ActivationOrder === undefined) malformed(`${at}: running record ${r.Handle} has no ActivationOrder`);
+      if (orders.has(r.ActivationOrder!)) malformed(`ActivationOrder ${r.ActivationOrder} is used twice`);
+      orders.add(r.ActivationOrder!);
+    }
+  });
+}
+
+/**
+ * Loads a world save (§14.6): checks the whole document, every snapshot included, then replaces
+ * the world's state. The world ends with exactly the instances the save lists, created in the order
+ * of `Instances` (their order in the group, so their identifiers): a placement the save does not
+ * list is removed, an entry that is no placement is created from its `Controller` and `Team`. The
+ * clock is set to `Time`, each instance takes its anchor and its snapshot, memberships come from
+ * the snapshots; no region is evaluated and nothing is emitted. Throws an `InvalidSavedStateError`
+ * and changes nothing when the save is refused (§14.4.1).
+ */
+export function loadWorld(w: WorldState, data: unknown): void {
+  checkWorldSave(data);
+  const s = data;
+  if (s.Scene !== w.scene) refuse('unknown-reference', `the save is of scene ${JSON.stringify(s.Scene)}, this world is ${JSON.stringify(w.scene)}`);
+  const configs = w.game.byType.gameplay_controller ?? {};
+  for (const i of s.Instances) {
+    if (w.isPlacement(i.InstanceId)) continue;
+    // An entry with no Controller is read as a placement; the scene has none of that id (§14.4.1 "a placement").
+    if (i.Controller === undefined) refuse('unknown-reference', `instance ${JSON.stringify(i.InstanceId)} names no Controller, and scene ${JSON.stringify(w.scene)} has no placement of that id`);
+    if (!configs[i.Controller!]) refuse('unknown-reference', `instance ${JSON.stringify(i.InstanceId)}: no controller configuration ${JSON.stringify(i.Controller)}`);
+  }
+
+  // Everything needed to put the world back, taken before anything changes.
+  const oldList = [...w.instances];
+  const oldMembers = [...w.group.controllers];
+  const before = new Map<GameplayController, ControllerCheckpoint>(oldList.map((i) => [i.gc, i.gc.captureState()]));
+  // A GC the host keeps outside the world is not restored (§14.6 "Load"); only its links to the
+  // instances the load replaces are cut, so it is put back too when the load fails.
+  const replaced = new Set(oldList.map((i) => i.gc));
+  const outside = oldMembers.filter((m) => !replaced.has(m));
+  const outsideBefore = new Map(outside.map((m) => [m, m.captureState()]));
+  let installing = false;
+  let list: WorldInstance[] = [];
+  try {
+    // The instances of the save, in its order: the world's own, then those it creates.
+    const byId = new Map(oldList.map((i) => [i.id, i]));
+    list = s.Instances.map((i) => byId.get(i.InstanceId) ?? w.create(i.InstanceId, i.Controller, i.Team));
+    // The group's order is creation order: the world's members take their slots in the save's order;
+    // a member of the group that is not the world's keeps its place.
+    const mine = new Set([...oldList, ...list].map((i) => i.gc));
+    const queue = list.map((i) => i.gc);
+    const members: GameplayController[] = [];
+    for (const m of w.group.controllers) if (!mine.has(m)) members.push(m); else if (queue.length) members.push(queue.shift()!);
+    w.group.setMembers([...members, ...queue]);
+    w.setInstances(list);
+
+    // Every controller planned (checked) before anything is installed.
+    const ids = new Map(list.map((i) => [i.id, i]));
+    const plans = new Map<string, RestorePlan>();
+    s.Instances.forEach((saved, n) => {
+      const inst = list[n]!;
+      plans.set(inst.id, planRestore(inst.gc, saved.Snapshot, {
+        ownerActorId: inst.id, attributeSets: attributeSetsOf(w.game, inst.controller), actor: (id) => ids.get(id)?.gc, regions: w.regions,
+        ...(before.has(inst.gc) && { pre: before.get(inst.gc)! }),
+      }, s.Time, `instance ${JSON.stringify(inst.id)}`));
+    });
+
+    // Input is not saved (§14.2): the controllers' held inputs start released.
+    for (const p of plans.values()) p.checkpoint.abilities.heldInputs = [];
+    // §14.6 rule 3: the restored instances of every controller rank by ActivationOrder; the generated
+    // effects after them.
+    const ranked = [...plans.values()].flatMap((p) => p.ranked).sort((a, b) => a.order! - b.order!);
+    for (const x of ranked) x.entry.order = w.group.nextOrder();
+    for (const p of plans.values()) {
+      for (const e of p.checkpoint.effects) if (e.state === 'active' && e.order < 0) e.order = w.group.nextOrder();
+      const active = p.checkpoint.effects.filter((e) => e.state === 'active').sort((a, b) => a.order - b.order);
+      p.checkpoint.effects = [...active, ...p.checkpoint.effects.filter((e) => e.state === 'queued')];
+    }
+
+    installing = true;
+    // §14.6 "Load": an effect on a GC outside the world whose instigator was a replaced instance has
+    // an instigator that no longer exists; it is not linked to the restored instance of that identity.
+    // Its live Source magnitudes keep the value they read before the load (§9.4.2).
+    for (const m of outside) m.detachFrom(replaced);
+    installPlans([...plans.values()], true, list.map((i) => i.gc), () => {});
+
+    w.group.resetClock(s.Time);
+    w.anchors.poses.clear();
+    for (const i of s.Instances) if (i.Position) w.anchors.set(i.InstanceId, i.Position, i.Rotation ?? [0, 0, 0, 1]);
+    for (const r of w.regions) r.members.clear();
+    // Region membership maps are kept in instance order, as an evaluation fills them.
+    for (const inst of list)
+      for (const m of plans.get(inst.id)!.regions) w.regions.find((r) => r.name === m.region)!.members.set(inst.id, m.handles);
+  } catch (e) {
+    w.group.setMembers(oldMembers);
+    w.setInstances(oldList);
+    if (installing) for (const [gc, cp] of [...before, ...outsideBefore]) gc.restoreState(cp, { keepOrder: true });
+    throw e;
+  }
+  const ext = s.Extensions?.[WORLD_SAVE_EXTENSION];
+  // §14.3.6: a snapshot's controller stream, kept as it is; none leaves the controller's.
+  s.Instances.forEach((saved, n) => keepControllerStream(list[n]!.gc, saved.Snapshot.Stream));
+  const tick = isObj(ext) && Number.isInteger(ext.Tick) && (ext.Tick as number) >= 0 ? ext.Tick as number : 0;
+  w.install({ tick, time: s.Time });
+}

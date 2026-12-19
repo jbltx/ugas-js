@@ -22,7 +22,7 @@ const result = gradeScenarioDir('games/duel', scenario, { step: 1 / 60, trace: t
 
 A `pack` scenario is built from the given data, not from the spec's genre packs. `pack.name` is not used. An inline `world` scenario ignores the data.
 
-It grades every part of the pinned format but saves: levels and curves (`level`, `world.curves`, the data's `curve` entities), scenes, regions and movement. A scenario that saves, restores or loads a controller (series S, §14) is `unsupported`.
+It grades every part of the pinned format: levels and curves (`level`, `world.curves`, the data's `curve` entities), scenes, regions and movement, and saves, restores and loads of a controller (series S, §14).
 
 The result:
 

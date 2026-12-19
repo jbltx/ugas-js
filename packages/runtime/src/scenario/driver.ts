@@ -1,7 +1,7 @@
 // Drives one core conformance scenario on GameplayControllers and observes what its `expect`
 // entries ask about. Expectations are read only for what to observe (which moment, names, effect,
 // id), never for a value; comparing is compare.ts's job.
-import { SceneRefusedError, UgasError } from '../errors.ts';
+import { InvalidSavedStateError, SceneRefusedError, UgasError, type SaveRefusalReason } from '../errors.ts';
 import { gameCurves, type Entity, type Game } from '../game.ts';
 import { createWorld, regionTagsEffect, STARTUP_TAGS_EFFECT, type World } from '../world.ts';
 import type { ActivationResult } from '../gc/abilities.ts';
@@ -11,6 +11,7 @@ import {
   ControllerGroup, GameplayController, OWNED_TAGS_EFFECT, sameInstant, type ApplyResult, type Vec3,
 } from '../gc/controller.ts';
 import { tagAndParents } from '../gc/tags.ts';
+import { attributeSetsOf, captureController, restoreController, type AttributeSetLayout, type GCSnapshot } from '../persistence.ts';
 import { packController, type PackSpec } from './pack.ts';
 import { ScenarioError, UNSUPPORTED, type CoreObservation, type CoreScenario, type Json } from './types.ts';
 
@@ -49,6 +50,12 @@ export interface TraceEvent {
   ability?: string;
   /** `entered` and `left` (a scene scenario): the region's Name. */
   region?: string;
+  /** `saved` and `restored`: the snapshot's name. */
+  save?: string;
+  /** `loaded` and `refused`: the `id` of the `load` entry. */
+  load?: string;
+  /** `refused`: the §14.4.1 reason. */
+  reason?: SaveRefusalReason;
   timeline?: number;
   controller?: string;
   state?: TraceState;
@@ -77,6 +84,29 @@ export interface PlayOptions {
 
 export interface Play { observations: CoreObservation[]; states: Frame[]; events: EventRecord[]; trace?: RunTrace }
 
+/** The `OwnerActorID` of a scenario's snapshot, and every record's `InstigatorGC` (README, "Saves and restores"). */
+const SNAPSHOT_OWNER = 'controller';
+
+/** A save, a restore or a load: an entry that closes its instant. */
+const isCall = (e: CoreScenario['timeline'][number]): boolean =>
+  e.save !== undefined || e.restore !== undefined || e.load !== undefined;
+
+/**
+ * The Attribute Sets a snapshot of the scenario's one controller holds, in order (README, "Saves
+ * and restores"): an inline world registers one set, `attributes`; a pack world the sets its
+ * controller registers, each with the attributes the scenario keeps and no other. `kept` is the
+ * controller's attributes; without it, the scenario's own (`world.attributes`, `pack.attributes`).
+ */
+export function snapshotSets(s: CoreScenario, game?: Game, kept?: readonly string[]): AttributeSetLayout[] {
+  if (s.pack) {
+    if (!game) throw new Error(`${s.id}: a pack scenario needs a game`);
+    const sets = attributeSetsOf(game, (s.pack as { controller: string }).controller);
+    const keep = kept ?? (s.pack.attributes as string[] | undefined);
+    return sets.map((x) => ({ name: x.name, attributes: keep ? x.attributes.filter((n) => keep.includes(n)) : [...x.attributes] }));
+  }
+  return [{ name: 'attributes', attributes: kept ? [...kept] : (s.world?.attributes ?? []).map((a) => (a as { Name: string }).Name) }];
+}
+
 /** The key of the one controller of a single-controller scenario. */
 const ONLY = '';
 
@@ -88,11 +118,6 @@ interface PackEntry extends Omit<PackSpec, 'name'> { id: string; position?: [num
  * world (which has no ability entities).
  */
 export function unsupportedPart(s: CoreScenario): string | undefined {
-  // Saves (§14): the runtime does not capture, restore or load a controller yet.
-  const raw = s as unknown as { timeline: Record<string, unknown>[]; expect: { check: string }[] };
-  if (raw.timeline.some((e) => e.save !== undefined || e.restore !== undefined || e.load !== undefined)
-    || raw.expect.some((e) => e.check === 'saved' || e.check === 'load'))
-    return 'saving, restoring or loading a controller (§14), not implemented';
   return !s.pack && s.timeline.some((e) => e.activate !== undefined)
     ? 'an ability activation in an inline world (it has no ability entities)' : undefined;
 }
@@ -256,13 +281,36 @@ export function playCoreScenario(s: CoreScenario, options: PlayOptions = {}): Pl
         throw new ScenarioError('scenario-invalid', `${s.id}: move names ${JSON.stringify(e.move)}, which has no position`);
     } else if (e.evaluate !== undefined) {
       if (!world) throw new ScenarioError('scenario-invalid', `${s.id}: an evaluate entry needs a scene`);
-    } else if (e.activate !== undefined) gcOf(e.controller); else gcOf(e.target);
+    } else if (e.activate !== undefined) gcOf(e.controller); else if (!isCall(e)) gcOf(e.target);
     if (e.apply !== undefined && worldEffects && !worldEffects.has(e.apply))
       throw new ScenarioError('scenario-missing', `${s.id}: no effect named ${JSON.stringify(e.apply)}`);
     if (e.activate !== undefined) grantOf(gcOf(e.controller), e.activate);
   }
+  // Saves, restores and loads (README, "Saves and restores"): one controller, a restore of an
+  // earlier save, a load with an id.
+  const saveAt = new Map<string, number>();
+  const loadIds = new Set<string>();
+  for (const e of s.timeline) {
+    if (!isCall(e)) continue;
+    if (gcs.size !== 1 || sceneSpec)
+      throw new ScenarioError('scenario-invalid', `${s.id}: a save, a restore or a load needs one controller and no scene`);
+    if (e.load !== undefined) {
+      if (e.id === undefined) throw new ScenarioError('scenario-invalid', `${s.id}: a load needs an id`);
+      loadIds.add(e.id);
+    } else if (e.save !== undefined) saveAt.set(e.save, e.at);
+    else if (!saveAt.has(e.restore!))
+      throw new ScenarioError('scenario-invalid', `${s.id}: restores ${JSON.stringify(e.restore)}, which no earlier entry saves`);
+  }
   for (const e of s.expect) {
     if (e.check === 'scene') continue;
+    if (e.check === 'saved') {
+      if (!saveAt.has(e.save)) throw new ScenarioError('scenario-invalid', `${s.id}: no save named ${JSON.stringify(e.save)}`);
+      continue;
+    }
+    if (e.check === 'load') {
+      if (!loadIds.has(e.id)) throw new ScenarioError('scenario-invalid', `${s.id}: no load named ${JSON.stringify(e.id)}`);
+      continue;
+    }
     if (e.check === 'application' || e.check === 'activation') { indexOf(e.id); continue; }
     const gc = gcOf(e.controller);
     if (e.check === 'state') {
@@ -305,6 +353,13 @@ export function playCoreScenario(s: CoreScenario, options: PlayOptions = {}): Pl
     if (e.before !== undefined) wantBefore.add(indexOf(e.before));
     if (e.after !== undefined) wantAfter.add(indexOf(e.after));
   }
+  // A snapshot as JSON text, so that a restore reads the document alone and shares nothing with the
+  // controller it was captured from. The handles a timeline entry was given stay in `results`.
+  const saved = new Map<string, string>();
+  /** `load`: the outcome of each `load` entry, by id. */
+  const loads = new Map<string, { outcome: 'loaded' | 'refused'; reason?: SaveRefusalReason }>();
+  const snapshotOptions = (): { ownerActorId: string; attributeSets: AttributeSetLayout[] } =>
+    ({ ownerActorId: SNAPSHOT_OWNER, attributeSets: snapshotSets(s, options.game, all[0]!.attributeNames) });
   const nextDue = (): number => {
     let d = Infinity;
     for (const gc of all) d = Math.min(d, gc.nextDue ?? Infinity);
@@ -337,7 +392,7 @@ export function playCoreScenario(s: CoreScenario, options: PlayOptions = {}): Pl
     // §9.3 and §10.7 rule 8 within one instant: applications and activations in file order, then
     // explicit removals and cancellations, then (flush) due waits, executions and expiries.
     s.timeline.forEach((e, i) => {
-      if (!sameInstant(e.at, t)) return;
+      if (!sameInstant(e.at, t) || isCall(e)) return;
       if (wantBefore.has(i)) before.set(i, snapAll());
       const mark = recorder?.events.length ?? 0;
       if (e.move !== undefined) {
@@ -374,6 +429,33 @@ export function playCoreScenario(s: CoreScenario, options: PlayOptions = {}): Pl
       }
     });
     group.flush();
+    // Saves, restores and loads close their instant, after its expiries, in file order (README,
+    // "Saves and restores"). A restore or a load replaces the controller's state from the document
+    // alone: nothing is applied or executed, and the controller's clock and event log go on. A
+    // refused load changes nothing (§14.4.1).
+    s.timeline.forEach((e, i) => {
+      if (!sameInstant(e.at, t) || !isCall(e)) return;
+      const gc = all[0]!;
+      if (wantBefore.has(i)) before.set(i, snapAll());
+      if (e.load !== undefined) {
+        try {
+          restoreController(gc, JSON.parse(JSON.stringify(e.load)), snapshotOptions());
+          loads.set(e.id!, { outcome: 'loaded' });
+          recorder?.loaded(gc, t, e.id!, i);
+        } catch (err) {
+          if (!(err instanceof InvalidSavedStateError)) throw err;
+          loads.set(e.id!, { outcome: 'refused', reason: err.reason });
+          recorder?.loaded(gc, t, e.id!, i, err.reason);
+        }
+      } else if (e.save !== undefined) {
+        saved.set(e.save, JSON.stringify(captureController(gc, snapshotOptions())));
+        recorder?.call(gc, t, 'saved', e.save, i);
+      } else {
+        restoreController(gc, JSON.parse(saved.get(e.restore!)!) as GCSnapshot, snapshotOptions());
+        recorder?.call(gc, t, 'restored', e.restore!, i);
+      }
+      if (wantAfter.has(i)) after.set(i, snapAll());
+    });
     const moment = snapAll();
     atState.set(k, moment);
     frame(t, moment);
@@ -425,6 +507,12 @@ export function playCoreScenario(s: CoreScenario, options: PlayOptions = {}): Pl
       }
       case 'active': return { active: active.get(j)! };
       case 'scene': return { loaded: true };
+      case 'saved': return { document: JSON.parse(saved.get(e.save)!) as Json };
+      case 'load': {
+        const r = loads.get(e.id);
+        if (!r) throw new Error(`${s.id}: load ${JSON.stringify(e.id)} was never reached`);
+        return { ...r };
+      }
     }
   });
 
@@ -481,6 +569,14 @@ function traceRecorder(group: ControllerGroup, scene: SceneSpec | undefined) {
       members.set(gc, set);
       if (event === 'entered') set.add(region); else set.delete(region);
       push(gc, { at: gc.time, event, region });
+    },
+    /** A `save` or `restore` entry's event, with the state after it. */
+    call(gc: GameplayController, at: number, event: 'saved' | 'restored', save: string, i: number) {
+      push(gc, { at, event, save, timeline: i });
+    },
+    /** A `load` entry's one event: `loaded`, or `refused` with its reason and the state before it. */
+    loaded(gc: GameplayController, at: number, load: string, i: number, reason?: SaveRefusalReason) {
+      push(gc, { at, event: reason === undefined ? 'loaded' : 'refused', load, timeline: i, ...(reason !== undefined && { reason }) });
     },
     /** A `move` entry's event, with the new position in its state. */
     moved(gc: GameplayController, at: number, i: number) {
