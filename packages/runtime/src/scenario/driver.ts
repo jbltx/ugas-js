@@ -12,7 +12,7 @@ import {
 } from '../gc/controller.ts';
 import { tagAndParents } from '../gc/tags.ts';
 import type { ExecutionCalculation } from '../gc/executions.ts';
-import { isValidSeed } from '../gc/rng.ts';
+import { DeterministicRng, isValidSeed } from '../gc/rng.ts';
 import { advanceSnapshot, type MissedExecutions } from '../offline.ts';
 import { attributeSetsOf, captureController, restoreController, type AttributeSetLayout, type GCSnapshot } from '../persistence.ts';
 import { packController, type PackSpec } from './pack.ts';
@@ -210,11 +210,36 @@ function inlineCalculations(s: CoreScenario): { scenario: CoreScenario; calculat
       return { CalculatorClass: name };
     }) } as Json;
   });
-  const seed = s.world.seed;
-  if (seed !== undefined && (s.world.controllers || s.world.scene)) bad('world.seed needs one controller: a world with controllers or a scene has none');
+  const w = s.world;
+  const seed = w.seed;
+  if (seed !== undefined && (w.controllers || w.scene)) bad('world.seed needs one controller: a world with controllers or a scene has none, each entry or configuration has its own seed');
   if (seed !== undefined && !isValidSeed(seed)) bad(`world.seed must be an unsigned 64-bit decimal, got ${JSON.stringify(seed)}`);
-  if (rolls && seed === undefined) bad('world.seed is required when an effect of the world has Executions');
+  // A seed per controller (README, "Random streams of several controllers and of activations").
+  const holders: [string, { seed?: unknown }][] = w.scene
+    ? (w.configurations ?? []).map((c) => [`configuration ${JSON.stringify(c.name)}`, c])
+    : (w.controllers ?? []).map((c) => [`controller ${JSON.stringify(c.id)}`, c]);
+  for (const [what, c] of holders) {
+    if (c.seed !== undefined && !isValidSeed(c.seed as string)) bad(`${what}: seed must be an unsigned 64-bit decimal, got ${JSON.stringify(c.seed)}`);
+    if (rolls && c.seed === undefined) bad(`${what}: a seed is required when an effect of the world has Executions`);
+  }
+  if (rolls && !w.controllers && !w.scene && seed === undefined) bad('world.seed is required when an effect of the world has Executions');
   return { scenario: { ...s, world: { ...s.world, effects } }, calculations };
+}
+
+/**
+ * The Seeds outside `world` (README, "Random streams of several controllers and of activations"):
+ * a `seed` on an `activate` entry, unsigned 64-bit decimal text. A `seed` on any other
+ * timeline entry or on a `pack.controllers` entry is invalid.
+ */
+function checkSeeds(s: CoreScenario): void {
+  const bad = (why: string): never => { throw new ScenarioError('scenario-invalid', `${s.id}: ${why}`); };
+  for (const c of (s.pack?.controllers ?? []) as { id?: string; seed?: unknown }[])
+    if (c.seed !== undefined) bad(`pack controller ${JSON.stringify(c.id)}: a pack controller takes no seed (nothing in a pack world draws)`);
+  s.timeline.forEach((e, i) => {
+    if (e.seed === undefined) return;
+    if (e.activate === undefined) bad(`timeline[${i}]: a seed belongs to an activate entry`);
+    if (!isValidSeed(e.seed)) bad(`timeline[${i}]: seed must be an unsigned 64-bit decimal, got ${JSON.stringify(e.seed)}`);
+  });
 }
 
 export function unsupportedPart(s: CoreScenario): string | undefined {
@@ -245,13 +270,13 @@ function controllersFor(s: CoreScenario, group: ControllerGroup, game: Game | un
   // The abilities as written, read by the runtime as ability entities, so it refuses what it must
   // (§4.3, §8.3); otherwise a stub per name.
   const abilities = inlineAbilities(s) ?? worldAbilities(s).map(stubAbility);
-  const make = (attributes: Json[], ownedTags: string[] = []) => new GameplayController({
+  const make = (attributes: Json[], ownedTags: string[] = [], seed = world.seed) => new GameplayController({
     attributes: attributes as unknown as AttributeDefinition[], effects: world.effects, ownedTags, group,
-    ...(world.seed !== undefined && { seed: world.seed }),
+    ...(seed !== undefined && { seed }),
     ...(abilities.length && { abilities }),
   });
   if (!world.controllers) return new Map([[ONLY, make(world.attributes ?? [], world.owned_tags)]]);
-  return new Map(world.controllers.map((c) => [c.id, make(c.attributes, c.owned_tags)]));
+  return new Map(world.controllers.map((c) => [c.id, make(c.attributes, c.owned_tags, c.seed)]));
 }
 
 /** A scene scenario's scene and the game it is loaded from (engine part "Scenes, regions and movement"). */
@@ -319,6 +344,7 @@ function controllerState(gc: GameplayController, withGrants = false): Controller
  * and returns UNSUPPORTED for a part of the format this driver does not run.
  */
 export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = {}): Play | typeof UNSUPPORTED {
+  checkSeeds(scenario);
   if (unsupportedPart(scenario)) return UNSUPPORTED;
   const { scenario: s, calculations } = inlineCalculations(scenario);
   const step = options.step ?? Infinity;
@@ -342,11 +368,17 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
     // The harness owns the instants: one evaluation at load (in createWorld, §18.3 step 4), one per
     // `evaluate` entry, none else. Load does not flush the group: the t = 0 timeline comes first.
     const ids = placementIds(sceneSpec.scene);
+    // Each placement gets its configuration's Seed (README, "Random streams of several controllers
+    // and of activations"); a pack scene's placements get none.
+    const seedOf = new Map((s.world?.configurations ?? []).map((c) => [c.name, c.seed]));
+    const sceneSeeds = new Map(((sceneSpec.scene.Placements ?? []) as Entity[])
+      .map((p) => [p.InstanceId as string, seedOf.get(p.Controller as string)] as const)
+      .filter((x): x is readonly [string, string] => x[1] !== undefined));
     // The placements' controllers by position, fixed once loaded: a destroyed one leaves the group.
     let placed: GameplayController[] | undefined;
     try {
       world = createWorld(sceneSpec.game, undefined, {
-        scene: sceneSpec.scene, group, ...(s.world?.seed !== undefined && { seeds: () => s.world!.seed }),
+        scene: sceneSpec.scene, group, seeds: (id) => sceneSeeds.get(id),
         onRegion: (r) => recorder?.region((placed ?? group.controllers)[ids.indexOf(r.instance)]!, r.event, r.region),
       });
     } catch (e) {
@@ -682,18 +714,23 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
       if (e.activate !== undefined) {
         const gc = gcOf(e.controller);
         const on = e.target === undefined ? undefined : gcOf(e.target);
+        // A `seed` is the attempt's PredictionKey (Seed, Sub 0): its activation stream is that
+        // stream (§13.8.1), given the way a prediction client gives it. Without one, none is given.
+        const keyed = e.seed === undefined ? {} : { stream: new DeterministicRng(e.seed, 0) };
+        if (e.seed !== undefined && e.handle === undefined && gc.grantedAbilities().filter((g) => g.ability === e.activate).length !== 1)
+          throw new ScenarioError('scenario-invalid', `${s.id}: an activate entry with a seed names one grant (with handle, or the ability held once)`);
         if (e.handle !== undefined) {
           const h = grantRef(gc, e.activate, e.handle);
           activationGrant.set(i, h);
           // No such grant now: the Granted check fails, with the invalid handle.
-          activations.set(i, gc.tryActivateAbility(h ?? (0 as AbilityHandle), on));
+          activations.set(i, gc.tryActivateAbility(h ?? (0 as AbilityHandle), on, keyed));
         } else if (gc.grantedAbilities().filter((g) => g.ability === e.activate).length !== 1) {
           // Two grants of the ability, or none: TryActivateAbilityByName, in grant order (§8.3).
           activations.set(i, gc.tryActivateAbilityByName(e.activate, on));
         } else {
           const h = grantOf(gc, e.activate);
           activationGrant.set(i, h);
-          activations.set(i, gc.tryActivateAbility(h, on));
+          activations.set(i, gc.tryActivateAbility(h, on, keyed));
         }
       } else {
         const target = gcOf(e.target);

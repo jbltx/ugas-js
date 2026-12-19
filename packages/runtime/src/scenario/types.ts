@@ -23,7 +23,8 @@ export interface CoreScenario {
     configurations?: InlineConfiguration[]; scene?: { [key: string]: Json };
     /**
      * Series D (random draws): the Seed of the controller stream, unsigned 64-bit decimal text
-     * (§9.5 rules 3 and 5), given to every controller of the world. Required when an effect of the
+     * (§9.5 rules 3 and 5), of the world's one controller: with `controllers` or a `scene`, each
+     * entry or configuration has its own `seed` instead. Required when an effect of the
      * world has `Executions`. An inline effect's `Executions` entries are `{ "Roll": { Attribute,
      * Min, Max, Scale } }` (see `rollCalculation` in the driver).
      */
@@ -50,6 +51,8 @@ export interface CoreScenario {
      * named afterwards: checks read its final state, and an `apply` or `activate` naming it is rejected.
      */
     destroy?: string;
+    /** With `activate`: the attempt's `PredictionKey.Seed` (§13.8.1), Sub 0. Absent: no `PredictionKey`. */
+    seed?: string;
     /** With `apply`: the application's `Level` (§9.9), 1 when absent. */
     level?: number;
     /**
@@ -104,10 +107,10 @@ export type GrantRef = { held_by: string; entry?: number } | { grant: string } |
 export interface ObservedGrant { ability: string; level: number; input?: string; held_by?: string | null }
 
 /** A controller of an inline world with several controllers (engine part "Several controllers"). */
-export interface InlineController { id: string; attributes: Json[]; owned_tags?: string[] }
+export interface InlineController { id: string; seed?: string; attributes: Json[]; owned_tags?: string[] }
 
 /** A controller configuration of an inline scene world, in the format's own keys. */
-export interface InlineConfiguration { name: string; attributes: Json[]; owned_tags?: string[]; startup_effects?: string[]; team?: string }
+export interface InlineConfiguration { name: string; seed?: string; attributes: Json[]; owned_tags?: string[]; startup_effects?: string[]; team?: string }
 
 /** `controller` names the observed controller when the world has several. */
 export type CoreExpectation =

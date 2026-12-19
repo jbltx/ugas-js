@@ -139,3 +139,75 @@ describe('the spec scenarios S69 to S76 and D01 to D08', () => {
     }
   });
 });
+
+// Engine part: a seed per controller, per configuration of a scene, and on an activate entry
+// (core README, "Random streams of several controllers and of activations").
+describe('engine: seeds of several controllers and of activations', () => {
+  const health = [{ Name: 'Health', BaseValue: 100 }];
+  const hail = { Name: 'Hail', DurationPolicy: 'HasDuration', Duration: 2, Period: { Period: 1 }, Executions: [roll] };
+  const after2 = (seed: string) => { const r = new DeterministicRng(seed, 0).derive(); return 100 - r.nextInt(1, 7) - r.nextInt(1, 7); };
+  const engine = (x: Record<string, unknown>) => scenario({ series: 'E', duration: 2, ...x });
+
+  test('each world.controllers entry has its own controller stream', () => {
+    const s = engine({
+      id: 'EX1', world: { effects: [hail], controllers: [{ id: 'a', seed: '7', attributes: health }, { id: 'b', seed: '42', attributes: health }] },
+      timeline: [{ at: 0, apply: 'Hail', target: 'a' }, { at: 0, apply: 'Hail', target: 'b' }],
+      expect: [{ check: 'state', controller: 'a', at: 2, base: { Health: after2('7') } }, { check: 'state', controller: 'b', at: 2, base: { Health: after2('42') } }],
+    });
+    expect(after2('7')).not.toBe(after2('42'));
+    expect(compareCore(s, play(s).observations)).toEqual([]);
+  });
+
+  test('every placement of a configuration gets its seed', () => {
+    const s = engine({
+      id: 'EX2',
+      world: {
+        effects: [hail],
+        configurations: [{ name: 'A', seed: '7', attributes: health }, { name: 'B', seed: '42', attributes: health }],
+        scene: { Name: 'M', Placements: [
+          { Controller: 'A', InstanceId: 'a1', Position: [0, 0, 0] }, { Controller: 'A', InstanceId: 'a2', Position: [1, 0, 0] },
+          { Controller: 'B', InstanceId: 'b', Position: [2, 0, 0] }] },
+      },
+      timeline: ['a1', 'a2', 'b'].map((t) => ({ at: 0, apply: 'Hail', target: t })),
+      expect: [
+        { check: 'state', controller: 'a1', at: 2, base: { Health: after2('7') } },
+        { check: 'state', controller: 'a2', at: 2, base: { Health: after2('7') } },
+        { check: 'state', controller: 'b', at: 2, base: { Health: after2('42') } },
+      ],
+    });
+    expect(compareCore(s, play(s).observations)).toEqual([]);
+  });
+
+  test('an activate seed is the activation stream (Seed, 0); without one the attempt derives from its controller', () => {
+    const w = { effects: [hail], controllers: [{ id: 'a', seed: '7', attributes: health }],
+      abilities: [{ Name: 'Storm', Tasks: [{ Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Hail' } }] }] };
+    const kit = { Name: 'Kit', DurationPolicy: 'Infinite', GrantedAbilities: [{ AbilityClass: 'Storm' }] };
+    const fromActivation = (act: DeterministicRng) => { const r = act.derive(); return 100 - r.nextInt(1, 7) - r.nextInt(1, 7); };
+    const run = (seed?: string) => {
+      const s = engine({
+        id: 'EX3', world: { ...w, effects: [hail, kit] },
+        timeline: [{ at: 0, apply: 'Kit', target: 'a' }, { at: 0, activate: 'Storm', controller: 'a', ...(seed && { seed }) }],
+        expect: [{ check: 'state', controller: 'a', at: 2, base: { Health: 0 } }],
+      });
+      return (play(s).observations[0] as { base: Record<string, number> }).base.Health;
+    };
+    expect(run('42')).toBe(fromActivation(new DeterministicRng('42', 0)));
+    expect(run()).toBe(fromActivation(new DeterministicRng('7', 0).derive()));
+  });
+
+  test('scenario-invalid: a missing, misplaced or malformed seed', () => {
+    const run = (world: unknown, timeline: unknown[] = []) => () => play(engine({ id: 'EX4', world, timeline, expect: [] }));
+    const scene = { Name: 'M', Placements: [{ Controller: 'A', InstanceId: 'a', Position: [0, 0, 0] }] };
+    expect(run({ effects: [hail], controllers: [{ id: 'a', attributes: health }] })).toThrow(/controller "a": a seed is required/);
+    expect(run({ effects: [hail], configurations: [{ name: 'A', attributes: health }], scene })).toThrow(/configuration "A": a seed is required/);
+    expect(run({ effects: [hail], seed: '1', controllers: [{ id: 'a', seed: '1', attributes: health }] })).toThrow(/world\.seed/);
+    expect(run({ effects: [], seed: '1', configurations: [{ name: 'A', attributes: health }], scene })).toThrow(/world\.seed/);
+    expect(run({ effects: [], controllers: [{ id: 'a', seed: '-1', attributes: health }] })).toThrow(/controller "a": seed must be/);
+    expect(run({ effects: [], configurations: [{ name: 'A', seed: '18446744073709551616', attributes: health }], scene })).toThrow(/configuration "A": seed must be/);
+    const one = { effects: [], controllers: [{ id: 'a', attributes: health }] };
+    expect(run(one, [{ at: 0, apply: 'X', target: 'a', seed: '1' }])).toThrow(/belongs to an activate entry/);
+    expect(run(one, [{ at: 0, activate: 'X', controller: 'a', seed: '0x1' }])).toThrow(/seed must be/);
+    expect(run({ effects: [], controllers: [{ id: 'a', seed: '7', attributes: health }] })).not.toThrow();    const pack = engine({ id: 'EX5', pack: { name: 'p', controllers: [{ id: 'a', controller: 'C', seed: '1' }] }, timeline: [], expect: [] });
+    expect(() => playCoreScenario(pack)).toThrow(/pack controller "a": a pack controller takes no seed/);
+  });
+});
