@@ -245,3 +245,47 @@ describe('the events check', () => {
     play(s);
   });
 });
+
+// `effect` is optional in a `cues` entry, `effect` and `level` in an `active_cues` entry: each is
+// compared only when the expected entry has it. The observation always carries them (README).
+describe('cue checks that leave the effect out (Q11)', () => {
+  const BURNING = 'GameplayCue.Burning';
+  const effects = [
+    { Name: 'Burn', DurationPolicy: 'HasDuration', Duration: 4, GameplayCues: [BURNING] },
+    { Name: 'Scorch', DurationPolicy: 'HasDuration', Duration: 5, GameplayCues: [BURNING] },
+  ];
+  const timeline = [{ at: 0, apply: 'Burn' }, { at: 1, apply: 'Scorch' }];
+  const failures = (expect: object[]) => {
+    const s = scenario(effects, timeline, expect, 8);
+    const p = playCoreScenario(s);
+    if (typeof p === 'symbol') throw new Error('unsupported');
+    return { failures: compareCore(s, p.observations), observations: p.observations };
+  };
+
+  test('Q11: the sequence and the active cues pass without naming an effect', () => {
+    const r = failures([
+      { check: 'cues', sequence: [{ at: 0, cue: BURNING, type: 'Add' }, { at: 6, cue: BURNING, type: 'Remove' }] },
+      { check: 'active_cues', at: 5, cues: [{ cue: BURNING }] },
+    ]);
+    expect(r.failures).toEqual([]);
+    // The observation still names the effect and the level.
+    expect(r.observations[0]!.sequence).toEqual([{ at: 0, cue: BURNING, type: 'Add', effect: 'Burn' }, { at: 6, cue: BURNING, type: 'Remove', effect: 'Scorch' }]);
+    expect(r.observations[1]!.cues).toEqual([{ cue: BURNING, effect: 'Scorch', level: 1 }]);
+  });
+
+  test('an effect that is given is still compared', () => {
+    expect(failures([{ check: 'cues', sequence: [{ at: 0, cue: BURNING, type: 'Add', effect: 'Scorch' }, { at: 6, cue: BURNING, type: 'Remove' }] }]).failures).toHaveLength(1);
+    expect(failures([{ check: 'active_cues', at: 5, cues: [{ cue: BURNING, effect: 'Burn' }] }]).failures).toHaveLength(1);
+    expect(failures([{ check: 'active_cues', at: 5, cues: [{ cue: BURNING, level: 2 }] }]).failures).toHaveLength(1);
+    expect(failures([{ check: 'active_cues', at: 5, cues: [{ cue: BURNING, effect: 'Scorch' }] }]).failures).toEqual([]);
+    expect(failures([{ check: 'active_cues', at: 5, cues: [{ cue: BURNING, level: 1 }] }]).failures).toEqual([]);
+  });
+
+  test('length, order, cue, type and at stay exact without an effect', () => {
+    expect(failures([{ check: 'cues', sequence: [{ at: 0, cue: BURNING, type: 'Add' }] }]).failures).toHaveLength(1);
+    expect(failures([{ check: 'cues', sequence: [{ at: 0, cue: BURNING, type: 'Add' }, { at: 5, cue: BURNING, type: 'Remove' }] }]).failures).toHaveLength(1);
+    expect(failures([{ check: 'cues', sequence: [{ at: 0, cue: BURNING, type: 'Execute' }, { at: 6, cue: BURNING, type: 'Remove' }] }]).failures).toHaveLength(1);
+    expect(failures([{ check: 'active_cues', at: 5, cues: [] }]).failures).toHaveLength(1);
+    expect(failures([{ check: 'active_cues', at: 7, cues: [{ cue: BURNING }] }]).failures).toHaveLength(1);
+  });
+});

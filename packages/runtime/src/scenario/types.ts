@@ -146,9 +146,9 @@ export type CoreExpectation =
   | { check: 'application'; id: string; outcome: Outcome | 'made'; targets?: AreaTargetOutcome[] }
   | { check: 'events'; controller?: string; effect: string; sequence: { event: string; at: number }[] }
   /** The controller's cue notifications in the order sent (§12.4), or only those of the tag `cue`. */
-  | { check: 'cues'; controller?: string; cue?: string; sequence: ObservedCue[] }
+  | { check: 'cues'; controller?: string; cue?: string; sequence: (Omit<ObservedCue, 'effect'> & { effect?: string })[] }
   /** What `GetActiveCues` (§12.4) returns at one moment. */
-  | { check: 'active_cues'; controller?: string; at?: number; after?: string; before?: string; cues: ActiveCueEntry[] }
+  | { check: 'active_cues'; controller?: string; at?: number; after?: string; before?: string; cues: (Pick<ActiveCueEntry, 'cue'> & Partial<ActiveCueEntry>)[] }
   /** `level`: the level of the grant whose cost is checked (§9.9), an integer of at least 1; default 1. */
   | { check: 'affordable'; controller?: string; at: number; cost: string; level?: number; affordable: boolean }
   | { check: 'activation'; id: string; outcome: ActivationOutcome }

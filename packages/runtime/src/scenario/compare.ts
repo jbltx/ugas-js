@@ -128,11 +128,12 @@ export function judgeCoreExpectation(exp: CoreExpectation, obs: unknown, tol: To
       break;
     }
     case 'cues': {
-      // Every notification in the order sent, compared exactly; `at` within the tolerance (README, "cues").
+      // Every notification in the order sent, compared exactly; `at` within the tolerance; `effect`
+      // only when the expected entry has it (README, "cues").
       const got = obs.sequence;
       const want = exp.sequence;
       const same = (g: unknown, w: (typeof want)[number]) => isObj(g) && Object.keys(g).length === 4 &&
-        g.cue === w.cue && g.type === w.type && g.effect === w.effect && numbersEqual(g.at, w.at, tol);
+        g.cue === w.cue && g.type === w.type && (w.effect === undefined || g.effect === w.effect) && numbersEqual(g.at, w.at, tol);
       if (Array.isArray(got) && got.length === want.length && want.every((w, i) => same(got[i], w))) break;
       problems.push(`sequence: expected ${JSON.stringify(want)}, got ${JSON.stringify(got)}`);
       if (!Array.isArray(got)) { diffs.push({ path: 'sequence', expected: want, observed: seen(got) }); break; }
@@ -141,11 +142,12 @@ export function judgeCoreExpectation(exp: CoreExpectation, obs: unknown, tol: To
       break;
     }
     case 'active_cues': {
-      // What GetActiveCues returns, in order, each entry exactly; `level` an integer (README, "active_cues").
+      // What GetActiveCues returns, in order; `effect` and `level` (an integer) only when the expected
+      // entry has them (README, "active_cues").
       const got = obs.cues;
       const want = exp.cues;
       const same = (g: unknown, w: (typeof want)[number]) => isObj(g) && Object.keys(g).length === 3 &&
-        g.cue === w.cue && g.effect === w.effect && intEqual(g.level, w.level);
+        g.cue === w.cue && (w.effect === undefined || g.effect === w.effect) && (w.level === undefined || intEqual(g.level, w.level));
       if (!(Array.isArray(got) && got.length === want.length && want.every((w, i) => same(got[i], w)))) diff('cues', want, got);
       break;
     }
