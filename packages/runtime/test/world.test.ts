@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { createWorld, loadGame, type Game } from '../src/index.ts';
+import { createWorld, loadGame, SceneRefusedError, type Game } from '../src/index.ts';
 import { arenaFiles } from './helpers.ts';
 
 const S = 'https://ugas.jbltx.com/v1.0.0-draft.25/schemas';
@@ -53,6 +53,15 @@ test('generated ids and Enabled: false skipped', () => {
 test('duplicate InstanceId throws', () => {
   const g = withScene('  - Controller: Goblin\n    InstanceId: a\n  - Controller: Goblin\n    InstanceId: a\n');
   expect(() => createWorld(g)).toThrow(/duplicate InstanceId "a"/);
+});
+
+test('two regions of one scene with the same Name are refused, and nothing is created (§18.5)', () => {
+  const region = (radius: number) => `  - Name: Pit\n    Shape: Sphere\n    Origin: [0, 0, 0]\n    Radius: ${radius}\n    GrantedTags:\n      - Zone.Hazard.Fire\n`;
+  const g = withScene(`  - Controller: Goblin\nRegions:\n${region(1)}${region(2)}`);
+  expect(() => createWorld(g)).toThrow(SceneRefusedError);
+  expect(() => createWorld(g)).toThrow(/duplicate region Name "Pit"/);
+  const ok = withScene(`  - Controller: Goblin\nRegions:\n${region(1)}${region(2).replace('Pit', 'Pit2')}`);
+  expect(createWorld(ok).getSnapshot().regions.map((r) => r.name)).toEqual(['Pit', 'Pit2']);
 });
 
 test('unknown controller throws', () => {

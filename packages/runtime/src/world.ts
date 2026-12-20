@@ -311,7 +311,11 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
       indexes.set(p.PlayerIndex, id);
     }
   });
+  const regionNames = new Set<string>();
   for (const r of (scene.Regions ?? []) as Entity[]) {
+    // The regions of a scene have distinct Names: a save names a region by its Name (§17.4, §18.5).
+    if (regionNames.has(r.Name)) refuse(`Scene "${name}": duplicate region Name "${r.Name}" (§18.5)`);
+    regionNames.add(r.Name);
     // A region's Filter has only RequireTags and ExcludeTags (§17.4).
     const extra = Object.keys(r.Filter ?? {}).filter((k) => k !== 'RequireTags' && k !== 'ExcludeTags');
     if (extra.length) refuse(`Scene "${name}" region "${r.Name}": a region Filter has only RequireTags and ExcludeTags, not ${extra.join(', ')} (§17.4)`);
