@@ -134,7 +134,9 @@ export interface InlineConfiguration { name: string; seed?: string; attributes: 
 export type CoreExpectation =
   | { check: 'state'; controller?: string; at?: number; after?: string; before?: string;
       current?: Record<string, number>; base?: Record<string, number>;
-      tags?: Record<string, number>; all_tags?: Record<string, number> }
+      tags?: Record<string, number>; all_tags?: Record<string, number>;
+      /** Tags held whatever their count: each one's AllTagCounts entry is at least 1 (§7.2, §7.3). */
+      has_tags?: string[] }
   /** `report: true` in place of `count`: the count is observed and asserted by nothing here (the advance pass). */
   | { check: 'executions'; controller?: string; effect: string; count?: number; until?: number; report?: true }
   /**

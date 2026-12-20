@@ -833,6 +833,11 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
     }
     const gc = named(e.controller);
     if (e.check === 'state' || e.check === 'active_cues') {
+      if (e.check === 'state') {
+        const ht: unknown = e.has_tags;
+        if (ht !== undefined && !(Array.isArray(ht) && ht.length > 0 && ht.every((t) => typeof t === 'string') && new Set(ht).size === ht.length))
+          throw new ScenarioError('scenario-invalid', `${s.id}: a state check's has_tags must be a non-empty list of distinct tags, got ${JSON.stringify(ht)}`);
+      }
       if (e.before !== undefined) indexOf(e.before);
       if (e.after !== undefined) indexOf(e.after);
       if (e.check === 'state') for (const n of [...Object.keys(e.current ?? {}), ...Object.keys(e.base ?? {})])
@@ -1271,6 +1276,7 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
         if (e.base) o.base = pick(e.base, (n) => snap.base[n]!);
         if (e.tags) o.tags = pick(e.tags, (n) => (Object.hasOwn(snap.tags, n) ? snap.tags[n]! : 0));
         if (e.all_tags) o.all_tags = pick(e.all_tags, (n) => allTags.get(n) ?? 0);
+        if (e.has_tags) o.all_tags = { ...o.all_tags, ...Object.fromEntries(e.has_tags.map((n) => [n, allTags.get(n) ?? 0])) };
         return o;
       }
       case 'grants': {

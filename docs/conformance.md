@@ -19,6 +19,8 @@ All scenarios run at four update step sizes, series S included.
 
 `baseline.json` lists the core, engine and behaviour scenarios expected to pass. The run fails on a regression or on a pass that is not listed, so the list only grows. Its `superseded` list names pinned scenarios that spec main has since edited, with the reason: each must fail in its pinned form, and the scoreboard counts it as superseded, not as a failure. Its new form is played by a test of its own until the pin ships it. The list is empty at `1.0.0-draft.26`. The last line reads `baseline: ok`.
 
+A `state` check can carry `has_tags`, a list of tags that must be held whatever their count. The observation's `all_tags` carries each listed tag's `AllTagCounts`, next to an `all_tags` check's own keys, and the check passes when each one is at least 1. A `has_tags` that is not a non-empty list of distinct strings is `scenario-invalid`. The pinned `1.0.0-draft.26` does not know the key, so T08 is played by `test/scenario-has-tags.test.ts` until the pin ships it.
+
 Saves, restores and loads (series S, §14). The driver plays three timeline entries and two checks:
 
 - `{"at": t, "save": name}` calls `captureController` on the scenario's one controller once the instant's applications, removals, executions and expiries are done, and keeps the `GCSnapshot` as JSON text. Its `OwnerActorID` is `controller`, which is also every record's `InstigatorGC`. An inline world has one Attribute Set, `attributes`; a pack world has its controller's sets, in order, each with the attributes the scenario keeps and no other. A set with none of them is kept, empty, as the reference does; no scenario has one.
