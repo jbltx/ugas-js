@@ -1,5 +1,17 @@
 # @ugas/runtime
 
+## 0.8.0
+
+### Minor Changes
+
+- fa268e2: [Added] `ExpirationEffects` on a `HasDuration` effect (§9.2 "Expiration effects"): when an instance expires, never when it is removed, its listed effects are applied to the target in order, in the same operation, with the instance's level, instigator and source ability; a client's simulated step applies none (§13.7); an instance an expiry applied that expires at that same instant applies none of its list, so a chain makes at most one link in an instant. An unknown entry applies nothing and is listed in `refusedExpirationEffects()`. `advanceSnapshot` and `advanceWorldSave` list these applications in a new `expirations` field (`MissedExpiration`, §14.5; its `Effects` hold only the names the game has) and make none. The scenario driver reads the field inline and from packs, and a `missed` check's `expirations`.
+  [Changed] The results of `advanceSnapshot` and `advanceWorldSave` have a new `expirations` field next to `missed`, which is unchanged: a caller that compares the whole result object for equality sees the extra field.
+- e28fa62: [Changed] The pin moves to `@ugas/spec` 1.0.0-draft.28. Game data can now carry `ExpirationEffects`, and the grading API accepts a `cues` entry without `effect` and an `active_cues` entry without `effect` or `level`. All 236 core and 124 engine scenarios pass.
+
+### Patch Changes
+
+- 22ab8d7: [Changed] The scenario driver compares `effect` in a `cues` entry, and `effect` and `level` in an `active_cues` entry, only when the expected entry has them (§12.4). The observation still carries them.
+
 ## 0.7.0
 
 ### Minor Changes
