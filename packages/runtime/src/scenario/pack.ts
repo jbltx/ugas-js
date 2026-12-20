@@ -27,7 +27,9 @@ const CONVERTED = new Set(['Name', 'DurationPolicy', 'Duration', 'Period', 'Modi
   // Cue tags (§12.4): notifications only, observed by a `cues` or `active_cues` check.
   'GameplayCues',
   // Removal on application (§9.1): `EffectTags` is never granted, only read to match a removal.
-  'EffectTags', 'RemoveEffectsWithTags']);
+  'EffectTags', 'RemoveEffectsWithTags',
+  // Applied at an expiry (§9.2): names of effects of the pack, resolved when the instance expires.
+  'ExpirationEffects']);
 const INERT = new Set(['$schema', 'Metadata']);
 const ATTRIBUTE_BASED = new Set(['Type', 'BackingAttribute', 'Source', 'Coefficient',
   'PreMultiplyAdditive', 'PostMultiplyAdditive', 'Snapshot']);

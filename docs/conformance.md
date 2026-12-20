@@ -54,6 +54,12 @@ Saves, restores and loads (series S, §14). The driver plays three timeline entr
 - The driver reads `RemoveEffectsWithTags` and `EffectTags` inline, and a pack effect keeps both.
 - `after: id` is after the removals the entry's application makes. In a trace, each `removed` event of those removals and its cue events carry the entry's `timeline`; for an area target the area entry's, for a region evaluation the `evaluate` entry's, at load none.
 
+## ExpirationEffects scenarios (F01 to F06, S77, E124)
+
+- These come from an open spec PR and are not in the pinned corpus. The driver reads `ExpirationEffects` inline, and a pack effect keeps it.
+- An instance an expiry applied is applied by no timeline entry: a grant it holds has `held_by` null, and a `missed` entry for it has `apply` null. Its trace events carry no `timeline`.
+- A `missed` check with `expirations` observes the advance's second list, in order; without the key the driver does not report it. The advance pass that skips worlds using the field is the spec runner's; the driver has none.
+
 ## Grant scenarios
 
 Series H (`H01` to `H15`), `S45` to `S53` and `G17` grant abilities. The driver plays them, and `gradeScenario` grades them.

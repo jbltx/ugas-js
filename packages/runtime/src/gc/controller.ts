@@ -76,6 +76,9 @@ export interface CueEvent {
   source: GameplayController | null;
 }
 
+/** An `ExpirationEffects` entry the runtime could not apply (§9.2 "An unknown name"): `effect` lists `entry`. */
+export interface RefusedExpirationEffect { effect: string; entry: string; code: DataErrorCode; reason: string }
+
 export interface ApplyResult {
   outcome: Outcome;
   /**
@@ -632,6 +635,13 @@ interface Instance {
   sourceLast?: Record<string, number>;
   /** The handles of the grants it holds (§9.8), in declaration order; empty unless it runs. */
   grants: AbilityHandle[];
+  /**
+   * The instant of the expiry whose `ExpirationEffects` made this instance (§9.2 "Chains"), when
+   * one did: its due time and the clock it was processed at (an expiry due at the same instant as an
+   * advance's end is processed at that end, and §9.3 rule 7 is not transitive, so both are kept). A `RunInMerge` merge does not set or clear it: the merged instance is the one first
+   * applied, and an expiry applied it only if an expiry made it.
+   */
+  expiryApplied?: { at: number; clock: number };
 }
 
 /** One `GrantedAbilities` entry the runtime grants on this controller (§9.8 rule 7: refused ones are left out). */
@@ -663,6 +673,9 @@ export class GameplayController {
   /** Abilities given to the constructor that cannot be read: refused when granted (§4.3). */
   private readonly unreadableAbilities = new Map<string, { code: DataErrorCode; reason: string }>();
   private readonly refused: RefusedGrant[] = [];
+  private readonly refusedExpirations: RefusedExpirationEffect[] = [];
+  /** While an expiry applies its `ExpirationEffects`: that expiry's instant (§9.2 "Chains"). */
+  private expiryApplying: { at: number; clock: number } | undefined;
   /** Per effect definition, the entries of its `GrantedAbilities` this controller grants (§9.8 rule 7). */
   private readonly grantPlans = new WeakMap<EffectDefinition, { plan: PlannedGrant[]; refused: RefusedGrant[] }>();
   /** The effect definitions whose refused entries `refusedGrants()` already lists: each is reported once. */
@@ -1468,6 +1481,7 @@ export class GameplayController {
     if (stream) inst.stream = stream;
     if (calcs.length) setCaptures(inst, captures);
     if (options.sourceAbility !== undefined) inst.ability = options.sourceAbility;
+    if (this.expiryApplying !== undefined) inst.expiryApplied = this.expiryApplying;
     this.instances.set(inst.handle, inst);
     // An instance whose removal has begun is not running (§9.8 rule 6): an application made then
     // goes behind the instances already waiting, and runs at once only when none waits.
@@ -2090,8 +2104,77 @@ export class GameplayController {
         return;
       }
       const expiring = this.active.find((i) => i.expireAt !== undefined && sameInstant(i.expireAt, first));
-      if (expiring) this.end(expiring, 'expired', expiring.expireAt!);
+      if (expiring) {
+        const at = expiring.expireAt!;
+        this.end(expiring, 'expired', at);
+        this.applyExpirationEffects(expiring, at);
+      }
     }
+  }
+
+  /**
+   * §9.2 "Expiration effects": after an expiry is complete (its execution, its removal with events
+   * and cues, a `RunInSequence` successor's start, all done by `end`), each listed effect is applied
+   * to this controller, in listed order, in the same operation, before the next expiry of the
+   * instant. Only an expiry calls this; no removal does. Each is an ordinary application with the
+   * instance's `Level`, instigator and source ability; no activation, so a seed comes from this
+   * controller's stream (§9.5 rule 3). An instance with no instigator (a region's, or one whose
+   * instigator is gone, `detachFrom`) applies with none: `Source` reads the target and an `Area` is
+   * not made. The results are returned to nobody. §13.7: a client's simulated step applies none.
+   * An entry that names no effect this runtime has is reported (`refusedExpirationEffects`) and
+   * applies nothing; the next entry is applied.
+   *
+   * §9.2 "Chains": an instance an expiry applied that expires at the same instant as that expiry
+   * (§9.3 rule 7) applies none of its list, so a chain makes at most one link in an instant.
+   */
+  private applyExpirationEffects(inst: Instance, at: number): void {
+    const names = inst.def.expirationEffects;
+    if (!names || this.speculation || this.destroyed) return;
+    const by = inst.expiryApplied;
+    if (by && (sameInstant(by.at, at) || sameInstant(by.clock, at))) return;
+    const outer = this.expiryApplying;
+    this.expiryApplying = { at, clock: this.now };
+    try {
+      this.applyExpirationList(inst, names);
+    } finally {
+      this.expiryApplying = outer;
+    }
+  }
+
+  private applyExpirationList(inst: Instance, names: readonly string[]): void {
+    for (const name of names) {
+      if (!this.registry.has(name) && (this.resolveEffect?.(name) ?? undefined) === undefined) {
+        this.reportExpirationEntry(inst.def.name, name, 'data-refused', `effect ${JSON.stringify(inst.def.name)}: ExpirationEffects names ${JSON.stringify(name)}, an effect the runtime does not have (§9.2)`);
+        continue;
+      }
+      let def: EffectDefinition;
+      try {
+        def = this.definition(name);
+      } catch (e) {
+        // An effect the runtime refuses to read is not one it has.
+        const code = errorCode(e);
+        if (!isDataErrorCode(code)) throw e;
+        this.reportExpirationEntry(inst.def.name, name, code, (e as Error).message);
+        continue;
+      }
+      this.applyNow(def, {
+        source: inst.source, level: inst.level, ...(inst.ability !== undefined && { sourceAbility: inst.ability }),
+      });
+    }
+  }
+
+  private reportExpirationEntry(effect: string, entry: string, code: DataErrorCode, reason: string): void {
+    if (this.refusedExpirations.some((r) => r.effect === effect && r.entry === entry)) return;
+    this.refusedExpirations.push({ effect, entry, code, reason });
+  }
+
+  /**
+   * Every `ExpirationEffects` entry this controller could not apply (§9.2 "An unknown name"): an
+   * authoring error, reported once per effect and entry, in the order found (at an expiry). The
+   * entry applies nothing; the effect behaves as if it were absent.
+   */
+  refusedExpirationEffects(): RefusedExpirationEffect[] {
+    return this.refusedExpirations.map((r) => ({ ...r }));
   }
 
   private end(inst: Instance, kind: 'expired' | 'removed', at: number): void {

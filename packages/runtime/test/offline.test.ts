@@ -50,7 +50,7 @@ describe('advanceSnapshot (§14.5)', () => {
     const s = save(gc);
     const before = JSON.stringify(s);
     const r = advanceSnapshot(gc, s, 0);
-    expect(r).toEqual({ snapshot: s, missed: [] });
+    expect(r).toEqual({ snapshot: s, missed: [], expirations: [] });
     expect(r.snapshot).not.toBe(s);
     advanceSnapshot(gc, s, 5);
     expect(JSON.stringify(s)).toBe(before);
@@ -445,7 +445,7 @@ describe('advanceWorldSave (§14.5, §14.6 rule 4)', () => {
     expect(worldSaveSchemaErrors(a)).toBeUndefined();
     // At 1, chain 2 has started (2) and chain 3 still waits (none).
     expect(advanceWorldSave(game(), s, 1).save.Instances[0]!.Snapshot.ActiveEffects.map((r) => r.ActivationOrder)).toEqual([2, undefined]);
-    expect(advanceWorldSave(game(), s, 0)).toEqual({ save: s, missed: [] });
+    expect(advanceWorldSave(game(), s, 0)).toEqual({ save: s, missed: [], expirations: [] });
     expect(() => advanceWorldSave(game(), s, -1)).toThrow(/^advanceWorldSave: elapsed must be/);
   });
 

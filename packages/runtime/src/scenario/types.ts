@@ -195,7 +195,7 @@ export type CoreExpectation =
   | { check: 'advance'; as: string; outcome: AdvanceOutcome; reason?: LoadRefusalReason; issues_grant_handles?: boolean }
   /** The `MissedExecutions` list an advance returned, in order. */
   /** `report: true` in place of `list`: each entry needs only its `effect` and a positive `count` (the advance pass). */
-  | { check: 'missed'; as: string; list?: MissedEntry[]; report?: true };
+  | { check: 'missed'; as: string; list?: MissedEntry[]; report?: true; expirations?: MissedExpirationEntry[] };
 
 export type AdvanceOutcome = 'advanced' | 'refused';
 
@@ -204,6 +204,9 @@ export type AdvanceOutcome = 'advanced' | 'refused';
  * null for none. `owner`: in a scene scenario, the id of the controller that holds the instance.
  */
 export interface MissedEntry { owner?: string; effect: string; apply: string | null; first_at: number; period: number; count: number; on_application: boolean }
+
+/** One `MissedExpiration` entry as a `missed` check lists it (§14.5): `at` is tick time after the capture. */
+export interface MissedExpirationEntry { owner?: string; effect: string; apply: string | null; at: number; effects: string[] }
 
 export type LoadOutcome = 'loaded' | 'refused';
 
@@ -231,6 +234,8 @@ export interface CoreObservation {
   issues_grant_handles?: boolean;
   /** `missed`: the list an advance returned. */
   list?: MissedEntry[];
+  /** `missed`: the expirations an advance listed, when the check asks for them. */
+  expirations?: MissedExpirationEntry[];
   /** `load`: the §14.4.1 reason of a refusal. */
   reason?: LoadRefusalReason;
   active?: boolean;

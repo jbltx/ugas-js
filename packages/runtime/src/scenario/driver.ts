@@ -13,7 +13,7 @@ import {
 import { tagAndParents } from '../gc/tags.ts';
 import type { ExecutionCalculation } from '../gc/executions.ts';
 import { DeterministicRng, isValidSeed } from '../gc/rng.ts';
-import { advanceSnapshot, advanceWorldSave, type MissedExecutions } from '../offline.ts';
+import { advanceSnapshot, advanceWorldSave, type MissedExecutions, type MissedExpiration } from '../offline.ts';
 import type { WorldSave } from '../world-save.ts';
 import { attributeSetsOf, captureController, restoreController, type AttributeSetLayout, type GCSnapshot } from '../persistence.ts';
 import { packController, type PackSpec } from './pack.ts';
@@ -162,6 +162,8 @@ function packCanGrant(s: CoreScenario, game: Game): boolean {
   const used = new Set<string>(s.timeline.flatMap((e) => (e.apply === undefined ? [] : [e.apply])));
   for (const c of configs)
     for (const st of (game.byType.gameplay_controller?.[c]?.StartupEffects ?? []) as Entity[]) used.add(st?.EffectClass);
+  // An effect an expiry applies is used too (§9.2), and so on down its own list.
+  for (const n of used) for (const x of (game.byType.gameplay_effect?.[n]?.ExpirationEffects ?? []) as string[]) used.add(x);
   return [...used].some((n) => grants(game.byType.gameplay_effect?.[n]));
 }
 
@@ -901,7 +903,7 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
    * `LastGrantHandle` is above its source's.
    */
   const advances = new Map<string, { outcome: 'advanced' | 'refused'; reason?: SaveRefusalReason; written: boolean;
-    issues?: boolean; missed?: MissedExecutions[] }>();
+    issues?: boolean; missed?: MissedExecutions[]; expirations?: MissedExpiration[] }>();
   const snapshotOptions = (): { ownerActorId: string; attributeSets: AttributeSetLayout[] } =>
     ({ ownerActorId: SNAPSHOT_OWNER, attributeSets: snapshotSets(s, options.game, gcOf(ONLY).attributeNames) });
   /** The options of a snapshot of controller `id` among several (README, "World saves"): its id as identity, each other's for `InstigatorGC`. */
@@ -996,7 +998,7 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
         worldSaves.add(e.as!);
         const before = new Map(source.Instances.map((x) => [x.InstanceId, lastGrantHandle(x.Snapshot)]));
         const issues = out.Instances.some((x) => lastGrantHandle(x.Snapshot) > (before.get(x.InstanceId) ?? 0));
-        advances.set(e.as!, { outcome: 'advanced', written, issues, missed: r.missed });
+        advances.set(e.as!, { outcome: 'advanced', written, issues, missed: r.missed, expirations: r.expirations });
         recorder?.advanced(undefined, t, e.as!, i);
       } catch (err) {
         if (err instanceof InvalidSavedStateError) {
@@ -1212,7 +1214,7 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
         try {
           const r = advanceSnapshot(gc, source, e.by!, { ...(s.pack && options.game && { game: options.game }), ...(e.timestamp !== undefined && { captureTimestamp: e.timestamp }) });
           saved.set(e.as!, JSON.stringify(r.snapshot));
-          advances.set(e.as!, { outcome: 'advanced', written, issues: lastGrantHandle(r.snapshot) > lastGrantHandle(source), missed: r.missed });
+          advances.set(e.as!, { outcome: 'advanced', written, issues: lastGrantHandle(r.snapshot) > lastGrantHandle(source), missed: r.missed, expirations: r.expirations });
           recorder?.advanced(gc, t, e.as!, i);
         } catch (err) {
           // A negative `by` is refused with no reason; a document the load check refuses, with its reason.
@@ -1362,12 +1364,19 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
         // for a record of a written document or one no entry applied.
         // In a scene scenario each entry has its `owner`, and its handle is read on that controller:
         // handles repeat across controllers (README, "World saves").
-        return { list: (r.missed ?? []).map((m) => {
+        const applyOf = (m: { Owner: string; Record: { Handle: string } }): string | null => {
           const p = r.written ? undefined : holderOf(Number(m.Record.Handle), sceneSpec ? m.Owner : undefined);
           const id = p === undefined ? null : s.timeline[p]!.id;
           if (id === undefined) throw new ScenarioError('scenario-invalid', `${s.id}: timeline[${p}] made an instance a missed check lists, and has no id`);
-          return { ...(sceneSpec && { owner: m.Owner }), effect: m.Record.EffectClass, apply: id, first_at: m.FirstAt, period: m.Period, count: m.Count, on_application: m.OnApplication };
-        }) };
+          return id;
+        };
+        const list = (r.missed ?? []).map((m) =>
+          ({ ...(sceneSpec && { owner: m.Owner }), effect: m.Record.EffectClass, apply: applyOf(m), first_at: m.FirstAt, period: m.Period, count: m.Count, on_application: m.OnApplication }));
+        // The second list (MissedExpiration, §14.5), observed when the check asks for it (README, "missed").
+        if ((e as { expirations?: unknown }).expirations === undefined) return { list };
+        const expirations = (r.expirations ?? []).map((m) =>
+          ({ ...(sceneSpec && { owner: m.Owner }), effect: m.Record.EffectClass, apply: applyOf(m), at: m.At, effects: [...m.Effects] }));
+        return { list, expirations };
       }
       case 'load': {
         const r = loads.get(e.id);

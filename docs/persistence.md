@@ -152,7 +152,20 @@ interface MissedExecutions {
 }
 ```
 
-A title that performs them does so after the load: ascending time, ties in list order, an execution on application not counted in `ExecutionCount`. Thirty days of a `Period` of 1 is one entry. The playtest `load` step and the CLI take `elapsed` the same way: see [docs/playtest.md](playtest.md). They give no clock reading, so the document they advance has no `CaptureTimestamp`.
+A title that performs them does so after the load: ascending time, ties in list order, an execution on application not counted in `ExecutionCount`. Thirty days of a `Period` of 1 is one entry.
+
+The applications an expiry makes (`ExpirationEffects`, §9.2) are not made either. The result's `expirations` (§14.5 `MissedEvents.Expirations`; `missed` is its `Executions`) has one entry per record that expired in the gap and whose effect lists at least one name the game has, a record that started in the gap included, in the order the expiries were processed:
+
+```ts
+interface MissedExpiration {
+  Owner: string;              // as above
+  Record: ActiveEffectRecord; // as it was before the advance
+  At: number;                 // tick time after capture of its expiry
+  Effects: string[];          // the names its effect's ExpirationEffects lists that the game has, in listed order
+}
+```
+
+The advanced document holds none of the instances they would have started. A title that wants them applies each entry's `Effects` after the load, to the GC `Owner` names, at the record's `Level`. `Effects` holds only the names the game has, in listed order: an unknown name is left out, and a record all of whose names are unknown is not listed. The playtest `load` step and the CLI take `elapsed` the same way: see [docs/playtest.md](playtest.md). They give no clock reading, so the document they advance has no `CaptureTimestamp`.
 
 ## Not saved
 
