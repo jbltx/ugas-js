@@ -130,8 +130,8 @@ function View({ replay, pos, go }: { replay: Replay; pos: number; go: (i: number
                   {ps.map((p) => (
                     <tr key={p.index} ref={p.index === pos ? rowRef : undefined} className={p.index === pos ? 'current' : ''} onClick={() => go(p.index)}>
                       <td>{p.index}</td><td>{fmt(p.at)}</td>
-                      <td>{p.event ? p.event.event : 'initial'}</td>
-                      <td>{p.event?.effect ?? p.event?.ability ?? ''}</td>
+                      <td>{p.event ? (p.event.event === 'cue' ? `cue ${p.event.type ?? ''}` : p.event.event) : 'initial'}</td>
+                      <td>{p.event?.event === 'cue' ? `${p.event.cue ?? ''} (${p.event.effect ?? ''})` : p.event?.effect ?? p.event?.ability ?? ''}</td>
                       {many && <td>{p.event?.controller ?? ''}</td>}
                       <td>{p.event?.timeline ?? ''}</td>
                     </tr>
