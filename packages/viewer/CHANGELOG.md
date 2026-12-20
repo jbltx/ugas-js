@@ -1,5 +1,20 @@
 # @ugas/viewer
 
+## 0.7.0
+
+### Minor Changes
+
+- 805bbea: [Added] `OverflowPolicy` on an effect with `MaxInstances` (§9.6 "At the cap"): `Reject` (default), `RefreshDuration` (outcome `refreshed`, returns the oldest instance's handle) and `ReplaceOldest` (the new instance is made, then the oldest is removed, `ApplyResult.replaced`). The scenario driver reads it inline and checks the `refreshed` outcome and event.
+- e72560b: [Changed] The pin moves to `@ugas/spec` 1.0.0-draft.27. Game data can now carry `OverflowPolicy` and `RemoveEffectsWithTags`, and the grading API accepts `has_tags` on a `state` check. All 228 core and 123 engine scenarios pass.
+- b6c847e: [Added] `RemoveEffectsWithTags` on an effect (§9.1 "Removal on application"): each successful application removes the target's instances of other effects whose `GrantedTags` or `EffectTags` match, after the application and in the same operation (`ApplyResult.removed`). A Cost or Cooldown that lists it refuses the grant (§8.3). The scenario driver reads it and `EffectTags` inline and from packs.
+
+### Patch Changes
+
+- Updated dependencies [805bbea]
+- Updated dependencies [e72560b]
+- Updated dependencies [b6c847e]
+  - @ugas/runtime@0.7.0
+
 ## 0.6.0
 
 ### Minor Changes
