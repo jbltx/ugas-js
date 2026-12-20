@@ -39,6 +39,16 @@ Each GitHub release attaches the file built for that version:
 https://github.com/jbltx/ugas-js/releases/download/%40ugas%2Fruntime%40<version>/ugas-replay.html
 ```
 
+The `@ugas/runtime` npm package carries the same file at `dist/replay/ugas-replay.html`, exported as `@ugas/runtime/replay.html`. To copy it out of the package:
+
+```js
+import { copyFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+copyFileSync(fileURLToPath(import.meta.resolve('@ugas/runtime/replay.html')), 'ugas-replay.html');
+```
+
+The export exists only in the published package: in a checkout, `@ugas/runtime` points at its sources and has no built page.
+
 The first release that carries it is the one after 0.5.0, unless the file was added to an earlier release by hand.
 
 Open it one of two ways:
@@ -48,7 +58,7 @@ Open it one of two ways:
 
 `window.ugasReplay` works the same as on the dev page, so a same-origin parent page can call `iframe.contentWindow.ugasReplay.load(result)`.
 
-Build it locally with `pnpm build:replay`. It writes `packages/viewer/dist-replay/ugas-replay.html`. `pnpm check:replay` checks that the file is the only output and is self-contained.
+Build it locally with `pnpm build:replay`. It writes `packages/viewer/dist-replay/ugas-replay.html`. `pnpm check:replay` checks that the file is the only output and is self-contained. `pnpm build:package` builds the runtime and the page and copies it to `packages/runtime/dist/replay/ugas-replay.html`; `pnpm check:package` checks that the packed tarball lists it.
 
 ## Agent hook
 

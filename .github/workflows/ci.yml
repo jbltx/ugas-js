@@ -23,6 +23,10 @@ jobs:
         run: |
           pnpm build:replay
           pnpm check:replay
+      - name: Build the replay page into the runtime package and check the tarball
+        run: |
+          pnpm build:package
+          pnpm check:package
       - run: pnpm -s conformance
       - name: Smoke check the built package
         run: pnpm --filter @ugas/runtime smoke
