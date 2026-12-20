@@ -2359,6 +2359,20 @@ export class GameplayController {
     }
   }
 
+  /** @internal Whether some data defines an ability `name`, readable or not (§14.4.1 `unknown-reference`). */
+  definesAbility(name: string): boolean {
+    try {
+      return this.findAbility(name) !== undefined;
+    } catch {
+      return true;
+    }
+  }
+
+  /** @internal Throws the refusal granting `name` with `options` would make (§4.3, §8.3); changes nothing. */
+  checkAbilityGrant(name: string, options: GrantOptions): void {
+    this.abilities.checkGrant(this.abilityDefinition(name), options);
+  }
+
   /** @internal A curve magnitude at a level (§9.4.2) for a restore (§14.4); undefined when the curve is unknown or refused. */
   curveMagnitude(m: { curve: string; value?: number }, level: number): number | undefined {
     return this.curveAt(m, level);
@@ -2380,13 +2394,18 @@ export class GameplayController {
   }
 
   private abilityDefinition(name: string): AbilityDefinition {
+    // Spec silent on a name nothing defines: refused like any grant the data does not allow.
+    return this.findAbility(name) ?? (() => { throw new UgasError('data-refused', `unknown ability ${JSON.stringify(name)}`); })();
+  }
+
+  /** The ability `name`, undefined when nothing defines it; throws when the data has it but it cannot be read (§4.3). */
+  private findAbility(name: string): AbilityDefinition | undefined {
     const known = this.abilityRegistry.get(name);
     if (known) return known;
     const unreadable = this.unreadableAbilities.get(name);
     if (unreadable) throw new UgasError(unreadable.code, unreadable.reason);
     const raw = this.resolveAbility?.(name);
-    // Spec silent on a name nothing defines: refused like any grant the data does not allow.
-    if (raw === undefined || raw === null) throw new UgasError('data-refused', `unknown ability ${JSON.stringify(name)}`);
+    if (raw === undefined || raw === null) return undefined;
     const def = this.registerAbility(raw);
     if (def.name !== name) {
       this.abilityRegistry.delete(def.name);
