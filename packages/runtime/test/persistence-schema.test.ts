@@ -206,7 +206,7 @@ describe('series S: every document a save entry writes validates, and so does th
   const validSnapshot = gcSchema;
   const validTrace = ajv.compile(traceSchema);
 
-  test('there are 70', () => expect(scenarios.length).toBe(70));
+  test('there are 71', () => expect(scenarios.length).toBe(71));
   test.each(scenarios.map((s) => [s.id, s] as const))('%s: every saved document validates, and so does the trace', (_id, s) => {
     const observations = runCoreScenario(s);
     if (typeof observations === 'symbol') throw new Error('unsupported');
@@ -279,7 +279,7 @@ describe('series S: every document a save entry writes validates, and so does th
 });
 
 describe('a world save with grants held by effect instances (§9.8, §14.2, §14.6)', () => {
-  const S = 'https://ugas.jbltx.com/v1.0.0-draft.27/schemas';
+  const S = 'https://ugas.jbltx.com/v1.0.0-draft.28/schemas';
   const doc = (schema: string, body: string) => `---\n$schema: ${S}/${schema}.json\n${body}`;
   const game = () => {
     const { game, issues } = loadGame([{ path: 'g.yaml', text: [
