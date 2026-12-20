@@ -37,6 +37,7 @@
         "types": "./dist/node/index.d.ts",
         "default": "./dist/node/index.js"
       },
+      "./replay.html": "./dist/replay/ugas-replay.html",
       "./package.json": "./package.json"
     },
     "bin": {
@@ -52,7 +53,8 @@
     "validate": "node src/node/cli.ts validate",
     "build": "rm -rf dist && tsc -p tsconfig.build.json && chmod +x dist/node/cli.js",
     "smoke": "node scripts/smoke.ts",
-    "pack:dry": "pnpm pack --dry-run"
+    "pack:dry": "pnpm pack --dry-run",
+    "prepublishOnly": "node scripts/check-replay-file.mjs"
   },
   "dependencies": {
     "@ugas/spec": "catalog:",
