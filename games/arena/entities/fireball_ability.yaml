@@ -5,7 +5,7 @@
 # an ApplyEffectToTarget on the nearest hostile controller in range (§10.8). Who is hostile is
 # answered by the team model (§17.2).
 
-$schema: https://ugas.jbltx.com/v1.0.0-draft.26/schemas/gameplay_ability.json
+$schema: https://ugas.jbltx.com/v1.0.0-draft.27/schemas/gameplay_ability.json
 Name: FireballAbility
 Tags:
   AbilityTags:
