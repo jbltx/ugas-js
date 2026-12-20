@@ -48,6 +48,11 @@ Saves, restores and loads (series S, §14). The driver plays three timeline entr
 - `remove_at` on a refreshing entry removes the oldest instance, the handle the application returned.
 - `after: id` of a `ReplaceOldest` entry is after the removal it makes. In a trace, that removal, and under `RunInSequence` the start of the successor, carry the entry's `timeline`. The same holds for an area target's: the area entry's index; a region's at an `evaluate` entry has that entry's, and at load none.
 
+## RemoveEffectsWithTags scenarios (W01 to W06, E122, E123)
+
+- These come from an open spec PR and are not in the pinned corpus. The driver reads `RemoveEffectsWithTags` and `EffectTags` inline, and a pack effect keeps both.
+- `after: id` is after the removals the entry's application makes. In a trace, each `removed` event of those removals and its cue events carry the entry's `timeline`; for an area target the area entry's, for a region evaluation the `evaluate` entry's, at load none.
+
 ## Grant scenarios
 
 Series H (`H01` to `H15`), `S45` to `S53` and `G17` grant abilities. The driver plays them, and `gradeScenario` grades them.

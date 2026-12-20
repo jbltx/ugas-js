@@ -25,8 +25,10 @@ const CONVERTED = new Set(['Name', 'DurationPolicy', 'Duration', 'Period', 'Modi
   // `Executions` names host code (§9.5); one nobody registered is refused when it runs (`unknown-calculation`).
   'Executions',
   // Cue tags (§12.4): notifications only, observed by a `cues` or `active_cues` check.
-  'GameplayCues']);
-const INERT = new Set(['$schema', 'EffectTags', 'Metadata']);
+  'GameplayCues',
+  // Removal on application (§9.1): `EffectTags` is never granted, only read to match a removal.
+  'EffectTags', 'RemoveEffectsWithTags']);
+const INERT = new Set(['$schema', 'Metadata']);
 const ATTRIBUTE_BASED = new Set(['Type', 'BackingAttribute', 'Source', 'Coefficient',
   'PreMultiplyAdditive', 'PostMultiplyAdditive', 'Snapshot']);
 

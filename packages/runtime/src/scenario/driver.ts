@@ -1154,10 +1154,11 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
         if (!activations.get(i)!.activated) recorder?.rejected(gcOf(e.controller), t, mark, { ability: e.activate });
       } else if (results.get(i)!.outcome === 'rejected') recorder?.rejected(gcOf(e.target), t, mark, { effect: e.apply! });
       if (e.apply !== undefined && results.get(i)!.targets !== undefined)
-        recorder?.markArea(i, mark, e.apply, results.get(i)!.targets!.filter((x) => x.result?.replaced !== undefined).map((x) => x.target));
+        recorder?.markArea(i, mark, e.apply, results.get(i)!.targets!.filter((x) => x.result?.replaced !== undefined || x.result?.removed !== undefined).map((x) => x.target));
       // A ReplaceOldest application and the removal it makes are one operation (§9.6): the removal,
       // and under RunInSequence the successor's start, carry the entry's index (README, "Run traces").
-      else if (e.apply !== undefined && results.get(i)!.replaced !== undefined) recorder?.markAll(i, mark);
+      // So do the removals a RemoveEffectsWithTags application makes, with their cues (§9.1).
+      else if (e.apply !== undefined && (results.get(i)!.replaced !== undefined || results.get(i)!.removed !== undefined)) recorder?.markAll(i, mark);
       else recorder?.markTimeline(i, mark, e.activate !== undefined ? 'ability' : 'effect');
       if (wantAfter.has(i)) after.set(i, snapAll());
     });
