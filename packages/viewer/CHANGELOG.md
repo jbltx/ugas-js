@@ -1,5 +1,18 @@
 # @ugas/viewer
 
+## 0.9.0
+
+### Minor Changes
+
+- 212819c: [Changed] The pin moves to `@ugas/spec` 1.0.0-draft.29, a draft of fixes with no new field. The core corpus grows to 238 scenarios (`W07`, `W08`, a conditional step written with `RemoveEffectsWithTags`, §10.7), which the runtime passes unchanged.
+
+### Patch Changes
+
+- b20fa32: [Changed] A load now refuses a `GrantedAbilities` entry whose ability the runtime refuses to grant, including one the data has but the runtime cannot read, with `content-mismatch` (§14.4.1). An ability no data defines is still `unknown-reference`.
+- Updated dependencies [212819c]
+- Updated dependencies [b20fa32]
+  - @ugas/runtime@0.9.0
+
 ## 0.8.0
 
 ### Minor Changes
