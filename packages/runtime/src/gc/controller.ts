@@ -2349,16 +2349,6 @@ export class GameplayController {
     return this.abilityDefinition(name);
   }
 
-  /** @internal Whether the data names an ability `name` this controller can read (§14.4.1 `unknown-reference`). */
-  knowsAbility(name: string): boolean {
-    try {
-      this.abilityDefinition(name);
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
   /** @internal Whether some data defines an ability `name`, readable or not (§14.4.1 `unknown-reference`). */
   definesAbility(name: string): boolean {
     try {

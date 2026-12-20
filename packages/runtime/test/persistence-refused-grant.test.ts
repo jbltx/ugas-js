@@ -82,3 +82,25 @@ describe('a GrantedAbilities entry the runtime refuses to grant (§14.4.1)', () 
     expect(code(() => advanceSnapshot(make(), naming('Nope'), 1))).toBe('unknown-reference');
   });
 });
+
+describe('a SourceAbility is only a name the instance carries (§14.3.2, §14.4.1)', () => {
+  const carrying = (ability: string): GCSnapshot => {
+    const gc = make();
+    gc.applyEffect('Slow', { sourceAbility: 'Good' });
+    const s = copy(captureController(gc, opts)) as GCSnapshot;
+    expect(s.ActiveEffects[0]!.SourceAbility).toBe('Good');
+    s.ActiveEffects[0]!.SourceAbility = ability;
+    return s;
+  };
+
+  test.each(['BadCost', 'Broken'])('an ability the data defines and the runtime refuses to grant (%s): the record loads and keeps the name', (ability) => {
+    const gc = make();
+    expect(code(() => restoreController(gc, carrying(ability), opts))).toBe('accepted');
+    expect(captureController(gc, opts).ActiveEffects[0]!.SourceAbility).toBe(ability);
+    expect(gc.grantedAbilities()).toEqual([]);
+  });
+
+  test('an ability no data defines: unknown-reference', () => {
+    expect(code(() => restoreController(make(), carrying('Nope'), opts))).toBe('unknown-reference');
+  });
+});
