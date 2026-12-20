@@ -577,9 +577,20 @@ export function planRestore(gc: GameplayController, data: unknown, options: Plan
       unknown(`effect ${JSON.stringify(r.EffectClass)}: no such effect`, e);
     }
   }
-  for (const name of new Set([...s.ActiveEffects.flatMap((r) => r.SourceAbility ?? []), ...s.GrantedAbilities.map((g) => g.AbilityClass)]))
+  for (const name of new Set(s.ActiveEffects.flatMap((r) => r.SourceAbility ?? [])))
     if (!gc.knowsAbility(name)) unknown(`ability ${JSON.stringify(name)}: no such ability`);
+  for (const name of new Set(s.GrantedAbilities.map((g) => g.AbilityClass)))
+    if (!gc.definesAbility(name)) unknown(`ability ${JSON.stringify(name)}: no such ability`);
   const regionDefs = (s.Regions ?? []).map((m) => options.regions?.find((r) => r.name === m.Region) ?? unknown(`region ${JSON.stringify(m.Region)}: no such region`));
+  // A saved grant the runtime refuses to grant, read or not (§14.4.1, §4.3, §8.3).
+  for (const g of s.GrantedAbilities) {
+    try {
+      gc.checkAbilityGrant(g.AbilityClass, { level: g.Level, ...(g.InputID !== undefined && { inputId: g.InputID }) });
+    } catch (e) {
+      if (!errorCode(e)) throw e;
+      mismatch(`granted ability ${JSON.stringify(g.AbilityClass)} (handle ${g.Handle}): ${(e as Error).message}`, e);
+    }
+  }
 
   // 1. Base Values, verbatim (§14.4 step 1). Every set and attribute of the target.
   const bases: Record<string, number> = {};
