@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { createWorld, loadGame, type World } from '../src/index.ts';
 
-const S = 'https://ugas.jbltx.com/v1.0.0-draft.26/schemas';
+const S = 'https://ugas.jbltx.com/v1.0.0-draft.27/schemas';
 const doc = (schema: string, body: string) => `---\n$schema: ${S}/${schema}.json\n${body}`;
 
 /**

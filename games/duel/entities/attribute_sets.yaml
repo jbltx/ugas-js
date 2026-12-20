@@ -1,6 +1,6 @@
 # Vitals for both controllers; Mana and MoveSpeed for the player only.
 
-$schema: https://ugas.jbltx.com/v1.0.0-draft.26/schemas/attribute_set.json
+$schema: https://ugas.jbltx.com/v1.0.0-draft.27/schemas/attribute_set.json
 Name: VitalsSet
 Attributes:
   - Name: MaxHealth
@@ -15,7 +15,7 @@ Attributes:
 Metadata:
   DisplayName: Vitals
 ---
-$schema: https://ugas.jbltx.com/v1.0.0-draft.26/schemas/attribute_set.json
+$schema: https://ugas.jbltx.com/v1.0.0-draft.27/schemas/attribute_set.json
 Name: DuelistSet
 Attributes:
   - Name: Mana

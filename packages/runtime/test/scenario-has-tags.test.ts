@@ -82,13 +82,17 @@ describe('state has_tags', () => {
     try { playCoreScenario(s); } catch (e) { expect((e as ScenarioError).code).toBe('scenario-invalid'); }
   });
 
-  // The grading API validates the scenario against @ugas/spec's format schema (grade.ts), and the
-  // pinned 1.0.0-draft.26 schema does not list has_tags on a state check (additionalProperties
-  // false). This holds until the pin moves to a release with has_tags; then grade T08 to a pass.
-  test('grading refuses has_tags under the draft.26 pin', () => {
+  // The grading API validates the scenario against @ugas/spec's format schema (grade.ts): the
+  // pinned schema lists has_tags on a state check since 1.0.0-draft.27.
+  test('the grading API grades T08 to a pass', () => {
     const r = gradeScenario({} as never, T08);
-    expect(r.status).toBe('error');
-    expect(r.error?.code).toBe('scenario-invalid');
+    expect(r.error).toBeUndefined();
+    expect(r.status).toBe('graded');
+    expect(r.pass).toBe(true);
   });
-  test.todo('grading passes T08 once @ugas/spec carries has_tags (pin after 1.0.0-draft.26)');
+  test('the grading API fails a has_tags tag that is not held', () => {
+    const r = gradeScenario({} as never, { ...T08, expect: [{ check: 'state', at: 9, has_tags: ['State.Burning'] }] });
+    expect(r.status).toBe('graded');
+    expect(r.pass).toBe(false);
+  });
 });
