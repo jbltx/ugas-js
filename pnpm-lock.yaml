@@ -28,8 +28,8 @@ catalogs:
       specifier: 0.187.0
       version: 0.187.0
     '@ugas/spec':
-      specifier: 1.0.0-draft.25
-      version: 1.0.0-draft.25
+      specifier: 1.0.0-draft.26
+      version: 1.0.0-draft.26
     '@vitejs/plugin-react':
       specifier: 6.3.1
       version: 6.3.1
@@ -76,7 +76,7 @@ importers:
     dependencies:
       '@ugas/spec':
         specifier: 'catalog:'
-        version: 1.0.0-draft.25
+        version: 1.0.0-draft.26
       ajv:
         specifier: 'catalog:'
         version: 8.20.0
@@ -546,8 +546,8 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@ugas/spec@1.0.0-draft.25':
-    resolution: {integrity: sha512-nVlnt1jkOcyYYcp1wDvoSvEHxe81KNPccyTRTRbsVIMOd9gGySmSwBBZikXUvqtIdfo8I237eTKhw/CdfYs7Ag==}
+  '@ugas/spec@1.0.0-draft.26':
+    resolution: {integrity: sha512-wV2AqcLCpvYAAyK+i0XDcsuYKZknD5pf0PHyB83N/agLkgmEdJ+0LlG7eZkwlrC5U+EtIpPLuyANv7QUUnD4wg==}
     engines: {node: '>=20.10'}
 
   '@vitejs/plugin-react@6.3.1':
@@ -1334,7 +1334,7 @@ snapshots:
   '@typescript/typescript-win32-x64@7.0.2':
     optional: true
 
-  '@ugas/spec@1.0.0-draft.25': {}
+  '@ugas/spec@1.0.0-draft.26': {}
 
   '@vitejs/plugin-react@6.3.1(vite@8.4.4(@types/node@24.4.0)(yaml@2.9.1))':
     dependencies:

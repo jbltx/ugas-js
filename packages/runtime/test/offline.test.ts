@@ -415,7 +415,7 @@ describe('offline against live: the same time advanced offline before the load, 
 
 describe('advanceWorldSave (§14.5, §14.6 rule 4)', () => {
   const chain = { path: 'entities/chain.yaml', text: [
-    '$schema: https://ugas.jbltx.com/v1.0.0-draft.25/schemas/gameplay_effect.json', 'Name: ChainEffect', 'DurationPolicy: HasDuration', 'Duration: { Type: ScalableFloat, Value: 1 }', 'ExecutionPolicy: RunInSequence',
+    '$schema: https://ugas.jbltx.com/v1.0.0-draft.26/schemas/gameplay_effect.json', 'Name: ChainEffect', 'DurationPolicy: HasDuration', 'Duration: { Type: ScalableFloat, Value: 1 }', 'ExecutionPolicy: RunInSequence',
     'Modifiers:', '  - Attribute: Health', '    Operation: Add', '    Magnitude: { Type: ScalableFloat, Value: -1 }', '',
   ].join('\n') };
   const slow = { path: 'entities/slow.yaml', text: chain.text.replace('Name: ChainEffect', 'Name: SlowEffect').replace('Value: 1 }', 'Value: 2 }') };

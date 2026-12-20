@@ -1,7 +1,7 @@
 # Example: Attribute Set
 # A small set of combat statistics shared by the example controllers.
 
-$schema: https://ugas.jbltx.com/v1.0.0-draft.25/schemas/attribute_set.json
+$schema: https://ugas.jbltx.com/v1.0.0-draft.26/schemas/attribute_set.json
 Name: CombatStatsSet
 Attributes:
   - Name: AttackPower
