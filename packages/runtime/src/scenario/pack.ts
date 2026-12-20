@@ -21,7 +21,7 @@ export interface PackSpec {
  * target (README, "Several controllers"); the reference adapter's refusal is its own limit.
  */
 const CONVERTED = new Set(['Name', 'DurationPolicy', 'Duration', 'Period', 'Modifiers', 'GrantedTags',
-  'ApplicationRequiredTags', 'ApplicationBlockedTags', 'ExecutionPolicy', 'MaxInstances', 'Priority', 'GrantedAbilities', 'Area',
+  'ApplicationRequiredTags', 'ApplicationBlockedTags', 'ExecutionPolicy', 'MaxInstances', 'OverflowPolicy', 'Priority', 'GrantedAbilities', 'Area',
   // `Executions` names host code (§9.5); one nobody registered is refused when it runs (`unknown-calculation`).
   'Executions',
   // Cue tags (§12.4): notifications only, observed by a `cues` or `active_cues` check.

@@ -42,6 +42,12 @@ Saves, restores and loads (series S, §14). The driver plays three timeline entr
 - In a trace each notification is a `cue` event right after the event that caused it. It has `effect`, `cue`, `type`, that event's `timeline` when it has one, and that event's state. With several controllers it also has `controller` and `states`. A world without `GameplayCues` has no `cue` event.
 - A restore or a load sends no notification. A restored instance that ends later sends `Remove`.
 
+## OverflowPolicy scenarios (X24 to X30, H16)
+
+- These come from an open spec PR and are not in the pinned corpus. The driver reads `OverflowPolicy` inline, checks the `refreshed` outcome and event, and writes `refreshed` trace events. The pinned draft.25 trace schema does not know `refreshed`, so a trace that has one fails validation against the pin.
+- `remove_at` on a refreshing entry removes the oldest instance, the handle the application returned.
+- `after: id` of a `ReplaceOldest` entry is after the removal it makes. In a trace, that removal, and under `RunInSequence` the start of the successor, carry the entry's `timeline`. The same holds for an area target's: the area entry's index; a region's at an `evaluate` entry has that entry's, and at load none.
+
 ## Grant scenarios
 
 Series H (`H01` to `H15`), `S45` to `S53` and `G17` grant abilities. The driver plays them, and `gradeScenario` grades them.

@@ -4,6 +4,8 @@ import type { Operation } from './attributes.ts';
 
 export type DurationPolicy = 'Instant' | 'HasDuration' | 'Infinite';
 export type ExecutionPolicy = 'RunInParallel' | 'RunInSequence' | 'RunInMerge';
+/** What an application at `MaxInstances` does (§9.6 "At the cap"). */
+export type OverflowPolicy = 'Reject' | 'RefreshDuration' | 'ReplaceOldest';
 
 /**
  * An `AttributeBased` magnitude (§9.4.2): `(AttributeValue + preMultiplyAdditive) × coefficient +
@@ -64,6 +66,8 @@ export interface EffectDefinition {
   blockedTags: string[];
   executionPolicy: ExecutionPolicy;
   maxInstances?: number;
+  /** `OverflowPolicy` (§9.6): absent means `Reject`. Only written with `maxInstances`. */
+  overflowPolicy?: Exclude<OverflowPolicy, 'Reject'>;
   priority: number;
   /** `EffectTags` lists `Gameplay.Effect.AuthoritativeOnly`: never applied speculatively (§13.7, §13.8.4). */
   authoritativeOnly?: boolean;
@@ -105,7 +109,7 @@ type Raw = Record<string, unknown>;
 
 const IGNORED = new Set(['$schema', 'EffectTags', 'Metadata']);
 const KNOWN = new Set(['Area', 'Name', 'DurationPolicy', 'Duration', 'Period', 'Modifiers', 'GrantedTags',
-  'ApplicationRequiredTags', 'ApplicationBlockedTags', 'ExecutionPolicy', 'MaxInstances', 'Priority', 'GameplayCues', 'GrantedAbilities', 'Executions']);
+  'ApplicationRequiredTags', 'ApplicationBlockedTags', 'ExecutionPolicy', 'MaxInstances', 'OverflowPolicy', 'Priority', 'GameplayCues', 'GrantedAbilities', 'Executions']);
 const OPERATIONS = new Set<Operation>(['Add', 'Multiply', 'AddPost', 'Override']);
 const DURATION_POLICIES = new Set<DurationPolicy>(['Instant', 'HasDuration', 'Infinite']);
 const EXECUTION_POLICIES = new Set<ExecutionPolicy>(['RunInParallel', 'RunInSequence', 'RunInMerge']);
@@ -216,6 +220,13 @@ export function normalizeEffect(raw: unknown): EffectDefinition {
     const n = raw.MaxInstances;
     if (typeof n !== 'number' || !Number.isInteger(n) || n < 1) fail('MaxInstances', 'must be a positive integer');
     def.maxInstances = n as number;
+  }
+  if (raw.OverflowPolicy !== undefined) {
+    const o = raw.OverflowPolicy;
+    if (o !== 'Reject' && o !== 'RefreshDuration' && o !== 'ReplaceOldest') fail('OverflowPolicy', `unknown value ${JSON.stringify(o)}`);
+    // The schema requires MaxInstances with it (§9.6).
+    if (raw.MaxInstances === undefined) fail('OverflowPolicy', 'requires MaxInstances');
+    if (o !== 'Reject') def.overflowPolicy = o as Exclude<OverflowPolicy, 'Reject'>;
   }
 
   if (raw.GrantedAbilities !== undefined) {
