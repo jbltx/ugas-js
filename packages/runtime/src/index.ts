@@ -27,7 +27,7 @@ export { CurveTable, curveValue, type CurvePoint, type RefusedCurve } from './gc
 export type { PipelineModifier } from './gc/attributes.ts';
 export { controllerFromConfig, type ControllerFromConfigOptions } from './gc/from-config.ts';
 export { advanceAllUntil, flushAll } from './gc/clock.ts';
-export type { ApplyOptions, AreaTarget } from './gc/controller.ts';
+export type { ApplyOptions, AreaTarget, RefusedExpirationEffect } from './gc/controller.ts';
 export type { BoundModifier } from './gc/attributes.ts';
 export {
   activationOwnedTagsEffect, normalizeAbility,
@@ -71,4 +71,4 @@ export {
   type RegionMembership, type SerializedAbilityGrant, type SerializedAttribute, type SerializedAttributeSet,
 } from './persistence.ts';
 export { WORLD_SAVE_EXTENSION, type SavedInstance, type WorldSave } from './world-save.ts';
-export { advanceSnapshot, advanceWorldSave, type AdvancedSnapshot, type AdvancedWorldSave, type AdvanceOptions, type AdvanceSnapshotOptions, type MissedExecutions } from './offline.ts';
+export { advanceSnapshot, advanceWorldSave, type AdvancedSnapshot, type AdvancedWorldSave, type AdvanceOptions, type AdvanceSnapshotOptions, type MissedExecutions, type MissedExpiration } from './offline.ts';

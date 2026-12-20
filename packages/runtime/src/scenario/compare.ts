@@ -35,7 +35,7 @@ export function expectedValue(exp: CoreExpectation): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   const e = exp as unknown as Record<string, unknown>;
   for (const k of ['current', 'base', 'tags', 'all_tags', 'has_tags', 'count', 'outcome', 'targets', 'reason', 'sequence', 'cues', 'affordable', 'active', 'removed', 'effects', 'grants',
-    'issues_grant_handles', 'list', 'copies', 'activation_order', 'capture_timestamp', 'last_handles', 'stream'])
+    'issues_grant_handles', 'list', 'expirations', 'copies', 'activation_order', 'capture_timestamp', 'last_handles', 'stream'])
     if (e[k] !== undefined) out[k] = e[k];
   return out;
 }
@@ -201,6 +201,16 @@ export function judgeCoreExpectation(exp: CoreExpectation, obs: unknown, tol: To
           numbersEqual(g.period, w.period, tol) && intEqual(g.count, w.count) && g.on_application === w.on_application;
       });
       if (!ok) diff('list', want, got);
+      // Optional second list (MissedExpiration): in order, `at` within the tolerance, the rest exactly.
+      if (exp.expirations !== undefined) {
+        const wx = exp.expirations, gx = obs.expirations;
+        const same = Array.isArray(gx) && gx.length === wx.length && wx.every((w, i) => {
+          const g: unknown = gx[i];
+          return isObj(g) && g.owner === w.owner && g.effect === w.effect && g.apply === w.apply && numbersEqual(g.at, w.at, tol) &&
+            Array.isArray(g.effects) && g.effects.length === w.effects.length && w.effects.every((n, k) => (g.effects as unknown[])[k] === n);
+        });
+        if (!same) diff('expirations', wx, gx);
+      }
       break;
     }
   }

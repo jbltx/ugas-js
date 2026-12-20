@@ -7,7 +7,8 @@
 // instance's executions are listed instead. Its structure (records, timers, queues, order, handles,
 // grants, memberships) is that of live play; its values (Base Values, ExecutionCount, streams) are
 // those of the capture. This runtime's choice (§14.5 "implementations SHOULD document their
-// choice"): the functions return the list, and nothing executes it.
+// choice"): the functions return the list, and nothing executes it. Likewise the applications an
+// expiry in the gap would make (§9.2 `ExpirationEffects`) are listed in `expirations`, not made.
 import { errorCode, InvalidSavedStateError } from './errors.ts';
 import { gameCurves, type Game } from './game.ts';
 import { ControllerGroup, GameplayController, sameInstant } from './gc/controller.ts';
@@ -37,6 +38,21 @@ export interface MissedExecutions {
    * the gap (at its start time), which is not counted in `ExecutionCount` (§14.3.3).
    */
   OnApplication: boolean;
+}
+
+/**
+ * §14.5 `MissedExpiration`: a record that expired in the gap and whose effect lists
+ * `ExpirationEffects` (§9.2). The advance makes none of these applications: it lists them.
+ */
+export interface MissedExpiration {
+  /** The GC that held the instance: the snapshot's `OwnerActorID` (in a world save, the `InstanceId`). */
+  Owner: string;
+  /** The instance's record as it was in the document before the advance. */
+  Record: ActiveEffectRecord;
+  /** Tick time after capture of its expiry: 0 < At <= elapsed. */
+  At: number;
+  /** The names its effect's `ExpirationEffects` lists that the game has, in listed order (a record with none is not listed). */
+  Effects: string[];
 }
 
 /** Options of an advance. */
@@ -78,13 +94,18 @@ export interface AdvanceSnapshotOptions extends AdvanceOptions {
  */
 export interface AdvancedSnapshot {
   snapshot: GCSnapshot;
+  /** §14.5 `MissedEvents.Executions`. */
   missed: MissedExecutions[];
+  /** §14.5 `MissedEvents.Expirations`: in the order the expiries were processed; none is applied. */
+  expirations: MissedExpiration[];
 }
 
 /** A world save advanced by `advanceWorldSave`; one list for the whole save, ordered as `AdvancedSnapshot.missed`. */
 export interface AdvancedWorldSave {
   save: WorldSave;
   missed: MissedExecutions[];
+  /** As `AdvancedSnapshot.expirations`, one list for the whole save, each entry naming its `Owner`. */
+  expirations: MissedExpiration[];
 }
 
 /** What the advancement reads of the game: an effect by name, and how many grants its instance makes. */
@@ -131,7 +152,7 @@ interface Run {
  * time resolution is taken at (§9.3 rule 7): 0 for a lone snapshot, the save's `Time` for a world.
  * The caller has checked the document and `elapsed > 0`.
  */
-function advanceDocument(snaps: readonly GCSnapshot[], elapsed: number, base: number, defs: Definitions, world: boolean): MissedExecutions[] {
+function advanceDocument(snaps: readonly GCSnapshot[], elapsed: number, base: number, defs: Definitions, world: boolean): { missed: MissedExecutions[]; expirations: MissedExpiration[] } {
   // Every comparison of two times is one of instants (§9.3 rule 7), at the document's clock.
   const same = (a: number, b: number) => sameInstant(base + a, base + b);
   const atOrBefore = (a: number, b: number) => a <= b || (Number.isFinite(a) && same(a, b));
@@ -141,6 +162,16 @@ function advanceDocument(snaps: readonly GCSnapshot[], elapsed: number, base: nu
     } catch (e) {
       if (errorCode(e)) return refuse('content-mismatch', `${where}: effect ${JSON.stringify(r.EffectClass)} can no longer be read: ${(e as Error).message}`, e);
       return refuse('unknown-reference', `${where}: effect ${JSON.stringify(r.EffectClass)}: no such effect`, e);
+    }
+  };
+  // Whether the game has an effect: as `definition` tells them apart, a name `defs.effect` fails for
+  // with no error code is one the game does not have; one it cannot read is one it has.
+  const has = (name: string): boolean => {
+    try {
+      defs.effect(name);
+      return true;
+    } catch (e) {
+      return errorCode(e) !== undefined;
     }
   };
   const newRun = (snap: GCSnapshot, record: ActiveEffectRecord, start: number, started: boolean): Run => ({
@@ -162,6 +193,7 @@ function advanceDocument(snaps: readonly GCSnapshot[], elapsed: number, base: nu
   const waiting = new Set(snaps.flatMap((s) => s.ActiveEffects.filter(isWaiting)));
   const dropped = new Map<GCSnapshot, Set<string>>();
   let changed = false;
+  const expirations: MissedExpiration[] = [];
 
   // 1. Expiries and starts, in the order of §9.3 rule 4: by time; at one instant, in the order the
   // instances became active. A record that starts follows the one that expired (§9.6), so starts of
@@ -177,6 +209,9 @@ function advanceDocument(snaps: readonly GCSnapshot[], elapsed: number, base: nu
       const set = dropped.get(x.snap) ?? new Set<string>();
       set.add(x.record.Handle);
       dropped.set(x.snap, set);
+      // §9.2, §14.5: listed, in expiry order, and not applied.
+      const effects = (definition(x.snap.OwnerActorID, x.record).expirationEffects ?? []).filter(has);
+      if (effects.length) expirations.push({ Owner: x.snap.OwnerActorID, Record: x.saved, At: x.end, Effects: effects });
       if (!x.record.ExecutionPolicyState) continue;
       // The hand-over (§9.6): the lowest QueueIndex left of its queue starts at x.end.
       let next: ActiveEffectRecord | undefined;
@@ -255,8 +290,8 @@ function advanceDocument(snaps: readonly GCSnapshot[], elapsed: number, base: nu
   // or started, the copies are not values of the advanced state, in any snapshot (a live Source
   // magnitude reads another GC): every copy of the document is removed. SourceLastValues stays.
   if (changed) for (const s of snaps) for (const set of s.AttributeSets) for (const a of set.Attributes) delete a.CurrentValue;
-  // In the order the instances became active (the rank of `runs`).
-  return missed;
+  // In the order the instances became active (the rank of `runs`); expirations in expiry order.
+  return { missed, expirations };
 }
 
 function stampSnapshot(s: GCSnapshot, options: AdvanceOptions | undefined): void {
@@ -314,10 +349,10 @@ export function advanceSnapshot(gc: GameplayController, snapshot: unknown, elaps
   checkSnapshot(snapshot);
   checkAsLoad(gc, snapshot, options?.load, options?.game);
   const s = clone(snapshot);
-  if (elapsed === 0) return { snapshot: s, missed: [] };
-  const missed = advanceDocument([s], elapsed, 0, definitionsOf(gc), false);
+  if (elapsed === 0) return { snapshot: s, missed: [], expirations: [] };
+  const { missed, expirations } = advanceDocument([s], elapsed, 0, definitionsOf(gc), false);
   stampSnapshot(s, options);
-  return { snapshot: s, missed };
+  return { snapshot: s, missed, expirations };
 }
 
 /** The game's definitions, read through a controller that registers nothing. */
@@ -359,11 +394,11 @@ export function advanceWorldSave(game: Game, save: unknown, elapsed: number, opt
   checkWorldSave(save);
   checkWorldAsLoad(game, save, options?.calculations);
   const w = clone(save);
-  if (elapsed === 0) return { save: w, missed: [] };
-  const missed = advanceDocument(w.Instances.map((i) => i.Snapshot), elapsed, w.Time, gameDefinitions(game, options?.calculations), true);
+  if (elapsed === 0) return { save: w, missed: [], expirations: [] };
+  const { missed, expirations } = advanceDocument(w.Instances.map((i) => i.Snapshot), elapsed, w.Time, gameDefinitions(game, options?.calculations), true);
   w.Time += elapsed;
   if (options?.captureTimestamp !== undefined) w.CaptureTimestamp = options.captureTimestamp;
   else delete w.CaptureTimestamp;
   for (const i of w.Instances) stampSnapshot(i.Snapshot, options);
-  return { save: w, missed };
+  return { save: w, missed, expirations };
 }
