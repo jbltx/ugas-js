@@ -84,7 +84,8 @@ describe('run trace', () => {
     const at2 = t.events.filter((e) => e.at === 2).map((e) => [e.event, e.effect ?? e.ability, e.timeline]);
     expect(at2).toEqual([
       ['applied', 'GE_NitroCost', 2], ['applied', 'GE_NitroCooldown', 2], ['activated', 'GA_NitroBoost', 2],
-      ['applied', 'GE_NitroBoost', undefined], ['ended', 'GA_NitroBoost', undefined],
+      // GE_NitroBoost lists GameplayCue.Vehicle.NitroFlame: its Add follows its applied (§12.4).
+      ['applied', 'GE_NitroBoost', undefined], ['cue', 'GE_NitroBoost', undefined], ['ended', 'GA_NitroBoost', undefined],
     ]);
     expect(t.events.find((e) => e.at === 0.5)).toMatchObject({ event: 'rejected', ability: 'GA_NitroBoost', timeline: 0 });
     // Generated owned-tags effects have no event.

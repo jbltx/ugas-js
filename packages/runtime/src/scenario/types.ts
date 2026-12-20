@@ -118,6 +118,12 @@ export type GrantRef = { held_by: string; entry?: number } | { grant: string } |
  */
 export interface ObservedGrant { ability: string; level: number; input?: string; held_by?: string | null }
 
+/** One cue notification as a `cues` check lists it: `effect` is the `EffectName` of what caused it. */
+export interface ObservedCue { at: number; cue: string; type: 'Execute' | 'Add' | 'Remove'; effect: string }
+
+/** One entry of `GetActiveCues` as an `active_cues` check lists it. */
+export interface ActiveCueEntry { cue: string; effect: string; level: number }
+
 /** A controller of an inline world with several controllers (engine part "Several controllers"). */
 export interface InlineController { id: string; seed?: string; attributes: Json[]; owned_tags?: string[] }
 
@@ -137,6 +143,10 @@ export type CoreExpectation =
    */
   | { check: 'application'; id: string; outcome: Outcome | 'made'; targets?: AreaTargetOutcome[] }
   | { check: 'events'; controller?: string; effect: string; sequence: { event: string; at: number }[] }
+  /** The controller's cue notifications in the order sent (§12.4), or only those of the tag `cue`. */
+  | { check: 'cues'; controller?: string; cue?: string; sequence: ObservedCue[] }
+  /** What `GetActiveCues` (§12.4) returns at one moment. */
+  | { check: 'active_cues'; controller?: string; at?: number; after?: string; before?: string; cues: ActiveCueEntry[] }
   /** `level`: the level of the grant whose cost is checked (§9.9), an integer of at least 1; default 1. */
   | { check: 'affordable'; controller?: string; at: number; cost: string; level?: number; affordable: boolean }
   | { check: 'activation'; id: string; outcome: ActivationOutcome }
@@ -224,7 +234,10 @@ export interface CoreObservation {
   active?: boolean;
   /** `ungrant`: what `RemoveAbility` returned. */
   removed?: boolean;
-  sequence?: { event: string; at: number }[];
+  /** `events`: `{event, at}`; `cues`: the notifications. */
+  sequence?: ({ event: string; at: number } | ObservedCue)[];
+  /** `active_cues`: what `GetActiveCues` returned. */
+  cues?: ActiveCueEntry[];
   affordable?: boolean;
   loaded?: boolean;
   /** `grants`: every grant in grant order. */

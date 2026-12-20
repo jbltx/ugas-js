@@ -34,7 +34,7 @@ const intEqual = (actual: unknown, expected: number) =>
 export function expectedValue(exp: CoreExpectation): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   const e = exp as unknown as Record<string, unknown>;
-  for (const k of ['current', 'base', 'tags', 'all_tags', 'count', 'outcome', 'targets', 'reason', 'sequence', 'affordable', 'active', 'removed', 'effects', 'grants',
+  for (const k of ['current', 'base', 'tags', 'all_tags', 'count', 'outcome', 'targets', 'reason', 'sequence', 'cues', 'affordable', 'active', 'removed', 'effects', 'grants',
     'issues_grant_handles', 'list', 'copies', 'activation_order', 'capture_timestamp', 'last_handles', 'stream'])
     if (e[k] !== undefined) out[k] = e[k];
   return out;
@@ -111,6 +111,28 @@ export function judgeCoreExpectation(exp: CoreExpectation, obs: unknown, tol: To
         if (g.event !== w.event) diffs.push({ path: `sequence[${i}].event`, expected: w.event, observed: seen(g.event) });
         if (!numbersEqual(g.at, w.at, tol)) diffs.push({ path: `sequence[${i}].at`, expected: w.at, observed: seen(g.at) });
       }
+      break;
+    }
+    case 'cues': {
+      // Every notification in the order sent, compared exactly; `at` within the tolerance (README, "cues").
+      const got = obs.sequence;
+      const want = exp.sequence;
+      const same = (g: unknown, w: (typeof want)[number]) => isObj(g) && Object.keys(g).length === 4 &&
+        g.cue === w.cue && g.type === w.type && g.effect === w.effect && numbersEqual(g.at, w.at, tol);
+      if (Array.isArray(got) && got.length === want.length && want.every((w, i) => same(got[i], w))) break;
+      problems.push(`sequence: expected ${JSON.stringify(want)}, got ${JSON.stringify(got)}`);
+      if (!Array.isArray(got)) { diffs.push({ path: 'sequence', expected: want, observed: seen(got) }); break; }
+      for (let i = 0; i < Math.max(want.length, got.length); i++)
+        if (want[i] === undefined || !same(got[i], want[i]!)) diffs.push({ path: `sequence[${i}]`, expected: seen(want[i]), observed: seen(got[i]) });
+      break;
+    }
+    case 'active_cues': {
+      // What GetActiveCues returns, in order, each entry exactly; `level` an integer (README, "active_cues").
+      const got = obs.cues;
+      const want = exp.cues;
+      const same = (g: unknown, w: (typeof want)[number]) => isObj(g) && Object.keys(g).length === 3 &&
+        g.cue === w.cue && g.effect === w.effect && intEqual(g.level, w.level);
+      if (!(Array.isArray(got) && got.length === want.length && want.every((w, i) => same(got[i], w)))) diff('cues', want, got);
       break;
     }
     case 'affordable':

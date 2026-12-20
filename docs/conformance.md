@@ -30,6 +30,16 @@ Saves, restores and loads (series S, §14). The driver plays three timeline entr
 - `{"at": t, "advance": name | {…}, "by": d, "as": name, "timestamp"?: n}` calls `advanceSnapshot` (§14.5) on a save, an earlier advance's result or a `GCSnapshot` written inline, with `by` as `elapsed` and `timestamp` as `captureTimestamp`, checked with the options a restore uses. It keeps the result under `as`, which a later `restore`, `advance` or `saved` check names; the controller is not touched. An `advance` check observes `{ "outcome": "advanced", "issues_grant_handles": <LastGrantHandle above the source's> }`, or `{ "outcome": "refused" }` with the §14.4.1 reason (none for a negative `by`). A `missed` check observes the list, each entry with `effect`, `apply` (the id of the applying entry, null for a record of a written document), `first_at`, `period`, `count` and `on_application`. A `saved` check also compares `copies`, `activation_order`, `capture_timestamp` and `last_handles`. The trace has one `advanced` or `refused` event with `advance` and `timeline`, and the state before it.
 - In a scene scenario a `save` is a world save, a `restore` puts the world back, a `load` takes a written world save and an `advance` advances one as a whole, each `missed` entry naming its `owner` (`E70` to `E101`). With several controllers and no scene a `save` names its `controller` and captures it alone, and its `restore` replaces it in place; there is no `load` and no `advance`. The other combinations are `scenario-invalid`.
 
+## Cue scenarios
+
+- An effect's `GameplayCues` is read the same way inline and in a pack. The pack adapter keeps it; it no longer drops it as inert. A tag listed twice counts once, because the runtime keeps each tag once.
+- The driver does not work out cues itself. It watches every cue the group records, through the group's internal observer, in the order the runtime sends them. These are the same notifications `drainCues` hands out.
+- A `cues` check lists the controller's notifications in order, each `{at, cue, type, effect}`, on scenario time. With `cue` it keeps that tag only. The comparer checks the list exactly and in order, with `at` within the tolerance.
+- An `active_cues` check reads `activeCues()` at its `at`, `after` or `before` moment, each entry `{cue, effect, level}`. The comparer checks the list exactly and in order, and `level` must be an integer. The order is the runtime's: the order the first instances became active, then the effect's cue list.
+- An `events` check reads the effect events only, so cue notifications never show in it.
+- In a trace each notification is a `cue` event right after the event that caused it. It has `effect`, `cue`, `type`, that event's `timeline` when it has one, and that event's state. With several controllers it also has `controller` and `states`. A world without `GameplayCues` has no `cue` event.
+- A restore or a load sends no notification. A restored instance that ends later sends `Remove`.
+
 ## Grant scenarios
 
 Series H (`H01` to `H15`), `S45` to `S53` and `G17` grant abilities. The driver plays them, and `gradeScenario` grades them.

@@ -500,6 +500,7 @@ export class ControllerGroup {
   /** @internal Called by a member for each cue it triggers (§12). Never read by gameplay. */
   recordCue(controller: GameplayController, cue: CueEvent): void {
     this.cueLog.push({ controller, cue });
+    this.observer?.cue?.(controller, cue);
   }
 
   /** @internal The next key of the ordering sequence, to unwind back to (see `unwindOrder`). */
@@ -556,12 +557,14 @@ export class ControllerGroup {
   /**
    * @internal Watches the group for a run trace: `created` once a member is constructed (its Base
    * Values and owned tags, before anything else is applied to it), `effect` after every effect event,
-   * `ability` after every ability event, each with the state already changed.
+   * `ability` after every ability event, each with the state already changed; `cue` for every cue
+   * the group records (§12.4), as it is recorded, so right after the event that caused it.
    */
   observer?: {
     created(controller: GameplayController): void;
     effect(controller: GameplayController, event: EffectEvent): void;
     ability(controller: GameplayController, event: AbilityEvent): void;
+    cue?(controller: GameplayController, cue: CueEvent): void;
   };
 }
 

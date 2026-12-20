@@ -23,8 +23,10 @@ export interface PackSpec {
 const CONVERTED = new Set(['Name', 'DurationPolicy', 'Duration', 'Period', 'Modifiers', 'GrantedTags',
   'ApplicationRequiredTags', 'ApplicationBlockedTags', 'ExecutionPolicy', 'MaxInstances', 'Priority', 'GrantedAbilities', 'Area',
   // `Executions` names host code (§9.5); one nobody registered is refused when it runs (`unknown-calculation`).
-  'Executions']);
-const INERT = new Set(['$schema', 'EffectTags', 'GameplayCues', 'Metadata']);
+  'Executions',
+  // Cue tags (§12.4): notifications only, observed by a `cues` or `active_cues` check.
+  'GameplayCues']);
+const INERT = new Set(['$schema', 'EffectTags', 'Metadata']);
 const ATTRIBUTE_BASED = new Set(['Type', 'BackingAttribute', 'Source', 'Coefficient',
   'PreMultiplyAdditive', 'PostMultiplyAdditive', 'Snapshot']);
 
