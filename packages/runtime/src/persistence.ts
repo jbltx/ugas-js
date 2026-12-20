@@ -577,9 +577,9 @@ export function planRestore(gc: GameplayController, data: unknown, options: Plan
       unknown(`effect ${JSON.stringify(r.EffectClass)}: no such effect`, e);
     }
   }
-  for (const name of new Set(s.ActiveEffects.flatMap((r) => r.SourceAbility ?? [])))
-    if (!gc.knowsAbility(name)) unknown(`ability ${JSON.stringify(name)}: no such ability`);
-  for (const name of new Set(s.GrantedAbilities.map((g) => g.AbilityClass)))
+  // A `SourceAbility` grants nothing: it is the name the instance carries (§14.3.2), so one the data
+  // defines is known, also when the runtime would refuse to grant it.
+  for (const name of new Set([...s.ActiveEffects.flatMap((r) => r.SourceAbility ?? []), ...s.GrantedAbilities.map((g) => g.AbilityClass)]))
     if (!gc.definesAbility(name)) unknown(`ability ${JSON.stringify(name)}: no such ability`);
   const regionDefs = (s.Regions ?? []).map((m) => options.regions?.find((r) => r.name === m.Region) ?? unknown(`region ${JSON.stringify(m.Region)}: no such region`));
   // A saved grant the runtime refuses to grant, read or not (§14.4.1, §4.3, §8.3).
