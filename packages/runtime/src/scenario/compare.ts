@@ -34,7 +34,7 @@ const intEqual = (actual: unknown, expected: number) =>
 export function expectedValue(exp: CoreExpectation): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   const e = exp as unknown as Record<string, unknown>;
-  for (const k of ['current', 'base', 'tags', 'all_tags', 'count', 'outcome', 'targets', 'reason', 'sequence', 'cues', 'affordable', 'active', 'removed', 'effects', 'grants',
+  for (const k of ['current', 'base', 'tags', 'all_tags', 'has_tags', 'count', 'outcome', 'targets', 'reason', 'sequence', 'cues', 'affordable', 'active', 'removed', 'effects', 'grants',
     'issues_grant_handles', 'list', 'copies', 'activation_order', 'capture_timestamp', 'last_handles', 'stream'])
     if (e[k] !== undefined) out[k] = e[k];
   return out;
@@ -74,6 +74,20 @@ export function judgeCoreExpectation(exp: CoreExpectation, obs: unknown, tol: To
           const g = Object.hasOwn(got, name) ? got[name] : undefined;
           const ok = isExact ? intEqual(g, w) : numbersEqual(g, w, tol);
           if (!ok) diff(`${key}.${name}`, w, g);
+        }
+      }
+      // has_tags: each listed tag held whatever its count, its AllTagCounts entry at least 1 (§7.2, §7.3).
+      if (exp.has_tags) {
+        const got = obs.all_tags;
+        if (!isObj(got)) {
+          diffs.push({ path: 'has_tags', expected: exp.has_tags, observed: seen(got) });
+          problems.push('has_tags: all_tags missing from the observation');
+        } else for (const tag of exp.has_tags) {
+          const g = Object.hasOwn(got, tag) ? got[tag] : undefined;
+          if (!(isNum(g) && Number.isInteger(g) && g >= 1)) {
+            diffs.push({ path: `has_tags.${tag}`, expected: 'held (AllTagCounts at least 1)', observed: seen(g) });
+            problems.push(`has_tags.${tag}: expected the tag held, got an AllTagCounts of ${JSON.stringify(g)}`);
+          }
         }
       }
       break;

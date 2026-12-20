@@ -79,4 +79,5 @@ An effect uses it with `Executions: [{ CalculatorClass: ShieldAbsorb }]`. This e
 - A pack gives no seed. A pack controller's stream is seeded from its place in the scenario, so it is the same on every run, and so are the draws.
 - The result records only the names, in `replay.options.calculations`. A replay needs the same code.
 - An effect naming a calculation that was not given grades as `unsupported`, code `not-implemented`, stage `data`, with a message that names the effect and the calculation. This is the same whether the effect is found when the controllers are created or later in the run. With no `calculations`, every such effect grades this way.
+- A `state` check with `has_tags` grades as `error`, code `scenario-invalid`, while the pin is `1.0.0-draft.26`: its format schema does not list the key. The driver reads it, so it grades once the pin moves.
 - An inline world's `Roll` entries are registered under names that start with `Roll `. A given calculation with the same name is `scenario-invalid`. A malformed calculation (no `execute`, a bad capture) is `data-refused`.
