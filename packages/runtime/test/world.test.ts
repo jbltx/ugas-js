@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import { createWorld, loadGame, SceneRefusedError, type Game } from '../src/index.ts';
 import { arenaFiles } from './helpers.ts';
 
-const S = 'https://ugas.jbltx.com/v1.0.0-draft.27/schemas';
+const S = 'https://ugas.jbltx.com/v1.0.0-draft.28/schemas';
 
 function arena(): Game {
   return loadGame(arenaFiles()).game;
