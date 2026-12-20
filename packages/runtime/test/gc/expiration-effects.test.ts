@@ -361,6 +361,22 @@ describe('rule 7: at most one link in an instant', () => {
     late.advance(3.5);
     expect(links).toBe(3);
   });
+
+  test('RunInSequence: an instance an expiry queued keeps the bound when it is promoted (Duration 1e-12 at a clock of 0)', () => {
+    const gc = make([{ Name: 'A', DurationPolicy: 'HasDuration', Duration: 1e-12, ExecutionPolicy: 'RunInSequence', ExpirationEffects: ['A'] }]);
+    gc.applyEffect('A'); gc.applyEffect('A');
+    gc.advance(1e-6);
+    // A1 and A2 are ordinary: each expiry applies A (A3, then A4), queued behind the successor that
+    // started first. A3 and A4 were applied by an expiry of this instant: they start, expire and apply nothing.
+    expect(gc.events.map((e) => `${e.event}#${e.handle}`)).toEqual([
+      'applied#1', 'queued#2',
+      'expired#1', 'applied#2', 'queued#3',
+      'expired#2', 'applied#3', 'queued#4',
+      'expired#3', 'applied#4',
+      'expired#4',
+    ]);
+    expect(gc.activeEffects()).toEqual([]);
+  });
 });
 
 describe('rule 8: an unknown name', () => {
