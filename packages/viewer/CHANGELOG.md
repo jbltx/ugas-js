@@ -1,5 +1,28 @@
 # @ugas/viewer
 
+## 0.6.0
+
+### Minor Changes
+
+- b8c7afa: [Added] The `@ugas/runtime` package ships the standalone replay page at `dist/replay/ugas-replay.html`, exported as `@ugas/runtime/replay.html`, so it can be copied out of `node_modules` without a GitHub download.
+- 7f06e18: [Added] The scenario driver reads `GameplayCues` on inline and pack effects, writes `cue` events in run traces, and runs the `cues` and `active_cues` checks (§12.4).
+
+### Patch Changes
+
+- 7b9afb9: [Added] The scenario driver reads `level` on an `affordable` check: the cost is checked at the level of the grant (§9.9), level 1 without one.
+- fd21bd1: [Changed] A scene with two regions of the same `Name` is refused (§17.4, §18.5): `createWorld` throws a `SceneRefusedError` and creates nothing. A save names a region by its `Name`, so the two could not be told apart.
+- 0469d8d: [Changed] The replay page shows a `cue` trace event with its notification and its cue tag (`cue Add`, `GameplayCue.Fire (Burn)`), next to the effect that sent it.
+- ee74d07: [Added] Each GitHub release attaches `ugas-replay.html`, the replay page built into one self-contained HTML file that opens from disk or with `?result=<url>` and shows the runtime version it was built with.
+- eca5507: [Added] The scenario driver reads `has_tags` on a `state` check: each listed tag must be held, its `AllTagCounts` at least 1, whatever its count (§7.2, §7.3).
+- Updated dependencies [7b9afb9]
+- Updated dependencies [fd21bd1]
+- Updated dependencies [0469d8d]
+- Updated dependencies [b8c7afa]
+- Updated dependencies [ee74d07]
+- Updated dependencies [7f06e18]
+- Updated dependencies [eca5507]
+  - @ugas/runtime@0.6.0
+
 ## 0.5.0
 
 ### Minor Changes
