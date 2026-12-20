@@ -66,8 +66,8 @@ function coreObservations(s: CoreScenario): CoreObservation[] {
       case 'executions': return { count: e.count };
       case 'application': return { outcome: e.outcome };
       case 'events': return { sequence: clone(e.sequence) };
-      case 'cues': return { sequence: clone(e.sequence) };
-      case 'active_cues': return { cues: clone(e.cues) };
+      case 'cues': return { sequence: clone(e.sequence).map((c) => ({ ...c, effect: c.effect ?? 'Effect' })) };
+      case 'active_cues': return { cues: clone(e.cues).map((c) => ({ effect: 'Effect', level: 1, ...c })) };
       case 'affordable': return { affordable: e.affordable };
       case 'activation': return { outcome: e.outcome };
       case 'active': return { active: e.active };
