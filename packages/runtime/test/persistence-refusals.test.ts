@@ -56,7 +56,7 @@ describe('1. a record instigated by another GC holds every Attribute its late So
   });
 
   test('1a/1b/1c/1d in a world save', () => {
-    const siphon = { path: 'entities/extra_effects.yaml', text: ['$schema: https://ugas.jbltx.com/v1.0.0-draft.25/schemas/gameplay_effect.json', 'Name: Siphon', 'DurationPolicy: Infinite',
+    const siphon = { path: 'entities/extra_effects.yaml', text: ['$schema: https://ugas.jbltx.com/v1.0.0-draft.26/schemas/gameplay_effect.json', 'Name: Siphon', 'DurationPolicy: Infinite',
       'Modifiers:', '  - Attribute: Armor', '    Operation: Add', '    Magnitude: { Type: AttributeBased, BackingAttribute: AttackPower }', ''].join('\n') };
     const game = loadGame([...arenaFiles(), siphon]).game;
     const w = createWorld(game, 'Arena');
@@ -181,7 +181,7 @@ describe('2. a set or attribute the target does not register', () => {
 });
 
 describe('3. a Regions entry', () => {
-  const S = 'https://ugas.jbltx.com/v1.0.0-draft.25/schemas';
+  const S = 'https://ugas.jbltx.com/v1.0.0-draft.26/schemas';
   const other = { path: 'other_scene.yaml', text: `$schema: ${S}/scene.json\nName: Other\nPlacements:\n  - Controller: Goblin\n    InstanceId: g\n    Position: [100, 0, 0]\nRegions:\n  - Name: Elsewhere\n    Shape: Sphere\n    Origin: [0, 0, 0]\n    Radius: 2\n` };
   const game = () => loadGame([...arenaFiles(), other]).game;
   const withRegion = (name: string) => {

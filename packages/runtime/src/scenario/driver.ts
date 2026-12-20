@@ -8,7 +8,7 @@ import type { ActivationResult, AbilityHandle, GrantedAbility } from '../gc/abil
 import type { AttributeDefinition } from '../gc/attributes.ts';
 import { activationOwnedTagsEffect } from '../gc/abilities.ts';
 import {
-  ControllerGroup, GameplayController, OWNED_TAGS_EFFECT, sameInstant, type ApplyResult, type AreaTarget, type Vec3,
+  ControllerGroup, GameplayController, OWNED_TAGS_EFFECT, sameInstant, type ApplyResult, type AreaTarget, type CueEvent, type Vec3,
 } from '../gc/controller.ts';
 import { tagAndParents } from '../gc/tags.ts';
 import type { ExecutionCalculation } from '../gc/executions.ts';
@@ -17,7 +17,7 @@ import { advanceSnapshot, advanceWorldSave, type MissedExecutions } from '../off
 import type { WorldSave } from '../world-save.ts';
 import { attributeSetsOf, captureController, restoreController, type AttributeSetLayout, type GCSnapshot } from '../persistence.ts';
 import { packController, type PackSpec } from './pack.ts';
-import { ScenarioError, UNSUPPORTED, type CoreObservation, type CoreScenario, type GrantRef, type InlineConfiguration, type Json, type ObservedGrant } from './types.ts';
+import { ScenarioError, UNSUPPORTED, type ActiveCueEntry, type CoreObservation, type CoreScenario, type GrantRef, type InlineConfiguration, type Json, type ObservedGrant } from './types.ts';
 
 type Position = [number, number, number];
 
@@ -32,6 +32,8 @@ export interface ControllerState {
   abilities: { ability: string; active: boolean }[];
   /** Every grant in grant order, as `grantedAbilities()` lists it; only when the world can hold a grant. */
   grants?: GrantedAbility[];
+  /** What `activeCues()` returns (§12.4 `GetActiveCues`); only when the scenario has an `active_cues` check. */
+  cues?: ActiveCueEntry[];
 }
 
 /** Every controller's state at one instant, keyed by controller id (`''` for a single controller). */
@@ -71,6 +73,9 @@ export interface TraceEvent {
   advance?: string;
   /** `refused`: the §14.4.1 reason. */
   reason?: SaveRefusalReason;
+  /** `cue`: the cue tag and the notification (§12.4). */
+  cue?: string;
+  type?: CueEvent['type'];
   timeline?: number;
   controller?: string;
   state?: TraceState;
@@ -500,7 +505,7 @@ function worldDocument(spec: SceneSpec, doc: unknown, to: 'in' | 'out'): unknown
   return copy;
 }
 
-function controllerState(gc: GameplayController, withGrants = false): ControllerState {
+function controllerState(gc: GameplayController, withGrants = false, withCues = false): ControllerState {
   const current: Record<string, number> = {};
   const base: Record<string, number> = {};
   for (const n of gc.attributeNames) {
@@ -514,6 +519,7 @@ function controllerState(gc: GameplayController, withGrants = false): Controller
     effects: gc.activeEffects().filter((e) => e.effect !== OWNED_TAGS_EFFECT).map((e) => e.effect),
     abilities: gc.grantedAbilities().map((g) => ({ ability: g.ability, active: gc.isAbilityActive(g.handle) })),
     ...(withGrants && { grants: gc.grantedAbilities() }),
+    ...(withCues && { cues: gc.activeCues().map((c) => ({ cue: c.cue, effect: c.effect, level: c.level })) }),
   };
 }
 
@@ -553,6 +559,18 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
   // stamps, when it is stamped.
   let off = 0;
   const recorder = trace ? traceRecorder(group, sceneSpec, withGrants, () => off) : undefined;
+  // Every cue notification of the group (§12.4), as the runtime records it, on scenario time: the
+  // `cues` checks read it. The GC is resolved to its id when observed.
+  const cueLog: { gc: GameplayController; at: number; cue: string; type: CueEvent['type']; effect: string }[] = [];
+  const traced = group.observer;
+  group.observer = {
+    created: (gc) => traced?.created(gc), effect: (gc, e) => traced?.effect(gc, e), ability: (gc, e) => traced?.ability(gc, e),
+    cue: (gc, c) => {
+      cueLog.push({ gc, at: c.at + off, cue: c.cue, type: c.type, effect: c.effect });
+      traced?.cue?.(gc, c);
+    },
+  };
+  const withCues = s.expect.some((e) => e.check === 'active_cues');
   const positions = new Map<string, Position>();
   let world: World | undefined;
   let gcs: Map<string, GameplayController>;
@@ -814,10 +832,10 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
       continue;
     }
     const gc = named(e.controller);
-    if (e.check === 'state') {
+    if (e.check === 'state' || e.check === 'active_cues') {
       if (e.before !== undefined) indexOf(e.before);
       if (e.after !== undefined) indexOf(e.after);
-      for (const n of [...Object.keys(e.current ?? {}), ...Object.keys(e.base ?? {})])
+      if (e.check === 'state') for (const n of [...Object.keys(e.current ?? {}), ...Object.keys(e.base ?? {})])
         if (gc && !gc.attributeNames.includes(n))
           throw new ScenarioError('scenario-missing', `${s.id}: controller ${JSON.stringify(e.controller ?? ONLY)} has no attribute ${JSON.stringify(n)}`);
     }
@@ -834,12 +852,12 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
   const times = [0, s.duration, ...s.timeline.flatMap((e) => [e.at, ...(e.remove_at === undefined ? [] : [e.remove_at]),
     ...(e.cancel_at === undefined ? [] : [e.cancel_at]), ...(e.ungrant_at === undefined ? [] : [e.ungrant_at])])];
   for (const e of s.expect)
-    if ((e.check === 'state' || e.check === 'affordable' || e.check === 'active' || e.check === 'grants') && e.at !== undefined) times.push(e.at);
+    if ((e.check === 'state' || e.check === 'affordable' || e.check === 'active' || e.check === 'grants' || e.check === 'active_cues') && e.at !== undefined) times.push(e.at);
   const instants = [...new Set(times)].sort((a, b) => a - b).filter((t, i, a) => i === 0 || !sameInstant(t, a[i - 1]!));
 
   /** A snapshot of every controller at one moment, by id. */
   type Moment = Map<string, ControllerState>;
-  const snapAll = (): Moment => new Map([...gcs].map(([id, gc]) => [id, controllerState(gc, withGrants)]));
+  const snapAll = (): Moment => new Map([...gcs].map(([id, gc]) => [id, controllerState(gc, withGrants, withCues)]));
   const frames: Frame[] = [];
   const frame = (at: number, moment: Moment) => {
     const last = frames[frames.length - 1];
@@ -861,7 +879,7 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
   const activationGrant = new Map<number, AbilityHandle | undefined>();
   const wantBefore = new Set<number>();
   const wantAfter = new Set<number>();
-  for (const e of s.expect) if (e.check === 'state' || e.check === 'grants') {
+  for (const e of s.expect) if (e.check === 'state' || e.check === 'grants' || e.check === 'active_cues') {
     if (e.before !== undefined) wantBefore.add(indexOf(e.before));
     if (e.after !== undefined) wantAfter.add(indexOf(e.after));
   }
@@ -1294,6 +1312,18 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
       case 'events':
         gcOf(e.controller);
         return { sequence: eventsOf(e.controller ?? ONLY).filter((x) => x.effect === e.effect).map((x) => ({ event: x.event, at: x.at })) };
+      case 'cues':
+        // Every notification of the controller in the order sent, or those of one tag (README, "cues").
+        gcOf(e.controller);
+        return { sequence: cueLog.filter((c) => idOf.get(c.gc) === (e.controller ?? ONLY) && (e.cue === undefined || c.cue === e.cue))
+          .map((c) => ({ at: c.at, cue: c.cue, type: c.type, effect: c.effect })) };
+      case 'active_cues': {
+        const moment = e.at !== undefined ? stateAt(e.at)
+          : e.after !== undefined ? after.get(indexOf(e.after)) : before.get(indexOf(e.before!));
+        const snap = moment?.get(e.controller ?? ONLY);
+        if (!snap) throw new Error(`${s.id}: expect[${j}] names a moment that was never reached`);
+        return { cues: snap.cues! };
+      }
       case 'affordable': return { affordable: affordable.get(j)! };
       case 'activation': {
         const r = activations.get(indexOf(e.id));
@@ -1372,7 +1402,9 @@ const generated = (effect: string): boolean =>
   effect.startsWith(ACTIVATION_OWNED_TAGS);
 
 /** One recorded event: `gc` the controller it is of (none for an event of the world), `roster` the controllers its states list. */
-interface Recorded { gc?: GameplayController; event: TraceEvent; roster: readonly GameplayController[]; states: Map<GameplayController, TraceState> }
+interface Recorded { gc?: GameplayController; event: TraceEvent; roster: readonly GameplayController[]; states: Map<GameplayController, TraceState>;
+  /** The `cue` events this event caused (§12.4), in the order sent: written right after it, with its state and `timeline`. */
+  cues?: TraceEvent[] }
 
 /**
  * Records a run trace from the group's events as they are processed: every controller's state after
@@ -1411,6 +1443,13 @@ function traceRecorder(group: ControllerGroup, scene: SceneSpec | undefined, wit
     created: (gc) => { if (roster === everyone && !initial.has(gc)) everyone.push(gc); if (roster === everyone) initial.set(gc, traceState(gc)); },
     effect: (gc, e) => { if (!generated(e.effect)) push(gc, { at: e.at + offset(), event: e.event, effect: e.effect }); },
     ability: (gc, e) => push(gc, { at: e.at + offset(), event: e.event, ability: e.ability }),
+    // A notification is sent right after the effect event that caused it (README, "Run traces").
+    cue: (gc, c) => {
+      const last = events[events.length - 1];
+      if (!last || last.gc !== gc || last.event.effect !== c.effect)
+        throw new Error(`cue ${c.type} ${c.cue} of ${c.effect} follows no effect event of ${c.effect}`);
+      (last.cues ??= []).push({ at: c.at + offset(), event: 'cue', effect: c.effect, cue: c.cue, type: c.type });
+    },
   };
   return {
     events,
@@ -1523,9 +1562,11 @@ function traceRecorder(group: ControllerGroup, scene: SceneSpec | undefined, wit
       const statesOf = (list: readonly GameplayController[], m: Map<GameplayController, TraceState>) =>
         Object.fromEntries(list.map((c) => [idOf.get(c)!, m.get(c) ?? initial.get(c)!]));
       // An event of a world save has no `controller` (README, "Run traces").
-      const out = events.map(({ gc, event, roster: list, states }): TraceEvent => many
+      const write = (gc: GameplayController | undefined, event: TraceEvent, list: readonly GameplayController[], states: Map<GameplayController, TraceState>): TraceEvent => many
         ? { ...event, ...(gc && { controller: idOf.get(gc)! }), states: statesOf(list, states) }
-        : { ...event, state: states.get(gc!)! });
+        : { ...event, state: states.get(gc!)! };
+      const out = events.flatMap(({ gc, event, roster: list, states, cues }) => [write(gc, event, list, states),
+        ...(cues ?? []).map((c) => write(gc, { ...c, ...(event.timeline !== undefined && { timeline: event.timeline }) }, list, states))]);
       const only = everyone[0]!;
       return many
         ? { scenario: s.id, duration: s.duration, initial_states: statesOf(everyone, new Map()), events: out }
