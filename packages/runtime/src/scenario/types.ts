@@ -212,7 +212,7 @@ export type LoadRefusalReason = SaveRefusalReason;
 
 export type ActivationOutcome = 'activated' | 'rejected';
 
-export type Outcome = 'applied' | 'merged' | 'queued' | 'rejected';
+export type Outcome = 'applied' | 'merged' | 'queued' | 'refreshed' | 'rejected';
 
 /** One target of an area application as an `application` check lists it (§17.3 rules 5 and 7). */
 export interface AreaTargetOutcome { controller: string; outcome: Outcome }

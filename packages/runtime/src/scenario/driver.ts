@@ -256,7 +256,7 @@ function checkSeeds(s: CoreScenario): void {
   });
 }
 
-const OUTCOMES = new Set(['applied', 'merged', 'queued', 'rejected']);
+const OUTCOMES = new Set(['applied', 'merged', 'queued', 'refreshed', 'rejected']);
 const isVec3 = (v: unknown): v is Position => Array.isArray(v) && v.length === 3 && v.every((n) => typeof n === 'number' && Number.isFinite(n));
 
 /**
@@ -1153,7 +1153,11 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
       if (e.activate !== undefined) {
         if (!activations.get(i)!.activated) recorder?.rejected(gcOf(e.controller), t, mark, { ability: e.activate });
       } else if (results.get(i)!.outcome === 'rejected') recorder?.rejected(gcOf(e.target), t, mark, { effect: e.apply! });
-      if (e.apply !== undefined && results.get(i)!.targets !== undefined) recorder?.markArea(i, mark, e.apply);
+      if (e.apply !== undefined && results.get(i)!.targets !== undefined)
+        recorder?.markArea(i, mark, e.apply, results.get(i)!.targets!.filter((x) => x.result?.replaced !== undefined).map((x) => x.target));
+      // A ReplaceOldest application and the removal it makes are one operation (§9.6): the removal,
+      // and under RunInSequence the successor's start, carry the entry's index (README, "Run traces").
+      else if (e.apply !== undefined && results.get(i)!.replaced !== undefined) recorder?.markAll(i, mark);
       else recorder?.markTimeline(i, mark, e.activate !== undefined ? 'ability' : 'effect');
       if (wantAfter.has(i)) after.set(i, snapAll());
     });
@@ -1258,7 +1262,7 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
    */
   const holderOf = (handle: number, owner?: string): number | undefined => {
     for (const [i, r] of [...results].sort(([a], [b]) => a - b))
-      if (r.handle === handle && r.outcome !== 'merged' && (owner === undefined || s.timeline[i]!.target === owner)) return i;
+      if (r.handle === handle && r.outcome !== 'merged' && r.outcome !== 'refreshed' && (owner === undefined || s.timeline[i]!.target === owner)) return i;
     return undefined;
   };
 
@@ -1512,13 +1516,15 @@ function traceRecorder(group: ControllerGroup, scene: SceneSpec | undefined, wit
     /**
      * Timeline entry `i` is an area application: every target's own outcome event since `from`
      * (`applied`, `merged`, `queued`, `rejected`), in target order, and an execution on application
-     * right after an `applied`.
+     * right after an `applied`. A target in `replacing` made a ReplaceOldest application (§9.6): every
+     * event of its controller since `from` is of that one operation, the removal included.
      */
-    markArea(i: number, from: number, effect: string) {
+    markArea(i: number, from: number, effect: string, replacing: readonly GameplayController[] = []) {
       const made = events.slice(from);
       made.forEach((r, k) => {
+        if (r.gc !== undefined && replacing.includes(r.gc)) { r.event.timeline = i; return; }
         if (r.event.effect !== effect) return;
-        if (['applied', 'merged', 'queued', 'rejected'].includes(r.event.event)) r.event.timeline = i;
+        if (['applied', 'merged', 'queued', 'refreshed', 'rejected'].includes(r.event.event)) r.event.timeline = i;
         const prev = made[k - 1];
         if (r.event.event === 'executed' && prev?.event.event === 'applied' && prev.gc === r.gc &&
           prev.event.effect === effect && prev.event.at === r.event.at) r.event.timeline = i;

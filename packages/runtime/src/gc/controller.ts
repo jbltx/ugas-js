@@ -28,9 +28,9 @@ export function sameInstant(a: number, b: number): boolean {
   return Math.abs(a - b) <= bound;
 }
 
-export type EffectEventKind = 'applied' | 'executed' | 'expired' | 'removed' | 'merged' | 'queued' | 'rejected';
+export type EffectEventKind = 'applied' | 'executed' | 'expired' | 'removed' | 'merged' | 'queued' | 'refreshed' | 'rejected';
 export type Outcome =
-  | 'applied' | 'merged' | 'queued' | 'rejected'
+  | 'applied' | 'merged' | 'queued' | 'refreshed' | 'rejected'
   /** An area application (§17.3): it has no handle and no outcome of its own; `applyEffectInArea` gives its result. */
   | 'area';
 /** Refers to one instance: running, waiting in a queue, or ended. */
@@ -81,9 +81,11 @@ export interface ApplyResult {
   /**
    * The started, queued or merged-into instance, or the handle an Instant application took (it
    * names no instance). Null for a rejected application, which takes no number, and for an area
-   * application (`area`), whose targets take their own.
+   * application (`area`), whose targets take their own. For `refreshed`, the oldest instance (§9.6).
    */
   handle: EffectHandle | null;
+  /** `ReplaceOldest` at the cap (§9.6): the oldest instance this application removed. */
+  replaced?: EffectHandle;
 }
 
 /**
@@ -1420,8 +1422,21 @@ export class GameplayController {
       this.emit('merged', def.name, now, inst.handle);
       return { outcome: 'merged', handle: inst.handle };
     }
-    if (def.maxInstances !== undefined && running.length + queue.length >= def.maxInstances)
-      return this.reject(def, now);
+    // At the cap (§9.6): the tests above came first. The oldest instance is the first running one
+    // in activation order, else the first waiting one.
+    let oldest: Instance | undefined;
+    if (def.maxInstances !== undefined && running.length + queue.length >= def.maxInstances) {
+      if (!def.overflowPolicy) return this.reject(def, now);
+      oldest = [...running].sort((a, b) => a.order - b.order)[0] ?? queue[0]!;
+      if (def.overflowPolicy === 'RefreshDuration') {
+        // No new instance: each running end becomes max(end, now + D); nothing else changes, no
+        // tag event, no cue, no handle number taken. A waiting instance is not changed.
+        if (duration !== undefined)
+          for (const i of running) if (i.expireAt !== undefined) i.expireAt = Math.max(i.expireAt, now + duration);
+        this.emit('refreshed', def.name, now, oldest.handle);
+        return { outcome: 'refreshed', handle: oldest.handle };
+      }
+    }
 
     const inst: Instance = { handle: def.name.startsWith('<') ? this.nextGenerated-- : this.nextHandle++, def, state: 'queued', start: now, order: -1, level, source: instigator, ticks: 0, duration, modifiers, grants: [] };
     if (stream) inst.stream = stream;
@@ -1430,14 +1445,19 @@ export class GameplayController {
     this.instances.set(inst.handle, inst);
     // An instance whose removal has begun is not running (§9.8 rule 6): an application made then
     // goes behind the instances already waiting, and runs at once only when none waits.
+    let outcome: 'queued' | 'applied' = 'applied';
     if (def.executionPolicy === 'RunInSequence' && (running.length || queue.length)) {
       queue.push(inst);
       this.attributes.hold(inst.handle, this.currentValueModifiers(inst));
       this.emit('queued', def.name, now, inst.handle);
-      return { outcome: 'queued', handle: inst.handle };
-    }
-    this.start(inst, now);
-    return { outcome: 'applied', handle: inst.handle };
+      outcome = 'queued';
+    } else this.start(inst, now);
+    if (!oldest) return { outcome, handle: inst.handle };
+    // ReplaceOldest (§9.6): made as below the cap, then the instance that was the oldest is removed
+    // as RemoveActiveGameplayEffect removes it, in the same operation. Under RunInParallel the new
+    // instance already holds its tags and cue counts, so none reaches 0.
+    this.removeNow(oldest.handle);
+    return { outcome, handle: inst.handle, replaced: oldest.handle };
   }
 
   /** The activation stream of the active attempt named `attemptId` (§9.5 rule 3); undefined when it holds none or is not active. */
@@ -1597,7 +1617,7 @@ export class GameplayController {
     const running = this.active.filter((i) => i.def.name === def.name);
     const merging = def.executionPolicy === 'RunInMerge' ? running[0] : undefined;
     if (this.closesCycle(def, evaluated.modifiers, merging)) return false;
-    if (merging || def.maxInstances === undefined) return true;
+    if (merging || def.maxInstances === undefined || def.overflowPolicy) return true;
     return running.length + this.queue(def.name).length < def.maxInstances;
   }
 
