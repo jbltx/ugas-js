@@ -86,6 +86,8 @@ export interface ApplyResult {
   handle: EffectHandle | null;
   /** `ReplaceOldest` at the cap (§9.6): the oldest instance this application removed. */
   replaced?: EffectHandle;
+  /** `RemoveEffectsWithTags` (§9.1): the instances this application removed, in removal order; absent when none. */
+  removed?: EffectHandle[];
 }
 
 /**
@@ -1339,7 +1341,31 @@ export class GameplayController {
     throw new UgasError('not-implemented', `effect ${JSON.stringify(def.name)}: a calculation with Predictable false cannot run under a PredictionClient; this runtime does not fall back to the authority outside a request's prediction (§9.5 rule 4)`);
   }
 
+  /**
+   * One application (§9.1), then, when it succeeded and its effect lists `RemoveEffectsWithTags`,
+   * the removals it makes, in the same operation ("Removal on application"): the application is
+   * complete first, events dispatched, then the matching instances held now are removed together
+   * (§9.6 rule 5). A merge, a queued and a refreshed application remove too; a failed one does not.
+   */
   private applyOne(def: EffectDefinition, options: ApplyOptions): ApplyResult {
+    const result = this.applyOneMade(def, options);
+    if (!def.removeEffectsWithTags || result.outcome === 'rejected') return result;
+    const removed = this.removeTogether(this.matchingRemoval(def, def.removeEffectsWithTags));
+    return removed.length ? { ...result, removed } : result;
+  }
+
+  /**
+   * The instances a removal on application matches (§9.1 rule 1): running or waiting, of an effect
+   * whose `GrantedTags` or `EffectTags` list one of `tags` or a descendant (whole segments). Never
+   * an instance of the applying effect itself, nor of a runtime-generated effect (§9.7).
+   */
+  private matchingRemoval(def: EffectDefinition, tags: readonly string[]): Instance[] {
+    const under = (t: string): boolean => tags.some((r) => t === r || t.startsWith(`${r}.`));
+    return [...this.instances.values()].filter((i) => i.state !== 'ended' && i.def.name !== def.name &&
+      !i.def.name.startsWith('<') && (i.def.grantedTags.some(under) || (i.def.effectTags ?? []).some(under)));
+  }
+
+  private applyOneMade(def: EffectDefinition, options: ApplyOptions): ApplyResult {
     // An application is made to a controller that exists (§9.1, §4.3): to one that no longer does,
     // none is made. It takes no handle, draws nothing and logs nothing: the controller changes no more.
     if (this.destroyed) return { outcome: 'rejected', handle: null };
@@ -1575,12 +1601,12 @@ export class GameplayController {
    * running `RunInSequence` instance finds its queue empty, so no successor starts. Each removal is
    * otherwise an ordinary one (§9.8 rule 4).
    */
-  private removeTogether(list: readonly Instance[]): void {
+  private removeTogether(list: readonly Instance[]): EffectHandle[] {
     // `instances` is kept in application order (insertion; a restore inserts by handle).
     const applied = [...this.instances.values()];
     const waiting = list.filter((i) => i.state === 'queued').sort((a, b) => applied.indexOf(a) - applied.indexOf(b));
     const running = list.filter((i) => i.state === 'active').sort((a, b) => a.order - b.order);
-    for (const i of [...waiting, ...running]) this.removeNow(i.handle);
+    return [...waiting, ...running].filter((i) => this.removeNow(i.handle)).map((i) => i.handle);
   }
 
   /**
@@ -1588,15 +1614,16 @@ export class GameplayController {
    * grant-time cost and cooldown check (§8.3) needs only these, and must not fail on a field this
    * runtime cannot model (such as a `CustomCalculation` duration) until the effect is applied.
    */
-  effectShape(effect: string): { durationPolicy: unknown; grantedTags: string[]; area: boolean } {
+  effectShape(effect: string): { durationPolicy: unknown; grantedTags: string[]; area: boolean; removes: boolean } {
     const known = this.registry.get(effect);
-    if (known) return { durationPolicy: known.durationPolicy, grantedTags: known.grantedTags, area: known.area !== undefined };
+    if (known) return { durationPolicy: known.durationPolicy, grantedTags: known.grantedTags, area: known.area !== undefined, removes: known.removeEffectsWithTags !== undefined };
     const raw = this.resolveEffect?.(effect);
     if (raw === undefined || raw === null) throw new Error(`unknown effect ${JSON.stringify(effect)}`);
-    if (isNormalized(raw)) return { durationPolicy: raw.durationPolicy, grantedTags: raw.grantedTags, area: raw.area !== undefined };
-    const r = raw as { DurationPolicy?: unknown; GrantedTags?: unknown; Area?: unknown };
+    if (isNormalized(raw)) return { durationPolicy: raw.durationPolicy, grantedTags: raw.grantedTags, area: raw.area !== undefined, removes: raw.removeEffectsWithTags !== undefined };
+    const r = raw as { DurationPolicy?: unknown; GrantedTags?: unknown; Area?: unknown; RemoveEffectsWithTags?: unknown };
     const tags = Array.isArray(r.GrantedTags) ? r.GrantedTags.filter((t): t is string => typeof t === 'string') : [];
-    return { durationPolicy: r.DurationPolicy, grantedTags: tags, area: r.Area !== undefined };
+    return { durationPolicy: r.DurationPolicy, grantedTags: tags, area: r.Area !== undefined,
+      removes: Array.isArray(r.RemoveEffectsWithTags) && r.RemoveEffectsWithTags.length > 0 };
   }
 
   /** The registered definition of an effect, resolving it on first use. */

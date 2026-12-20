@@ -69,6 +69,10 @@ export interface EffectDefinition {
   /** `OverflowPolicy` (§9.6): absent means `Reject`. Only written with `maxInstances`. */
   overflowPolicy?: Exclude<OverflowPolicy, 'Reject'>;
   priority: number;
+  /** `EffectTags` (§9.1): describe the effect, never granted; read to match a removal on application. Absent when none. */
+  effectTags?: readonly string[];
+  /** `RemoveEffectsWithTags` (§9.1 "Removal on application"); absent when the effect lists none. */
+  removeEffectsWithTags?: readonly string[];
   /** `EffectTags` lists `Gameplay.Effect.AuthoritativeOnly`: never applied speculatively (§13.7, §13.8.4). */
   authoritativeOnly?: boolean;
   /** `GameplayCues` (§12.2): cue tags, presentation only; absent when the effect lists none. */
@@ -107,9 +111,9 @@ export const AUTHORITATIVE_ONLY_TAG = 'Gameplay.Effect.AuthoritativeOnly';
 
 type Raw = Record<string, unknown>;
 
-const IGNORED = new Set(['$schema', 'EffectTags', 'Metadata']);
+const IGNORED = new Set(['$schema', 'Metadata']);
 const KNOWN = new Set(['Area', 'Name', 'DurationPolicy', 'Duration', 'Period', 'Modifiers', 'GrantedTags',
-  'ApplicationRequiredTags', 'ApplicationBlockedTags', 'ExecutionPolicy', 'MaxInstances', 'OverflowPolicy', 'Priority', 'GameplayCues', 'GrantedAbilities', 'Executions']);
+  'ApplicationRequiredTags', 'ApplicationBlockedTags', 'ExecutionPolicy', 'MaxInstances', 'OverflowPolicy', 'Priority', 'EffectTags', 'RemoveEffectsWithTags', 'GameplayCues', 'GrantedAbilities', 'Executions']);
 const OPERATIONS = new Set<Operation>(['Add', 'Multiply', 'AddPost', 'Override']);
 const DURATION_POLICIES = new Set<DurationPolicy>(['Instant', 'HasDuration', 'Infinite']);
 const EXECUTION_POLICIES = new Set<ExecutionPolicy>(['RunInParallel', 'RunInSequence', 'RunInMerge']);
@@ -195,7 +199,11 @@ export function normalizeEffect(raw: unknown): EffectDefinition {
   };
   const cues = tags('GameplayCues');
   if (cues.length) def.cues = [...new Set(cues)];
-  if (Array.isArray(raw.EffectTags) && raw.EffectTags.includes(AUTHORITATIVE_ONLY_TAG)) def.authoritativeOnly = true;
+  const effectTags = tags('EffectTags');
+  if (effectTags.length) def.effectTags = effectTags;
+  if (effectTags.includes(AUTHORITATIVE_ONLY_TAG)) def.authoritativeOnly = true;
+  const removes = tags('RemoveEffectsWithTags');
+  if (removes.length) def.removeEffectsWithTags = removes;
   if (raw.Priority !== undefined) {
     if (typeof raw.Priority !== 'number' || !Number.isFinite(raw.Priority)) fail('Priority', 'must be a number');
     def.priority = raw.Priority as number;

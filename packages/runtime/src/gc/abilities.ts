@@ -441,6 +441,10 @@ export class AbilitySystem {
     for (const [role, name] of [['Cost', def.cost], ['Cooldown', def.cooldown]] as const)
       if (name !== undefined && shape(role, name).area)
         refuse(`${role} ${JSON.stringify(name)} must not declare an Area: it is applied to the owner (§17.3)`);
+    // One that lists RemoveEffectsWithTags too: a Commit cannot stage the removals it would make (§8.3, §8.4, §9.1).
+    for (const [role, name] of [['Cost', def.cost], ['Cooldown', def.cooldown]] as const)
+      if (name !== undefined && shape(role, name).removes)
+        refuse(`${role} ${JSON.stringify(name)} must not list RemoveEffectsWithTags: a Commit cannot stage its removals (§8.3)`);
   }
 
   /**
