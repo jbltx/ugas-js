@@ -103,7 +103,7 @@ Add `&paused=1` to step physics only from `window.ugas.advance()`. See [docs/con
 A game is a folder under `games/` with UGAS entity files in `entities/`. The viewer and runtime supply the rest by convention: a capsule per placement, physics, a mover driven by the `Move` action, and input routed to abilities by `InputID`. Validate the data with `pnpm -s validate games/<name>` and check its behaviour with a playtest script. This is the duel's only ability:
 
 ```yaml
-$schema: https://ugas.jbltx.com/v1.0.0-draft.29/schemas/gameplay_ability.json
+$schema: https://ugas.jbltx.com/v1.0.0-draft.30/schemas/gameplay_ability.json
 Name: StrikeAbility
 Cost: StrikeManaCost
 Cooldown: StrikeCooldown
@@ -122,7 +122,7 @@ The formats are in the [UGAS spec](https://ugas.jbltx.com). What the engine adds
 
 ## Conformance
 
-`pnpm -s conformance` runs the corpora shipped in `@ugas/spec` 1.0.0-draft.29:
+`pnpm -s conformance` runs the corpora shipped in `@ugas/spec` 1.0.0-draft.30:
 
 | Corpus | Result |
 | --- | --- |
