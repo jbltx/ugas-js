@@ -130,7 +130,7 @@ Since `@ugas/spec` 1.0.0-draft.32, every document key is lowerCamelCase, and the
 
 | Corpus | Result |
 | --- | --- |
-| Schema | 43/43 valid accepted, 116/116 invalid rejected |
+| Schema | 43/43 valid accepted, 117/117 invalid rejected |
 | Core | 240 of 240 pass |
 | Engine | 125 of 125 pass |
 | Behaviour | 108 of 108 pass (the random generator, asynchronous activation and the owning client's prediction) |
