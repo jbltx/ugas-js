@@ -6,43 +6,43 @@ import { afterAll, describe, expect, test } from 'vitest';
 import type { GradeResult } from '../src/index.ts';
 import { gradeScenarioDir } from '../src/node/index.ts';
 
-const v = 'https://ugas.jbltx.com/v1.0.0-draft.31/schemas';
+const v = 'https://ugas.jbltx.com/v1.0.0-draft.32/schemas';
 const files: Record<string, string> = {
   'mana.yaml': `$schema: ${v}/attribute_set.json
-Name: ManaSet
-Attributes:
-  - Name: Mana
-    DefaultBaseValue: 100.0
+name: ManaSet
+attributes:
+  - name: Mana
+    defaultBaseValue: 100.0
 `,
   'curve.yaml': `$schema: ${v}/curve.json
-Name: CostByLevel
-Points:
-  - In: 1
-    Out: 10
-  - In: 5
-    Out: 50
+name: CostByLevel
+points:
+  - in: 1
+    out: 10
+  - in: 5
+    out: 50
 `,
   'cost.yaml': `$schema: ${v}/gameplay_effect.json
-Name: CurveManaCost
-DurationPolicy: Instant
-Modifiers:
-  - Attribute: Mana
-    Operation: Add
-    Magnitude:
-      Type: ScalableFloat
-      Value: -1.0
-      Curve: CostByLevel
+name: CurveManaCost
+durationPolicy: Instant
+modifiers:
+  - attribute: Mana
+    operation: Add
+    magnitude:
+      type: ScalableFloat
+      value: -1.0
+      curve: CostByLevel
 `,
   'cast.yaml': `$schema: ${v}/gameplay_ability.json
-Name: CurveCast
-Cost: CurveManaCost
+name: CurveCast
+cost: CurveManaCost
 `,
   'caster.yaml': `$schema: ${v}/gameplay_controller.json
-Name: Caster
-OwnerActor:
-  ActorType: Player
-AttributeSets:
-  - Name: ManaSet
+name: Caster
+ownerActor:
+  actorType: Player
+attributeSets:
+  - name: ManaSet
 `,
 };
 

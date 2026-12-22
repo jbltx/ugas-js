@@ -6,14 +6,14 @@ import type { Entity } from '../src/game.ts';
 import { arenaFiles } from './helpers.ts';
 
 const arena = (): Game => loadGame(arenaFiles()).game;
-const lava = { Name: 'LavaPit', Shape: 'Sphere', Origin: [0, 0, 10], Radius: 4, AppliedEffects: ['LavaBurnEffect'], GrantedTags: ['Zone.Hazard.Fire'] };
+const lava = { name: 'LavaPit', shape: 'Sphere', origin: [0, 0, 10], radius: 4, appliedEffects: ['LavaBurnEffect'], grantedTags: ['Zone.Hazard.Fire'] };
 const scene = (extra: Entity = {}): Entity => ({
-  Name: 'Inline',
-  Placements: [
-    { Controller: 'Goblin', InstanceId: 'a', Position: [0, 0, 10] },
-    { Controller: 'Goblin', InstanceId: 'b', Position: [20, 0, 0] },
+  name: 'Inline',
+  placements: [
+    { controller: 'Goblin', instanceId: 'a', position: [0, 0, 10] },
+    { controller: 'Goblin', instanceId: 'b', position: [20, 0, 0] },
   ],
-  Regions: [lava],
+  regions: [lava],
   ...extra,
 });
 
@@ -50,19 +50,19 @@ test('with an external group, regions are evaluated only when the host asks, and
 
 test('an authoring error refuses the whole scene before any controller is created', () => {
   const group = new ControllerGroup();
-  const bad = scene({ Placements: [
-    { Controller: 'Goblin', InstanceId: 'a', Position: [0, 0, 0] },
-    { Controller: 'Goblin', InstanceId: 'b', AttributeOverrides: { Mana: 50 } },
+  const bad = scene({ placements: [
+    { controller: 'Goblin', instanceId: 'a', position: [0, 0, 0] },
+    { controller: 'Goblin', instanceId: 'b', attributeOverrides: { Mana: 50 } },
   ] });
   const run = () => createWorld(arena(), undefined, { scene: bad, group });
   expect(run).toThrow(SceneRefusedError);
-  expect(run).toThrow(/placement 1 \("b"\): AttributeOverrides names attribute "Mana"/);
+  expect(run).toThrow(/placement 1 \("b"\): attributeOverrides names attribute "Mana"/);
   expect(group.controllers).toEqual([]);
   try { run(); } catch (e) { expect((e as SceneRefusedError).code).toBe('data-refused'); expect((e as SceneRefusedError).scene).toBe('Inline'); }
 });
 
 test('a region Filter has only RequireTags and ExcludeTags (§17.4)', () => {
-  const s = scene({ Regions: [{ ...lava, Filter: { RequireTags: ['Unit'], Affiliation: 'Hostile' } }] });
+  const s = scene({ regions: [{ ...lava, filter: { requireTags: ['Unit'], affiliation: 'Hostile' } }] });
   expect(() => createWorld(arena(), undefined, { scene: s })).toThrow(SceneRefusedError);
-  expect(() => createWorld(arena(), undefined, { scene: s })).toThrow(/not Affiliation/);
+  expect(() => createWorld(arena(), undefined, { scene: s })).toThrow(/not affiliation/);
 });

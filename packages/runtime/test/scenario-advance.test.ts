@@ -15,17 +15,17 @@ const play = (s: CoreScenario): Play => {
 };
 const scenario = (x: Record<string, unknown>) => ({ series: 'S', title: '', spec: ['14.5'], duration: 10, ...x }) as unknown as CoreScenario;
 const world = {
-  attributes: [{ Name: 'Health', BaseValue: 100 }],
+  attributes: [{ name: 'Health', baseValue: 100 }],
   effects: [
-    { Name: 'Burn', DurationPolicy: 'HasDuration', Duration: 4, Period: { Period: 1 }, Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -1 }] },
-    { Name: 'Ward', DurationPolicy: 'HasDuration', Duration: 3, Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: 10 }] },
+    { name: 'Burn', durationPolicy: 'HasDuration', duration: 4, period: { period: 1 }, modifiers: [{ attribute: 'Health', operation: 'Add', magnitude: -1 }] },
+    { name: 'Ward', durationPolicy: 'HasDuration', duration: 3, modifiers: [{ attribute: 'Health', operation: 'Add', magnitude: 10 }] },
   ],
 };
 const written = {
-  Version: 1, OwnerActorID: 'controller',
-  AttributeSets: [{ Name: 'attributes', Attributes: [{ Name: 'Health', BaseValue: 100 }] }],
-  ActiveEffects: [{ Handle: '1', EffectClass: 'Burn', DurationPolicy: 'HasDuration', Level: 1, InstigatorGC: 'controller', RemainingDuration: 2, PeriodicState: { PeriodElapsed: 0, ExecutionCount: 0 } }],
-  GrantedAbilities: [],
+  version: 1, ownerActorId: 'controller',
+  attributeSets: [{ name: 'attributes', attributes: [{ name: 'Health', baseValue: 100 }] }],
+  activeEffects: [{ handle: '1', effectClass: 'Burn', durationPolicy: 'HasDuration', level: 1, instigatorGC: 'controller', remainingDuration: 2, periodicState: { periodElapsed: 0, executionCount: 0 } }],
+  grantedAbilities: [],
 };
 
 describe('scenario advance entry', () => {
@@ -43,7 +43,7 @@ describe('scenario advance entry', () => {
         { check: 'advance', as: 'late', outcome: 'advanced', issues_grant_handles: false },
         { check: 'missed', as: 'late', list: [{ effect: 'Burn', apply: 'burn', first_at: 1, period: 1, count: 2, on_application: false }] },
         { check: 'saved', save: 'late', copies: false, capture_timestamp: 77, last_handles: { effect: 2, grant: null }, activation_order: false,
-          effects: [{ EffectClass: 'Burn', DurationPolicy: 'HasDuration', Level: 1, InstigatorGC: 'controller', RemainingDuration: 0.5, PeriodicState: { PeriodElapsed: 0.5, ExecutionCount: 1 } }] },
+          effects: [{ effectClass: 'Burn', durationPolicy: 'HasDuration', level: 1, instigatorGC: 'controller', remainingDuration: 0.5, periodicState: { periodElapsed: 0.5, executionCount: 1 } }] },
         { check: 'saved', save: 'mid', copies: true, capture_timestamp: null },
         { check: 'missed', as: 'later', list: [{ effect: 'Burn', apply: 'burn', first_at: 0.5, period: 1, count: 1, on_application: false }] },
         { check: 'state', at: 1, current: { Health: 109 } },
@@ -58,9 +58,9 @@ describe('scenario advance entry', () => {
   });
 
   test('an advance names no target: another owner, an unregistered set, a missing Base Value are advanced, and refused at the load', () => {
-    const other = { ...written, OwnerActorID: 'another-controller', ActiveEffects: [] };
-    const extra = { ...written, AttributeSets: [...written.AttributeSets, { Name: 'Other', Attributes: [{ Name: 'Mana', BaseValue: 1 }] }] };
-    const noBase = { ...written, AttributeSets: [{ Name: 'attributes', Attributes: [] }] };
+    const other = { ...written, ownerActorId: 'another-controller', activeEffects: [] };
+    const extra = { ...written, attributeSets: [...written.attributeSets, { name: 'Other', attributes: [{ name: 'Mana', baseValue: 1 }] }] };
+    const noBase = { ...written, attributeSets: [{ name: 'attributes', attributes: [] }] };
     const s = scenario({
       id: 'A04', world,
       timeline: [
@@ -82,7 +82,7 @@ describe('scenario advance entry', () => {
   });
 
   test('a written document lists null; a refused document has its reason, a negative by none', () => {
-    const bad = { ...written, Version: 99 };
+    const bad = { ...written, version: 99 };
     const s = scenario({
       id: 'A02', world,
       timeline: [
@@ -159,13 +159,13 @@ describe('scenario advance entry', () => {
     expect(compareCore(pass(), p.observations)).toEqual([]);
     expect(p.observations[3]).toEqual({ list: [expect.objectContaining({ effect: 'Burn', apply: 'advance-pass-apply-0', count: 3 })] });
     expect(p.observations[5]!.count! - p.observations[4]!.count!).toBe(3);
-    expect(p.observations[1]).toHaveProperty('document.ActiveEffects');
+    expect(p.observations[1]).toHaveProperty('document.activeEffects');
   });
 
   test('a reported list still needs an effect and a positive count per entry, and a reported document is still checked', () => {
     const s = pass();
     const obs: unknown[] = [...play(s).observations];
-    obs[1] = { document: { Version: 1 } };
+    obs[1] = { document: { version: 1 } };
     obs[3] = { list: [{ effect: 'Burn', count: 0 }] };
     obs[4] = { count: 1.5 };
     const problems = compareCore(s, obs as Play["observations"]);

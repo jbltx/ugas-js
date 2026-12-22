@@ -7,34 +7,34 @@ import { PredictionClient, type PredictionUpdate } from '../../src/gc/prediction
 import type { ControllerCheckpoint } from '../../src/gc/checkpoint.ts';
 import { normalizeAbility } from '../../src/gc/abilities.ts';
 
-const wait = { Type: 'WaitGameplayEvent', Params: { EventTag: 'Event.Never' } };
+const wait = { type: 'WaitGameplayEvent', params: { eventTag: 'Event.Never' } };
 const effects: Record<string, unknown> = {
-  Cost10: { Name: 'Cost10', DurationPolicy: 'Instant', Modifiers: [{ Attribute: 'Mana', Operation: 'Add', Magnitude: -10 }] },
-  Secret: { Name: 'Secret', DurationPolicy: 'Instant', Executions: [{ CalculatorClass: 'Secret' }] },
-  SecretAO: { Name: 'SecretAO', DurationPolicy: 'Instant', EffectTags: ['Gameplay.Effect.AuthoritativeOnly'], Executions: [{ CalculatorClass: 'Secret' }] },
-  SecretBlocked: { Name: 'SecretBlocked', DurationPolicy: 'Instant', ApplicationRequirements: { RequireTags: ['State.Never'] }, Executions: [{ CalculatorClass: 'Secret' }] },
-  SecretTick: { Name: 'SecretTick', DurationPolicy: 'Infinite', Period: { Period: 1, ExecuteOnApplication: false }, Executions: [{ CalculatorClass: 'Secret' }] },
-  Pulse: { Name: 'Pulse', DurationPolicy: 'Infinite', Period: { Period: 1, ExecuteOnApplication: false }, GameplayCues: ['GameplayCue.Pulse'] },
-  Mark: { Name: 'Mark', DurationPolicy: 'Infinite', GrantedTags: ['State.Marked'], GameplayCues: ['GameplayCue.Mark'] },
+  Cost10: { name: 'Cost10', durationPolicy: 'Instant', modifiers: [{ attribute: 'Mana', operation: 'Add', magnitude: -10 }] },
+  Secret: { name: 'Secret', durationPolicy: 'Instant', executions: [{ calculatorClass: 'Secret' }] },
+  SecretAO: { name: 'SecretAO', durationPolicy: 'Instant', effectTags: ['Gameplay.Effect.AuthoritativeOnly'], executions: [{ calculatorClass: 'Secret' }] },
+  SecretBlocked: { name: 'SecretBlocked', durationPolicy: 'Instant', ApplicationRequirements: { requireTags: ['State.Never'] }, executions: [{ calculatorClass: 'Secret' }] },
+  SecretTick: { name: 'SecretTick', durationPolicy: 'Infinite', period: { period: 1, executeOnApplication: false }, executions: [{ calculatorClass: 'Secret' }] },
+  Pulse: { name: 'Pulse', durationPolicy: 'Infinite', period: { period: 1, executeOnApplication: false }, gameplayCues: ['GameplayCue.Pulse'] },
+  Mark: { name: 'Mark', durationPolicy: 'Infinite', grantedTags: ['State.Marked'], gameplayCues: ['GameplayCue.Mark'] },
 };
 const abilities: Record<string, unknown> = {
-  Fire: { Name: 'Fire', Cost: 'Cost10', Tasks: [wait] },
-  Hold: { Name: 'Hold', Tags: { ActivationOwnedTags: ['State.Holding'] }, Tasks: [wait] },
+  Fire: { name: 'Fire', cost: 'Cost10', tasks: [wait] },
+  Hold: { name: 'Hold', activationOwnedTags: ['State.Holding'], tasks: [wait] },
 };
 // Granted from their definitions, so the check before commit cannot read them.
-const task = (effect: string) => ({ Type: 'ApplyEffectToOwner', Params: { EffectClass: effect } });
-const delayed = normalizeAbility({ Name: 'Delayed', Tasks: [task('Mark'), { Type: 'WaitDelay', Params: { Duration: 1 } }, task('Secret'), task('Mark'), wait] });
-const watcher = normalizeAbility({ Name: 'Watcher', Tasks: [{ Type: 'WaitTagRemoved', Params: { Tag: 'State.Holding' } }, task('Secret'), wait] });
-const quiet = normalizeAbility({ Name: 'Quiet', Tasks: [task('SecretAO'), task('Mark'), wait] });
-const blocked = normalizeAbility({ Name: 'Blocked', Tasks: [task('SecretBlocked'), wait] });
+const task = (effect: string) => ({ type: 'ApplyEffectToOwner', params: { effectClass: effect } });
+const delayed = normalizeAbility({ name: 'Delayed', tasks: [task('Mark'), { type: 'WaitDelay', params: { duration: 1 } }, task('Secret'), task('Mark'), wait] });
+const watcher = normalizeAbility({ name: 'Watcher', tasks: [{ type: 'WaitTagRemoved', params: { tag: 'State.Holding' } }, task('Secret'), wait] });
+const quiet = normalizeAbility({ name: 'Quiet', tasks: [task('SecretAO'), task('Mark'), wait] });
+const blocked = normalizeAbility({ name: 'Blocked', tasks: [task('SecretBlocked'), wait] });
 
 let calls = 0;
-const secret = { predictable: false, execute: (_s: unknown, _t: unknown, c: { rng: { nextInt(a: number, b: number): number } }) => { calls++; return [{ Attribute: 'Mana', Operation: 'Add', Magnitude: -c.rng.nextInt(1, 7) }]; } };
+const secret = { predictable: false, execute: (_s: unknown, _t: unknown, c: { rng: { nextInt(a: number, b: number): number } }) => { calls++; return [{ attribute: 'Mana', operation: 'Add', magnitude: -c.rng.nextInt(1, 7) }]; } };
 
 function world(pre?: (gc: GameplayController) => void) {
   const group = new ControllerGroup({ monotonicClock: 'host', calculations: { Secret: secret as never } });
   const gc = new GameplayController({
-    group, seed: '7', attributes: [{ Name: 'Mana', BaseValue: 100 }],
+    group, seed: '7', attributes: [{ name: 'Mana', baseValue: 100 }],
     resolveEffect: (n) => effects[n], resolveAbility: (n) => abilities[n],
   });
   for (const a of ['Fire', 'Hold']) gc.grantAbility(a);
@@ -53,14 +53,14 @@ const types = (c: PredictionClient) => c.events.map((e) => ('base' in e ? `${e.t
 
 describe('a late find at the first prediction (§13.4 rule 4)', () => {
   test('reported as what happened: predict (once the controller changed), then unwind, then the unpredicted send', () => {
-    const w = world((gc) => gc.grantAbility(normalizeAbility({ Name: 'Now', Cost: 'Cost10', Tasks: [task('Secret'), wait] })));
+    const w = world((gc) => gc.grantAbility(normalizeAbility({ name: 'Now', cost: 'Cost10', tasks: [task('Secret'), wait] })));
     const before = w.gc.captureState();
     w.client.submit(node(1, 'Now'));
     expect(types(w.client)).toEqual(['predict:1', 'unwind:1', 'send:1']);
     expect(w.client.journalBases()).toEqual([]);
     expect(w.gc.captureState()).toEqual(before);
     // Nothing logged before the find: unwind alone, as for a data error.
-    const v = world((gc) => gc.grantAbility(normalizeAbility({ Name: 'Bare', Tasks: [task('Secret'), wait] })));
+    const v = world((gc) => gc.grantAbility(normalizeAbility({ name: 'Bare', tasks: [task('Secret'), wait] })));
     v.client.submit(node(1, 'Bare'));
     expect(types(v.client)).toEqual(['unwind:1', 'send:1']);
   });
@@ -89,8 +89,8 @@ describe('what counts as a find (§9.5 rule 4)', () => {
 
   test('the check before commit does not count an AuthoritativeOnly effect as a dependency', () => {
     const w = world();
-    abilities.ByName = { Name: 'ByName', Tasks: [task('SecretAO'), wait] };
-    abilities.ByNameLate = { Name: 'ByNameLate', Tasks: [task('Secret'), wait] };
+    abilities.ByName = { name: 'ByName', tasks: [task('SecretAO'), wait] };
+    abilities.ByNameLate = { name: 'ByNameLate', tasks: [task('Secret'), wait] };
     w.gc.grantAbility('ByName');
     w.gc.grantAbility('ByNameLate');
     w.client.submit(node(1, 'ByName'));

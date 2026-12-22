@@ -5,13 +5,13 @@ import { ControllerGroup, GameplayController, normalizeEffect } from '../../src/
 import { PredictionClient, type PredictionUpdate } from '../../src/gc/prediction.ts';
 import type { ControllerCheckpoint } from '../../src/gc/checkpoint.ts';
 
-const attrs = [{ Name: 'Health', BaseValue: 100 }];
-const burn = { Name: 'Burn', DurationPolicy: 'HasDuration', Duration: 10, Period: { Period: 1 },
-  Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -5 }], GrantedTags: ['State.Debuff.Burning'], GameplayCues: ['Cue.Burn'] };
-const slow = { Name: 'Slow', DurationPolicy: 'HasDuration', Duration: 10, ExecutionPolicy: 'RunInSequence', EffectTags: ['Dispel.Magic'], GrantedTags: ['State.Slowed'] };
-const shield = { Name: 'Shield', DurationPolicy: 'Infinite', GrantedTags: ['State.Buff.Shield'] };
-const hit = (extra: object = {}) => ({ Name: 'Hit', DurationPolicy: 'Instant', Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -20 }],
-  RemoveEffectsWithTags: ['State.Debuff'], ...extra });
+const attrs = [{ name: 'Health', baseValue: 100 }];
+const burn = { name: 'Burn', durationPolicy: 'HasDuration', duration: 10, period: { period: 1 },
+  modifiers: [{ attribute: 'Health', operation: 'Add', magnitude: -5 }], grantedTags: ['State.Debuff.Burning'], gameplayCues: ['Cue.Burn'] };
+const slow = { name: 'Slow', durationPolicy: 'HasDuration', duration: 10, executionPolicy: 'RunInSequence', effectTags: ['Dispel.Magic'], grantedTags: ['State.Slowed'] };
+const shield = { name: 'Shield', durationPolicy: 'Infinite', grantedTags: ['State.Buff.Shield'] };
+const hit = (extra: object = {}) => ({ name: 'Hit', durationPolicy: 'Instant', modifiers: [{ attribute: 'Health', operation: 'Add', magnitude: -20 }],
+  removeEffectsWithTags: ['State.Debuff'], ...extra });
 const make = (effects: object[], extra: object = {}, group = new ControllerGroup()) => {
   const gc = new GameplayController({ attributes: attrs, effects, group, ...extra });
   return { gc, group };
@@ -20,20 +20,20 @@ const log = (gc: GameplayController) => gc.events.map((e) => `${e.event} ${e.eff
 
 describe('normalizeEffect', () => {
   test('keeps RemoveEffectsWithTags and EffectTags; EffectTags is never granted', () => {
-    const d = normalizeEffect({ ...slow, RemoveEffectsWithTags: ['State'] });
+    const d = normalizeEffect({ ...slow, removeEffectsWithTags: ['State'] });
     expect(d.removeEffectsWithTags).toEqual(['State']);
     expect(d.effectTags).toEqual(['Dispel.Magic']);
     const { gc } = make([slow]);
     gc.applyEffect('Slow');
     expect(gc.allTagCount('Dispel.Magic')).toBe(0);
-    expect(() => normalizeEffect(hit({ RemoveEffectsWithTags: 'State' }))).toThrow(/RemoveEffectsWithTags/);
-    expect('removeEffectsWithTags' in normalizeEffect(hit({ RemoveEffectsWithTags: [] }))).toBe(false);
+    expect(() => normalizeEffect(hit({ removeEffectsWithTags: 'State' }))).toThrow(/removeEffectsWithTags/);
+    expect('removeEffectsWithTags' in normalizeEffect(hit({ removeEffectsWithTags: [] }))).toBe(false);
   });
 });
 
 describe('Removal on application (§9.1)', () => {
   test('rule 1, which instances: a parent tag, an EffectTags match and a waiting instance; not another tag', () => {
-    const { gc } = make([burn, slow, shield, hit({ RemoveEffectsWithTags: ['State.Debuff', 'Dispel.Magic'] })]);
+    const { gc } = make([burn, slow, shield, hit({ removeEffectsWithTags: ['State.Debuff', 'Dispel.Magic'] })]);
     gc.applyEffect('Burn'); gc.applyEffect('Shield'); gc.applyEffect('Slow'); gc.applyEffect('Slow');
     const r = gc.applyEffect('Hit');
     expect(r.removed).toHaveLength(3);
@@ -43,14 +43,14 @@ describe('Removal on application (§9.1)', () => {
   });
 
   test('rule 1: a tag that only shares a prefix, not a whole segment, does not match', () => {
-    const { gc } = make([{ ...shield, GrantedTags: ['State.DebuffImmune'] }, hit()]);
+    const { gc } = make([{ ...shield, grantedTags: ['State.DebuffImmune'] }, hit()]);
     gc.applyEffect('Shield');
     expect(gc.applyEffect('Hit').removed).toBeUndefined();
     expect(gc.activeEffects()).toHaveLength(1);
   });
 
   test('rule 1: never an instance of the applying effect, nor a generated one', () => {
-    const chill = { Name: 'Chill', DurationPolicy: 'HasDuration', Duration: 4, GrantedTags: ['State.Debuff.Frost'], RemoveEffectsWithTags: ['State.Debuff'] };
+    const chill = { name: 'Chill', durationPolicy: 'HasDuration', duration: 4, grantedTags: ['State.Debuff.Frost'], removeEffectsWithTags: ['State.Debuff'] };
     const { gc } = make([chill, burn], { ownedTags: ['State.Debuff.Cursed'] });
     gc.applyEffect('Burn'); gc.applyEffect('Chill'); gc.applyEffect('Chill');
     expect(gc.activeEffects().map((e) => e.effect)).toEqual(['<OwnedTags>', 'Chill', 'Chill']);
@@ -68,9 +68,9 @@ describe('Removal on application (§9.1)', () => {
   });
 
   test('rule 2, when: the Instant write is made first, then the removal, in one operation', () => {
-    const fortify = { Name: 'Fortify', DurationPolicy: 'Infinite', EffectTags: ['Buff.Fortify'], Modifiers: [{ Attribute: 'MaxHealth', Operation: 'Add', Magnitude: 50 }] };
-    const purge = { Name: 'Purge', DurationPolicy: 'Instant', RemoveEffectsWithTags: ['Buff'], Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: 30 }] };
-    const gc = new GameplayController({ attributes: [{ Name: 'MaxHealth', BaseValue: 100 }, { Name: 'Health', BaseValue: 100, Clamping: { Min: 0, Max: 'MaxHealth' } }], effects: [fortify, purge] });
+    const fortify = { name: 'Fortify', durationPolicy: 'Infinite', effectTags: ['Buff.Fortify'], modifiers: [{ attribute: 'MaxHealth', operation: 'Add', magnitude: 50 }] };
+    const purge = { name: 'Purge', durationPolicy: 'Instant', removeEffectsWithTags: ['Buff'], modifiers: [{ attribute: 'Health', operation: 'Add', magnitude: 30 }] };
+    const gc = new GameplayController({ attributes: [{ name: 'MaxHealth', baseValue: 100 }, { name: 'Health', baseValue: 100, min: 0, max: 'MaxHealth' }], effects: [fortify, purge] });
     gc.applyEffect('Fortify');
     gc.applyEffect('Purge');
     expect(gc.baseValue('Health')).toBe(130);
@@ -79,8 +79,8 @@ describe('Removal on application (§9.1)', () => {
   });
 
   test('rule 3, every successful application: merged, queued and refreshed remove too', () => {
-    for (const extra of [{ ExecutionPolicy: 'RunInMerge' }, { ExecutionPolicy: 'RunInSequence' }, { MaxInstances: 1, OverflowPolicy: 'RefreshDuration' }]) {
-      const cleanse = { Name: 'Cleanse', DurationPolicy: 'HasDuration', Duration: 5, RemoveEffectsWithTags: ['State.Debuff'], ...extra };
+    for (const extra of [{ executionPolicy: 'RunInMerge' }, { executionPolicy: 'RunInSequence' }, { maxInstances: 1, overflowPolicy: 'RefreshDuration' }]) {
+      const cleanse = { name: 'Cleanse', durationPolicy: 'HasDuration', duration: 5, removeEffectsWithTags: ['State.Debuff'], ...extra };
       const { gc } = make([burn, cleanse]);
       gc.applyEffect('Cleanse');
       gc.applyEffect('Burn');
@@ -92,7 +92,7 @@ describe('Removal on application (§9.1)', () => {
   });
 
   test('rule 3: a waiting instance that starts later removes nothing; a periodic execution removes nothing', () => {
-    const cleanse = { Name: 'Cleanse', DurationPolicy: 'HasDuration', Duration: 1, Period: { Period: 0.5 }, ExecutionPolicy: 'RunInSequence', RemoveEffectsWithTags: ['State.Debuff'] };
+    const cleanse = { name: 'Cleanse', durationPolicy: 'HasDuration', duration: 1, period: { period: 0.5 }, executionPolicy: 'RunInSequence', removeEffectsWithTags: ['State.Debuff'] };
     const { gc } = make([burn, cleanse]);
     gc.applyEffect('Cleanse'); gc.applyEffect('Cleanse');
     gc.applyEffect('Burn');
@@ -116,14 +116,14 @@ describe('Removal on application (§9.1)', () => {
   });
 
   test('rule 4: a failed application removes nothing', () => {
-    const { gc } = make([burn, hit({ ApplicationBlockedTags: ['State.Immune'] })], { ownedTags: ['State.Immune'] });
+    const { gc } = make([burn, hit({ applicationBlockedTags: ['State.Immune'] })], { ownedTags: ['State.Immune'] });
     gc.applyEffect('Burn');
     expect(gc.applyEffect('Hit')).toEqual({ outcome: 'rejected', handle: null });
     expect(gc.tagCount('State.Debuff.Burning')).toBe(1);
   });
 
   test('rule 5, order: waiting ones first in application order, then running ones by activation; no waiting instance starts', () => {
-    const { gc } = make([burn, slow, hit({ RemoveEffectsWithTags: ['State.Debuff', 'Dispel.Magic'] })]);
+    const { gc } = make([burn, slow, hit({ removeEffectsWithTags: ['State.Debuff', 'Dispel.Magic'] })]);
     gc.applyEffect('Slow'); gc.applyEffect('Burn'); gc.applyEffect('Slow'); gc.applyEffect('Slow');
     gc.applyEffect('Hit');
     expect(log(gc).slice(-4)).toEqual(['removed Slow@0', 'removed Slow@0', 'removed Slow@0', 'removed Burn@0']);
@@ -143,7 +143,7 @@ describe('Removal on application (§9.1)', () => {
 
   test('rule 7, area: each target loses its own instances, the GC the application is made to nothing', () => {
     const group = new ControllerGroup();
-    const area = hit({ Area: { Shape: 'Sphere', Radius: 5, Affiliation: 'Any' } });
+    const area = hit({ area: { shape: 'Sphere', radius: 5, affiliation: 'Any' } });
     const mk = (x: number) => new GameplayController({ group, attributes: attrs, effects: [burn, area], anchor: [x, 0, 0] });
     const caster = mk(100); const a = mk(0); const b = mk(1);
     for (const gc of [caster, a, b]) gc.applyEffect('Burn');
@@ -155,13 +155,13 @@ describe('Removal on application (§9.1)', () => {
 
 describe('§8.3: a Cost or Cooldown that lists RemoveEffectsWithTags refuses the grant', () => {
   test('Cost and Cooldown', () => {
-    const cost = { Name: 'Spend', DurationPolicy: 'Instant', RemoveEffectsWithTags: ['State.Charged'] };
-    const cd = { Name: 'Cd', DurationPolicy: 'HasDuration', Duration: 1, GrantedTags: ['Cooldown.X'], RemoveEffectsWithTags: ['State.Charged'] };
-    const { gc } = make([cost, cd], { abilities: [{ Name: 'A', Cost: 'Spend', Tasks: [] }, { Name: 'B', Cooldown: 'Cd', Tasks: [] }] });
+    const cost = { name: 'Spend', durationPolicy: 'Instant', removeEffectsWithTags: ['State.Charged'] };
+    const cd = { name: 'Cd', durationPolicy: 'HasDuration', duration: 1, grantedTags: ['Cooldown.X'], removeEffectsWithTags: ['State.Charged'] };
+    const { gc } = make([cost, cd], { abilities: [{ name: 'A', cost: 'Spend', tasks: [] }, { name: 'B', cooldown: 'Cd', tasks: [] }] });
     expect(gc.grantAbility('A')).toBeNull();
     expect(gc.grantAbility('B')).toBeNull();
     expect(gc.refusedGrants().map((r) => r.code)).toEqual(['data-refused', 'data-refused']);
-    expect(gc.refusedGrants().map((r) => r.reason).join()).toMatch(/Cost "Spend" must not list RemoveEffectsWithTags.*Cooldown "Cd" must not list/);
+    expect(gc.refusedGrants().map((r) => r.reason).join()).toMatch(/Cost "Spend" must not list removeEffectsWithTags.*Cooldown "Cd" must not list/);
     expect(gc.grantedAbilities()).toEqual([]);
   });
 });
@@ -174,8 +174,8 @@ describe('§13.7 prediction', () => {
     const group = new ControllerGroup({ monotonicClock: 'host' });
     const effects: Record<string, unknown> = { Burn: burn, Hit: hitDef };
     const abilities: Record<string, unknown> = {
-      Self: { Name: 'Self', Tasks: [{ Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Hit' } }] },
-      Other: { Name: 'Other', Tasks: [{ Type: 'ApplyEffectToTarget', Params: { EffectClass: 'Hit' } }] },
+      Self: { name: 'Self', tasks: [{ type: 'ApplyEffectToOwner', params: { effectClass: 'Hit' } }] },
+      Other: { name: 'Other', tasks: [{ type: 'ApplyEffectToTarget', params: { effectClass: 'Hit' } }] },
     };
     const mk = (x: number) => new GameplayController({ group, seed: String(x), anchor: [x, 0, 0], attributes: attrs,
       resolveEffect: (n) => effects[n], resolveAbility: (n) => abilities[n] });
@@ -204,7 +204,7 @@ describe('§13.7 prediction', () => {
   });
 
   test('an AuthoritativeOnly effect is not predicted and removes nothing', () => {
-    const w = world(hit({ EffectTags: ['Gameplay.Effect.AuthoritativeOnly'] }));
+    const w = world(hit({ effectTags: ['Gameplay.Effect.AuthoritativeOnly'] }));
     w.client.submit(node(1, 'Self'));
     expect(w.gc.tagCount('State.Debuff.Burning')).toBe(1);
   });

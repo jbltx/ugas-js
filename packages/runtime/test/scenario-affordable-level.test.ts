@@ -8,12 +8,12 @@ import { ScenarioError, type CoreScenario } from '../src/scenario/types.ts';
 const scenario = (expect: object[]) => ({
   id: 'T-affordable-level', series: 'M', title: '', spec: ['8.3', '9.9'], duration: 1, timeline: [],
   world: {
-    attributes: [{ Name: 'Mana', BaseValue: 50 }],
+    attributes: [{ name: 'Mana', baseValue: 50 }],
     effects: [{
-      Name: 'ManaCost', DurationPolicy: 'Instant',
-      Modifiers: [{ Attribute: 'Mana', Operation: 'Add', Magnitude: { Type: 'ScalableFloat', Value: -1, Curve: 'ManaCostByLevel' } }],
+      name: 'ManaCost', durationPolicy: 'Instant',
+      modifiers: [{ attribute: 'Mana', operation: 'Add', magnitude: { type: 'ScalableFloat', value: -1, curve: 'ManaCostByLevel' } }],
     }],
-    curves: [{ Name: 'ManaCostByLevel', Points: [{ In: 1, Out: 20 }, { In: 5, Out: 60 }] }],
+    curves: [{ name: 'ManaCostByLevel', points: [{ in: 1, out: 20 }, { in: 5, out: 60 }] }],
   },
   expect,
 }) as unknown as CoreScenario;

@@ -6,7 +6,7 @@ const mul = (magnitude: number, channel?: string) =>
 
 describe('pipeline (§5.3)', () => {
   test('the spec worked example: 487.5', () => {
-    const a = new Attributes([{ Name: 'Damage', BaseValue: 100 }]);
+    const a = new Attributes([{ name: 'Damage', baseValue: 100 }]);
     a.addModifiers(1, [{ attribute: 'Damage', operation: 'Add', magnitude: 20 }, { attribute: 'Damage', operation: 'Add', magnitude: 10 },
       mul(0.1, 'Gear'), mul(0.15, 'Gear'), mul(0.5, 'Legendary'), mul(1)], 0);
     expect(a.current('Damage')).toBeCloseTo(487.5, 12);
@@ -14,7 +14,7 @@ describe('pipeline (§5.3)', () => {
   });
 
   test('same channel adds, no channel is a singleton', () => {
-    const a = new Attributes([{ Name: 'Damage', BaseValue: 100 }]);
+    const a = new Attributes([{ name: 'Damage', baseValue: 100 }]);
     a.addModifiers(1, [mul(0.2, 'G'), mul(0.2, 'G')], 0);
     expect(a.current('Damage')).toBeCloseTo(140, 12);
     a.removeModifiers(1);
@@ -23,13 +23,13 @@ describe('pipeline (§5.3)', () => {
   });
 
   test('AddPost is added after the multiply', () => {
-    const a = new Attributes([{ Name: 'Damage', BaseValue: 10 }]);
+    const a = new Attributes([{ name: 'Damage', baseValue: 10 }]);
     a.addModifiers(1, [{ attribute: 'Damage', operation: 'AddPost', magnitude: 5 }, mul(1), { attribute: 'Damage', operation: 'Add', magnitude: 10 }], 0);
     expect(a.current('Damage')).toBe(45);
   });
 
   test('Override: highest priority wins, last applied wins a tie', () => {
-    const a = new Attributes([{ Name: 'Speed', BaseValue: 100 }]);
+    const a = new Attributes([{ name: 'Speed', baseValue: 100 }]);
     const o = (magnitude: number) => [{ attribute: 'Speed', operation: 'Override' as const, magnitude }];
     a.addModifiers(1, o(0), 10);
     a.addModifiers(2, o(50), 5);
@@ -44,9 +44,9 @@ describe('pipeline (§5.3)', () => {
 
 describe('clamping (§5.4)', () => {
   const health = () => new Attributes([
-    { Name: 'MaxHealth', BaseValue: 100 },
-    { Name: 'Health', BaseValue: 100, Clamping: { Min: 0, Max: 'MaxHealth' } },
-    { Name: 'Shield', BaseValue: 80, Clamping: { Min: 0, Max: 'Health' } },
+    { name: 'MaxHealth', baseValue: 100 },
+    { name: 'Health', baseValue: 100, min: 0, max: 'MaxHealth' },
+    { name: 'Shield', baseValue: 80, min: 0, max: 'Health' },
   ]);
 
   test('an attribute-referenced bound is the clamped Current Value, chained', () => {
@@ -68,20 +68,20 @@ describe('clamping (§5.4)', () => {
   });
 
   test('Min wins over Max', () => {
-    const a = new Attributes([{ Name: 'X', BaseValue: 30, Clamping: { Min: 60, Max: 50 } }]);
+    const a = new Attributes([{ name: 'X', baseValue: 30, min: 60, max: 50 }]);
     expect(a.current('X')).toBe(60);
   });
 
   test('an Instant Multiply scales the base, in authored order, then clamps', () => {
-    const a = new Attributes([{ Name: 'H', BaseValue: 80, Clamping: { Min: 0, Max: 100 } }]);
+    const a = new Attributes([{ name: 'H', baseValue: 80, min: 0, max: 100 }]);
     a.write([{ attribute: 'H', operation: 'Multiply', magnitude: 0.5 }, { attribute: 'H', operation: 'Add', magnitude: -10 }]);
     expect(a.base('H')).toBe(100);
   });
 
   test('unknown references and cycles are rejected', () => {
-    expect(() => new Attributes([{ Name: 'A', BaseValue: 0, Clamping: { Max: 'Nope' } }])).toThrow(/unknown attribute/);
+    expect(() => new Attributes([{ name: 'A', baseValue: 0, max: 'Nope' }])).toThrow(/unknown attribute/);
     expect(() => new Attributes([
-      { Name: 'A', BaseValue: 0, Clamping: { Max: 'B' } }, { Name: 'B', BaseValue: 0, Clamping: { Min: 'A' } },
+      { name: 'A', baseValue: 0, max: 'B' }, { name: 'B', baseValue: 0, min: 'A' },
     ])).toThrow(/circular/);
   });
 });

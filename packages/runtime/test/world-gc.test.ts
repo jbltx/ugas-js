@@ -2,25 +2,25 @@ import { expect, test } from 'vitest';
 import { createWorld, loadGame, type Game, type World } from '../src/index.ts';
 import { arenaFiles } from './helpers.ts';
 
-const S = 'https://ugas.jbltx.com/v1.0.0-draft.31/schemas';
+const S = 'https://ugas.jbltx.com/v1.0.0-draft.32/schemas';
 const effect = (body: string) => `---\n$schema: ${S}/gameplay_effect.json\n${body}`;
 const EFFECTS = [
-  effect('Name: BuffA\nDurationPolicy: Infinite\nModifiers:\n  - Attribute: AttackPower\n    Operation: Add\n    Magnitude: { Type: ScalableFloat, Value: 1 }\n'),
-  effect('Name: BuffB\nDurationPolicy: Infinite\nGrantedTags: [State.Combat]\n'),
-  effect('Name: Timed\nDurationPolicy: HasDuration\nDuration: { Type: ScalableFloat, Value: 1 }\nGrantedTags: [State.Busy]\n'),
-  effect('Name: Sting\nDurationPolicy: Instant\nModifiers:\n  - Attribute: Health\n    Operation: Add\n    Magnitude: { Type: ScalableFloat, Value: -1 }\n'),
-  effect('Name: NeedsCast\nDurationPolicy: Infinite\nApplicationRequiredTags: [State.CanCast]\nGrantedTags: [State.Casting]\n'),
-  effect('Name: EnemyOnly\nDurationPolicy: Infinite\nApplicationRequiredTags: [Faction.Enemy]\n'),
-  effect('Name: GrantCast\nDurationPolicy: Infinite\nGrantedTags: [State.CanCast]\n'),
-  effect('Name: Mark\nDurationPolicy: Infinite\nGrantedTags: [State.Combat]\n'),
+  effect('name: BuffA\ndurationPolicy: Infinite\nmodifiers:\n  - attribute: AttackPower\n    operation: Add\n    magnitude: { type: ScalableFloat, value: 1 }\n'),
+  effect('name: BuffB\ndurationPolicy: Infinite\ngrantedTags: [State.Combat]\n'),
+  effect('name: Timed\ndurationPolicy: HasDuration\nduration: { type: ScalableFloat, value: 1 }\ngrantedTags: [State.Busy]\n'),
+  effect('name: Sting\ndurationPolicy: Instant\nmodifiers:\n  - attribute: Health\n    operation: Add\n    magnitude: { type: ScalableFloat, value: -1 }\n'),
+  effect('name: NeedsCast\ndurationPolicy: Infinite\napplicationRequiredTags: [State.CanCast]\ngrantedTags: [State.Casting]\n'),
+  effect('name: EnemyOnly\ndurationPolicy: Infinite\napplicationRequiredTags: [Faction.Enemy]\n'),
+  effect('name: GrantCast\ndurationPolicy: Infinite\ngrantedTags: [State.CanCast]\n'),
+  effect('name: Mark\ndurationPolicy: Infinite\ngrantedTags: [State.Combat]\n'),
   // The arena's DamageByLevel curve: 25 at level 1, 60 at level 5.
-  effect('Name: Scaled\nDurationPolicy: Instant\nModifiers:\n  - Attribute: Health\n    Operation: Add\n    Magnitude: { Type: ScalableFloat, Value: -1, Curve: DamageByLevel }\n'),
+  effect('name: Scaled\ndurationPolicy: Instant\nmodifiers:\n  - attribute: Health\n    operation: Add\n    magnitude: { type: ScalableFloat, value: -1, curve: DamageByLevel }\n'),
 ].join('\n');
 
-/** The arena with its scene replaced (YAML body after `Name: Test`) and the test effects. */
+/** The arena with its scene replaced (YAML body after `name: Test`) and the test effects. */
 function game(scene: string): Game {
   const files = arenaFiles().filter((f) => f.path !== 'arena_scene.yaml');
-  files.push({ path: 'scene.yaml', text: `$schema: ${S}/scene.json\nName: Test\n${scene}` });
+  files.push({ path: 'scene.yaml', text: `$schema: ${S}/scene.json\nname: Test\n${scene}` });
   files.push({ path: 'effects.yaml', text: EFFECTS });
   return loadGame(files).game;
 }
@@ -31,12 +31,12 @@ const move = (w: World, id: string, p: [number, number, number]) => {
 };
 
 test('startup order: AttributeOverrides, then StartupTags, then StartupEffects', () => {
-  const w = createWorld(game(`Placements:
-  - Controller: Goblin
-    InstanceId: g
-    StartupTags: [Faction.Enemy]
-    StartupEffects: [{ EffectClass: EnemyOnly }, { EffectClass: Sting }]
-    AttributeOverrides: { Health: 60 }
+  const w = createWorld(game(`placements:
+  - controller: Goblin
+    instanceId: g
+    startupTags: [Faction.Enemy]
+    startupEffects: [{ effectClass: EnemyOnly }, { effectClass: Sting }]
+    attributeOverrides: { Health: 60 }
 `));
   const g = inst(w, 'g');
   // Sting ran on the overridden base; EnemyOnly saw the startup tag.
@@ -45,71 +45,71 @@ test('startup order: AttributeOverrides, then StartupTags, then StartupEffects',
 });
 
 test("a placement's StartupEffects entry is applied at its Level, 1 when absent, reading the game's curves (§18.2, §9.9)", () => {
-  const at = (entry: string) => createWorld(game(`Placements:
-  - Controller: Goblin
-    InstanceId: g
-    AttributeOverrides: { Health: 100 }
-    StartupEffects: [${entry}]
+  const at = (entry: string) => createWorld(game(`placements:
+  - controller: Goblin
+    instanceId: g
+    attributeOverrides: { Health: 100 }
+    startupEffects: [${entry}]
 `)).controller('g').baseValue('Health');
-  expect(at('{ EffectClass: Scaled }')).toBe(75);
-  expect(at('{ EffectClass: Scaled, Level: 5 }')).toBe(40);
-  expect(at('{ EffectClass: Scaled, Level: 3 }')).toBe(57.5);
+  expect(at('{ effectClass: Scaled }')).toBe(75);
+  expect(at('{ effectClass: Scaled, level: 5 }')).toBe(40);
+  expect(at('{ effectClass: Scaled, level: 3 }')).toBe(57.5);
 });
 
 test('a StartupEffects entry that is not an {EffectClass, Level} object refuses the scene (§18.2)', () => {
   // The schema refuses both; a scene given past it is refused as a whole at load (rule 11).
   // A string is the short form of an entry (§4.6) and is tested in short-forms.test.ts.
-  const load = (entry: unknown) => () => createWorld(game('Placements: []\n'), undefined,
-    { scene: { Name: 'Bad', Placements: [{ Controller: 'Goblin', InstanceId: 'g', StartupEffects: [entry] }] } });
-  expect(load(7)).toThrow(/StartupEffects\[0\] is not an \{EffectClass, Level\} entry/);
-  expect(load({ EffectClass: 'Sting', Level: 0 })).toThrow(/StartupEffects\[0\]\.Level must be an integer >= 1/);
+  const load = (entry: unknown) => () => createWorld(game('placements: []\n'), undefined,
+    { scene: { name: 'Bad', placements: [{ controller: 'Goblin', instanceId: 'g', startupEffects: [entry] }] } });
+  expect(load(7)).toThrow(/startupEffects\[0\] is not an \{effectClass, level\} entry/);
+  expect(load({ effectClass: 'Sting', level: 0 })).toThrow(/startupEffects\[0\]\.level must be an integer >= 1/);
 });
 
 test('an AttributeOverrides key the controller does not register is an authoring error', () => {
-  const g = game('Placements:\n  - Controller: Goblin\n    InstanceId: g\n    AttributeOverrides: { Mana: 5 }\n');
-  expect(() => createWorld(g)).toThrow(/Scene "Test" placement 0 \("g"\): AttributeOverrides names attribute "Mana", which controller "Goblin" does not register/);
+  const g = game('placements:\n  - controller: Goblin\n    instanceId: g\n    attributeOverrides: { Mana: 5 }\n');
+  expect(() => createWorld(g)).toThrow(/Scene "Test" placement 0 \("g"\): attributeOverrides names attribute "Mana", which controller "Goblin" does not register/);
 });
 
 test('OwnedTags and StartupTags are separate grants', () => {
-  const w = createWorld(game('Placements:\n  - Controller: Goblin\n    InstanceId: g\n    StartupTags: [State.Alive]\n'));
+  const w = createWorld(game('placements:\n  - controller: Goblin\n    instanceId: g\n    startupTags: [State.Alive]\n'));
   expect(w.controller('g').tagCount('State.Alive')).toBe(2);
   expect(inst(w, 'g').tags).toEqual(['State.Alive']);
   expect(() => w.controller('nobody')).toThrow(/unknown instance/);
 });
 
-const REGIONS = `Placements:
-  - Controller: Goblin
-    InstanceId: g
-    Position: [100, 0, 0]
-    StartupTags: [Faction.Enemy]
-Regions:
-  - Name: R1
-    Shape: Sphere
-    Origin: [0, 0, 0]
-    Radius: 2
-    AppliedEffects: [BuffA, BuffB]
-    GrantedTags: [Zone.Hazard.Fire]
-  - Name: R2
-    Shape: Box
-    Origin: [1, 0, 0]
-    HalfExtents: [1, 1, 1]
-    GrantedTags: [Zone.Hazard.Fire]
-  - Name: Gate
-    Shape: Sphere
-    Origin: [50, 0, 0]
-    Radius: 2
-    AppliedEffects: [NeedsCast]
-  - Name: Once
-    Shape: Sphere
-    Origin: [-50, 0, 0]
-    Radius: 2
-    AppliedEffects: [Sting, Timed]
-  - Name: Marked
-    Shape: Sphere
-    Origin: [0, 0, 50]
-    Radius: 2
-    Filter: { RequireTags: [State], ExcludeTags: [State.Combat] }
-    GrantedTags: [Zone.Hazard]
+const REGIONS = `placements:
+  - controller: Goblin
+    instanceId: g
+    position: [100, 0, 0]
+    startupTags: [Faction.Enemy]
+regions:
+  - name: R1
+    shape: Sphere
+    origin: [0, 0, 0]
+    radius: 2
+    appliedEffects: [BuffA, BuffB]
+    grantedTags: [Zone.Hazard.Fire]
+  - name: R2
+    shape: Box
+    origin: [1, 0, 0]
+    halfExtents: [1, 1, 1]
+    grantedTags: [Zone.Hazard.Fire]
+  - name: Gate
+    shape: Sphere
+    origin: [50, 0, 0]
+    radius: 2
+    appliedEffects: [NeedsCast]
+  - name: Once
+    shape: Sphere
+    origin: [-50, 0, 0]
+    radius: 2
+    appliedEffects: [Sting, Timed]
+  - name: Marked
+    shape: Sphere
+    origin: [0, 0, 50]
+    radius: 2
+    filter: { requireTags: [State], excludeTags: [State.Combat] }
+    grantedTags: [Zone.Hazard]
 `;
 
 test('entry applies in listed order then the tag effect; exit removes exactly its own instances', () => {
@@ -182,18 +182,18 @@ test('filter by tags; stopping to match while inside is leaving', () => {
 });
 
 test('an instance placed inside a region has its effects in the first snapshot; no position, never a member', () => {
-  const w = createWorld(game(`Placements:
-  - Controller: Goblin
-    InstanceId: in
-    Position: [0, 0, 0]
-  - Controller: Goblin
-    InstanceId: nowhere
-Regions:
-  - Name: R
-    Shape: Sphere
-    Origin: [0, 0, 0]
-    Radius: 100
-    AppliedEffects: [BuffA]
+  const w = createWorld(game(`placements:
+  - controller: Goblin
+    instanceId: in
+    position: [0, 0, 0]
+  - controller: Goblin
+    instanceId: nowhere
+regions:
+  - name: R
+    shape: Sphere
+    origin: [0, 0, 0]
+    radius: 100
+    appliedEffects: [BuffA]
 `));
   expect(inst(w, 'in')).toMatchObject({ regions: ['R'], effects: ['<OwnedTags>', 'BuffA'] });
   expect(inst(w, 'in').attributes.AttackPower).toBe(11);
@@ -202,8 +202,8 @@ Regions:
 
 test('a region effect on an attribute the instance lacks is skipped; the advance completes and the tags are granted', () => {
   const files = arenaFiles().filter((f) => f.path !== 'arena_scene.yaml');
-  files.push({ path: 'scene.yaml', text: `$schema: ${S}/scene.json\nName: Test\nPlacements:\n  - Controller: Goblin\n    InstanceId: g\n    Position: [100, 0, 0]\nRegions:\n  - Name: Drain\n    Shape: Sphere\n    Origin: [0, 0, 0]\n    Radius: 2\n    AppliedEffects: [ManaBurn]\n    GrantedTags: [Zone.Hazard.Fire]\n` });
-  files.push({ path: 'effects.yaml', text: effect('Name: ManaBurn\nDurationPolicy: Infinite\nGrantedTags: [State.Debuff.Burning]\nModifiers:\n  - Attribute: Mana\n    Operation: Add\n    Magnitude: { Type: ScalableFloat, Value: -5 }\n  - Attribute: AttackPower\n    Operation: Add\n    Magnitude: { Type: ScalableFloat, Value: 1 }\n') });
+  files.push({ path: 'scene.yaml', text: `$schema: ${S}/scene.json\nname: Test\nplacements:\n  - controller: Goblin\n    instanceId: g\n    position: [100, 0, 0]\nregions:\n  - name: Drain\n    shape: Sphere\n    origin: [0, 0, 0]\n    radius: 2\n    appliedEffects: [ManaBurn]\n    grantedTags: [Zone.Hazard.Fire]\n` });
+  files.push({ path: 'effects.yaml', text: effect('name: ManaBurn\ndurationPolicy: Infinite\ngrantedTags: [State.Debuff.Burning]\nmodifiers:\n  - attribute: Mana\n    operation: Add\n    magnitude: { type: ScalableFloat, value: -5 }\n  - attribute: AttackPower\n    operation: Add\n    magnitude: { type: ScalableFloat, value: 1 }\n') });
   const w = createWorld(loadGame(files).game);
   const gc = w.controller('g');
   const attack = gc.currentValue('AttackPower');
@@ -217,8 +217,8 @@ test('a region effect on an attribute the instance lacks is skipped; the advance
 
 test('a region\'s application has no instigator: its cues carry source null (§12.4, §17.4)', () => {
   const files = arenaFiles().filter((f) => f.path !== 'arena_scene.yaml');
-  files.push({ path: 'scene.yaml', text: `$schema: ${S}/scene.json\nName: Test\nPlacements:\n  - Controller: Goblin\n    InstanceId: g\n    Position: [100, 0, 0]\nRegions:\n  - Name: Fire\n    Shape: Sphere\n    Origin: [0, 0, 0]\n    Radius: 2\n    AppliedEffects: [Burning]\n` });
-  files.push({ path: 'effects.yaml', text: effect('Name: Burning\nDurationPolicy: Infinite\nGameplayCues: [GameplayCue.Burning]\n') });
+  files.push({ path: 'scene.yaml', text: `$schema: ${S}/scene.json\nname: Test\nplacements:\n  - controller: Goblin\n    instanceId: g\n    position: [100, 0, 0]\nregions:\n  - name: Fire\n    shape: Sphere\n    origin: [0, 0, 0]\n    radius: 2\n    appliedEffects: [Burning]\n` });
+  files.push({ path: 'effects.yaml', text: effect('name: Burning\ndurationPolicy: Infinite\ngameplayCues: [GameplayCue.Burning]\n') });
   const w = createWorld(loadGame(files).game);
   w.drainCues();
   move(w, 'g', [0, 0, 0]);
@@ -228,8 +228,8 @@ test('a region\'s application has no instigator: its cues carry source null (§1
 
 test('world.activeCues lists the looping cues that are on, by instance id (§12.4 GetActiveCues)', () => {
   const files = arenaFiles().filter((f) => f.path !== 'arena_scene.yaml');
-  files.push({ path: 'scene.yaml', text: `$schema: ${S}/scene.json\nName: Test\nPlacements:\n  - Controller: Goblin\n    InstanceId: g\n    Position: [100, 0, 0]\nRegions:\n  - Name: Fire\n    Shape: Sphere\n    Origin: [0, 0, 0]\n    Radius: 2\n    AppliedEffects: [Burning]\n` });
-  files.push({ path: 'effects.yaml', text: effect('Name: Burning\nDurationPolicy: Infinite\nGameplayCues: [GameplayCue.Burning]\n') });
+  files.push({ path: 'scene.yaml', text: `$schema: ${S}/scene.json\nname: Test\nplacements:\n  - controller: Goblin\n    instanceId: g\n    position: [100, 0, 0]\nregions:\n  - name: Fire\n    shape: Sphere\n    origin: [0, 0, 0]\n    radius: 2\n    appliedEffects: [Burning]\n` });
+  files.push({ path: 'effects.yaml', text: effect('name: Burning\ndurationPolicy: Infinite\ngameplayCues: [GameplayCue.Burning]\n') });
   const w = createWorld(loadGame(files).game);
   expect(w.activeCues()).toEqual([]);
   move(w, 'g', [0, 0, 0]);

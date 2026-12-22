@@ -4,21 +4,21 @@ import { errorCode } from '../../src/errors.ts';
 import { ControllerGroup, GameplayController } from '../../src/gc/controller.ts';
 import { normalizeEffect } from '../../src/gc/effects.ts';
 
-const wait = [{ Type: 'WaitGameplayEvent', Params: { EventTag: 'Event.Go' } }];
+const wait = [{ type: 'WaitGameplayEvent', params: { eventTag: 'Event.Go' } }];
 const effects = [
-  { Name: 'Cost10', DurationPolicy: 'Instant', Modifiers: [{ Attribute: 'Mana', Operation: 'Add', Magnitude: -10 }] },
-  { Name: 'CD', DurationPolicy: 'HasDuration', Duration: 100, GrantedTags: ['Cooldown.Spell'] },
-  { Name: 'Silence', DurationPolicy: 'Infinite', GrantedTags: ['State.Silenced'] },
-  { Name: 'Drain', DurationPolicy: 'Instant', Modifiers: [{ Attribute: 'Mana', Operation: 'Override', Magnitude: 0 }] },
+  { name: 'Cost10', durationPolicy: 'Instant', modifiers: [{ attribute: 'Mana', operation: 'Add', magnitude: -10 }] },
+  { name: 'CD', durationPolicy: 'HasDuration', duration: 100, grantedTags: ['Cooldown.Spell'] },
+  { name: 'Silence', durationPolicy: 'Infinite', grantedTags: ['State.Silenced'] },
+  { name: 'Drain', durationPolicy: 'Instant', modifiers: [{ attribute: 'Mana', operation: 'Override', magnitude: 0 }] },
 ];
-const spell = (name: string) => ({ Name: name, Cost: 'Cost10', Tasks: wait,
-  Tags: { ActivationBlockedTags: ['State.Silenced'], ActivationOwnedTags: [`State.Casting.${name}`] } });
+const spell = (name: string) => ({ name: name, cost: 'Cost10', tasks: wait,
+  activationBlockedTags: ['State.Silenced'], activationOwnedTags: [`State.Casting.${name}`] });
 
 function make(options: { maxAttemptIds?: number; mana?: number; group?: ControllerGroup } = {}) {
   const gc = new GameplayController({
     ...(options.group && { group: options.group }),
-    attributes: [{ Name: 'Mana', BaseValue: options.mana ?? 100 }],
-    effects, abilities: [{ ...spell('Spell'), Cooldown: 'CD' }, spell('Other'), spell('Third')],
+    attributes: [{ name: 'Mana', baseValue: options.mana ?? 100 }],
+    effects, abilities: [{ ...spell('Spell'), cooldown: 'CD' }, spell('Other'), spell('Third')],
     asyncValidation: { defaultTimeoutMs: 5000, ...(options.maxAttemptIds !== undefined && { maxAttemptIds: options.maxAttemptIds }) },
   });
   const handles = ['Spell', 'Other', 'Third'].map((n) => gc.grantAbility(n)!);
@@ -187,7 +187,7 @@ describe('asynchronous activation (§8.8 Path A)', () => {
   test('tick-time events due in a call are processed before the timeouts due in it', () => {
     const { gc, trace } = make();
     gc.startAsyncActivation({ attemptId: 'A', ability: 'Spell', timeoutMs: 1000 });
-    gc.applyEffect(normalizeEffect({ Name: 'Short', DurationPolicy: 'HasDuration', Duration: 1 }));
+    gc.applyEffect(normalizeEffect({ name: 'Short', durationPolicy: 'HasDuration', duration: 1 }));
     const seen: string[] = [];
     gc.group.observer = { created() {}, ability() {},
       effect: (_, e) => seen.push(`${e.event}:${e.effect} while ${gc.attempts()[0]!.phase}`) };

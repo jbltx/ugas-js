@@ -56,7 +56,7 @@ describe('a broken copy', () => {
   test('fails exactly the expected check, with its diffs', () => {
     const dir = copyPack('casual');
     const file = join(dir, 'entities/effect_double_income.yaml');
-    writeFileSync(file, readFileSync(file, 'utf8').replace('Value: 60.0', 'Value: 65.0'));
+    writeFileSync(file, readFileSync(file, 'utf8').replace('value: 60.0', 'value: 65.0'));
     const r = gradeScenarioDir(dir, byId('G09'));
     expect(r.status).toBe('graded');
     expect(r.pass).toBe(false);
@@ -77,7 +77,7 @@ describe('a refused grant (§4.3)', () => {
     change(copy.byType.gameplay_ability![ability]!);
     return copy;
   };
-  const teleport = (a: Record<string, unknown>) => { a.Tasks = [{ Type: 'Teleport' }]; };
+  const teleport = (a: Record<string, unknown>) => { a.tasks = [{ type: 'Teleport' }]; };
 
   test('a scenario that never activates it grades normally and lists it', () => {
     const r = gradeScenario(withRefused('GA_Block', teleport), byId('E05'));
@@ -97,7 +97,7 @@ describe('a refused grant (§4.3)', () => {
   });
 
   test('a scenario that activates one the specification refuses is a data error', () => {
-    const r = gradeScenario(withRefused('GA_HeavyAttack', (a) => { a.Cost = 'GE_Blocking'; }), byId('E05'));
+    const r = gradeScenario(withRefused('GA_HeavyAttack', (a) => { a.cost = 'GE_Blocking'; }), byId('E05'));
     expect(r.status).toBe('error');
     expect(r.error).toMatchObject({ stage: 'data', code: 'data-refused' });
     expect(r.error!.message).toMatch(/must be Instant/);
@@ -119,7 +119,7 @@ describe('errors never throw', () => {
 
   test('bad YAML is a data error with the file', () => {
     const dir = copyPack('casual');
-    writeFileSync(join(dir, 'entities/effect_double_income.yaml'), 'Name: [unclosed\n');
+    writeFileSync(join(dir, 'entities/effect_double_income.yaml'), 'name: [unclosed\n');
     const r = gradeScenarioDir(dir, byId('G09'));
     expect(r.status).toBe('error');
     expect(r.error).toMatchObject({ stage: 'data', code: 'data-invalid' });
@@ -130,7 +130,7 @@ describe('errors never throw', () => {
   test('a schema error is a data error with the file', () => {
     const dir = copyPack('casual');
     const file = join(dir, 'entities/effect_double_income.yaml');
-    writeFileSync(file, readFileSync(file, 'utf8').replace('DurationPolicy: HasDuration', 'DurationPolicy: Sometimes'));
+    writeFileSync(file, readFileSync(file, 'utf8').replace('durationPolicy: HasDuration', 'durationPolicy: Sometimes'));
     const r = gradeScenarioDir(dir, byId('G09'));
     expect(r.error).toMatchObject({ stage: 'data', code: 'data-invalid' });
     expect(r.error!.issues!.map((i) => i.path)).toContain('entities/effect_double_income.yaml');
@@ -177,18 +177,18 @@ describe('errors never throw', () => {
   test('a feature the runtime does not implement is unsupported, not a data mistake', () => {
     const { game } = loadGameDir(packDir('casual'));
     const copy = structuredClone(game);
-    copy.byType.gameplay_effect!.GE_DoubleIncome!.Executions = [{ CalculatorClass: 'X' }];
+    copy.byType.gameplay_effect!.GE_DoubleIncome!.executions = [{ calculatorClass: 'X' }];
     const r = gradeScenario(copy, byId('G09'));
     expect(r.status).toBe('unsupported');
     expect(r.error).toMatchObject({ stage: 'data', code: 'not-implemented' });
-    expect(r.error!.message).toContain('Executions');
+    expect(r.error!.message).toContain('executions');
     failing(r, 4);
   });
 
   test('an Executions entry other than { CalculatorClass } is a data error', () => {
     const { game } = loadGameDir(packDir('casual'));
     const copy = structuredClone(game);
-    copy.byType.gameplay_effect!.GE_DoubleIncome!.Executions = [{ CalculationClass: 'X' }];
+    copy.byType.gameplay_effect!.GE_DoubleIncome!.executions = [{ calculationClass: 'X' }];
     const r = gradeScenario(copy, byId('G09'));
     expect(r.status).toBe('error');
     expect(r.error).toMatchObject({ stage: 'data', code: 'data-refused' });
@@ -293,7 +293,7 @@ describe('levels, curves and scenes', () => {
     expect(r.pass).toBe(true);
     expect(r.checks.length).toBeGreaterThan(0);
     expect(r.checks.every((c) => c.pass && c.diffs.length === 0)).toBe(true);
-    expect(r.observations![0]).toHaveProperty('document.ActiveEffects');
+    expect(r.observations![0]).toHaveProperty('document.activeEffects');
   });
 
   test('a refused load grades with its reason', () => {

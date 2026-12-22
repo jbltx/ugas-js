@@ -1,14 +1,14 @@
-// An AttributeBased `Duration` is evaluated once, at application (§9.4.2).
+// An AttributeBased `duration` is evaluated once, at application (§9.4.2).
 import { describe, expect, test } from 'vitest';
 import { GameplayController, normalizeEffect } from '../../src/index.ts';
 
-const ab = (backing: string, extra: Record<string, unknown> = {}) => ({ Type: 'AttributeBased', BackingAttribute: backing, ...extra });
+const ab = (backing: string, extra: Record<string, unknown> = {}) => ({ type: 'AttributeBased', backingAttribute: backing, ...extra });
 
 const make = (effect: Record<string, unknown>) => new GameplayController({
-  attributes: [{ Name: 'Haste', BaseValue: 4 }, { Name: 'Armor', BaseValue: 0 }],
+  attributes: [{ name: 'Haste', baseValue: 4 }, { name: 'Armor', baseValue: 0 }],
   effects: [
-    { Name: 'Buff', DurationPolicy: 'HasDuration', Modifiers: [{ Attribute: 'Armor', Operation: 'Add', Magnitude: 1 }], ...effect },
-    { Name: 'Haste+6', DurationPolicy: 'Infinite', Modifiers: [{ Attribute: 'Haste', Operation: 'Add', Magnitude: 6 }] },
+    { name: 'Buff', durationPolicy: 'HasDuration', modifiers: [{ attribute: 'Armor', operation: 'Add', magnitude: 1 }], ...effect },
+    { name: 'Haste+6', durationPolicy: 'Infinite', modifiers: [{ attribute: 'Haste', operation: 'Add', magnitude: 6 }] },
   ],
 });
 const expiries = (gc: GameplayController) => gc.events.filter((e) => e.event === 'expired').map((e) => e.at);
@@ -16,12 +16,12 @@ const starts = (gc: GameplayController) => gc.events.filter((e) => e.event === '
 
 describe('AttributeBased Duration', () => {
   test('normalizeEffect keeps it as a magnitude', () => {
-    const def = normalizeEffect({ Name: 'E', DurationPolicy: 'HasDuration', Duration: ab('Haste', { Coefficient: 2 }) });
+    const def = normalizeEffect({ name: 'E', durationPolicy: 'HasDuration', duration: ab('Haste', { coefficient: 2 }) });
     expect(def.duration).toMatchObject({ type: 'AttributeBased', backingAttribute: 'Haste', coefficient: 2 });
   });
 
   test('(value + PreMultiplyAdditive) × Coefficient + PostMultiplyAdditive, and the end does not move afterwards', () => {
-    const gc = make({ Duration: ab('Haste', { PreMultiplyAdditive: 1, Coefficient: 0.5, PostMultiplyAdditive: 1 }) });
+    const gc = make({ duration: ab('Haste', { preMultiplyAdditive: 1, coefficient: 0.5, postMultiplyAdditive: 1 }) });
     gc.applyEffect('Buff'); // (4 + 1) × 0.5 + 1 = 3.5
     gc.advance(1);
     gc.applyEffect('Haste+6'); // would be 6.5 if re-evaluated
@@ -33,7 +33,7 @@ describe('AttributeBased Duration', () => {
   });
 
   test('RunInSequence: a queued instance keeps the duration evaluated at its application', () => {
-    const gc = make({ Duration: ab('Haste'), ExecutionPolicy: 'RunInSequence' });
+    const gc = make({ duration: ab('Haste'), executionPolicy: 'RunInSequence' });
     gc.applyEffect('Buff'); // 4, runs 0 → 4
     gc.advance(1);
     expect(gc.applyEffect('Buff').outcome).toBe('queued'); // 4, evaluated at t = 1
@@ -44,7 +44,7 @@ describe('AttributeBased Duration', () => {
   });
 
   test('RunInMerge: the merging application evaluates its own duration', () => {
-    const gc = make({ Duration: ab('Haste'), ExecutionPolicy: 'RunInMerge' });
+    const gc = make({ duration: ab('Haste'), executionPolicy: 'RunInMerge' });
     gc.applyEffect('Buff'); // ends at 4
     gc.advance(1);
     gc.applyEffect('Haste+6');
@@ -54,12 +54,12 @@ describe('AttributeBased Duration', () => {
   });
 
   test.each([
-    ['0', { Coefficient: 0 }],
-    ['negative', { Coefficient: 0, PostMultiplyAdditive: -2 }],
-    ['infinite', { Coefficient: Number.MAX_VALUE, PreMultiplyAdditive: Number.MAX_VALUE }],
+    ['0', { coefficient: 0 }],
+    ['negative', { coefficient: 0, postMultiplyAdditive: -2 }],
+    ['infinite', { coefficient: Number.MAX_VALUE, preMultiplyAdditive: Number.MAX_VALUE }],
   ])('an evaluated duration that is %s rejects the application and changes nothing', (_, extra) => {
     for (const policy of ['RunInParallel', 'RunInSequence', 'RunInMerge']) {
-      const gc = make({ Duration: ab('Haste', extra), ExecutionPolicy: policy, GrantedTags: ['State.Buffed'] });
+      const gc = make({ duration: ab('Haste', extra), executionPolicy: policy, grantedTags: ['State.Buffed'] });
       const before = gc.events.length;
       expect(gc.applyEffect('Buff')).toEqual({ outcome: 'rejected', handle: null });
       expect(gc.events.slice(before)).toEqual([{ event: 'rejected', effect: 'Buff', at: 0, handle: null }]);
@@ -71,14 +71,14 @@ describe('AttributeBased Duration', () => {
   });
 
   test('an unknown backing attribute rejects the application', () => {
-    const gc = make({ Duration: ab('Nope') });
+    const gc = make({ duration: ab('Nope') });
     expect(gc.applyEffect('Buff').outcome).toBe('rejected');
     expect(gc.currentValue('Armor')).toBe(0);
   });
 
   test('step-size independent: one advance or many small ones', () => {
     const run = (steps: number) => {
-      const gc = make({ Duration: ab('Haste', { Coefficient: 0.75 }) }); // 3
+      const gc = make({ duration: ab('Haste', { coefficient: 0.75 }) }); // 3
       gc.applyEffect('Buff');
       gc.applyEffect('Haste+6');
       for (let i = 0; i < steps; i++) gc.advance(5 / steps);

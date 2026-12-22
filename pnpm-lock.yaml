@@ -28,8 +28,8 @@ catalogs:
       specifier: 0.187.0
       version: 0.187.0
     '@ugas/spec':
-      specifier: 1.0.0-draft.31
-      version: 1.0.0-draft.31
+      specifier: 1.0.0-draft.32
+      version: 1.0.0-draft.32
     '@vitejs/plugin-react':
       specifier: 6.3.1
       version: 6.3.1
@@ -76,7 +76,7 @@ importers:
     dependencies:
       '@ugas/spec':
         specifier: 'catalog:'
-        version: 1.0.0-draft.31
+        version: 1.0.0-draft.32
       ajv:
         specifier: 'catalog:'
         version: 8.20.0
@@ -546,9 +546,10 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@ugas/spec@1.0.0-draft.31':
-    resolution: {integrity: sha512-lVMFF1nFLIVP/0/RxZZNnjiXknoqhWw2dXCW/NQvR7bV2jE/PvMjzuQgO1fyaBT7AxNCK+9bs0hY/6CbcqE7yg==}
+  '@ugas/spec@1.0.0-draft.32':
+    resolution: {integrity: sha512-Q+LS3PSwki5SZMLz6c18qdeKuLVSwUGWSGThX2/t6Y0Vg08EZ5kuHENjCXF0ylPQekYImkC902Zl4AHUNTtx8Q==}
     engines: {node: '>=20.10'}
+    hasBin: true
 
   '@vitejs/plugin-react@6.3.1':
     resolution: {integrity: sha512-kYc/mQZ8hnpFXNJXdrbm6kUbLya+V+Q5o3V2j06tR+4lVSyY9Pgx0eBw+eYTVseNUiMY2hr/3PM/EHVOYNKuHw==}
@@ -1334,7 +1335,9 @@ snapshots:
   '@typescript/typescript-win32-x64@7.0.2':
     optional: true
 
-  '@ugas/spec@1.0.0-draft.31': {}
+  '@ugas/spec@1.0.0-draft.32':
+    dependencies:
+      yaml: 2.9.1
 
   '@vitejs/plugin-react@6.3.1(vite@8.4.4(@types/node@24.4.0)(yaml@2.9.1))':
     dependencies:

@@ -8,12 +8,12 @@ Milestone 3. Implemented:
 
 - Attributes (§5, §6), Gameplay Tags (§7) and Gameplay Effects (§9), on one Gameplay Controller per placed instance (`packages/runtime/src/gc/`). Modifier magnitudes are static `ScalableFloat` values or `AttributeBased` (§9.4.2).
 - Effect scheduling by due time. Results do not depend on the host's update step.
-- Scene regions (§17.4) apply and remove their effects and `GrantedTags` as instances enter and leave.
+- Scene regions (§17.4) apply and remove their effects and `grantedTags` as instances enter and leave.
 - Abilities (§8): grant, activation checks, commit with cost and cooldown, cancel, tag relationships (`src/gc/abilities.ts`).
 - Ability tasks (§10.7, §10.8): the core tasks, with waits scheduled by due time.
 - Effects applied from one controller to another, and one order of events for all controllers at one instant (§9.3).
-- Spatial queries and the default team model (§17.1 to §17.3, `src/gc/spatial.ts`). Teams come from the data: the controller configuration's `Team`, replaced by the placement's.
-- Input routing (§11, `src/input.ts`): mappings, action sets, `OnPressed`, `OnReleased` and `WhileHeld`, routing to grants by `InputID`.
+- Spatial queries and the default team model (§17.1 to §17.3, `src/gc/spatial.ts`). Teams come from the data: the controller configuration's `team`, replaced by the placement's.
+- Input routing (§11, `src/input.ts`): mappings, action sets, `OnPressed`, `OnReleased` and `WhileHeld`, routing to grants by `inputId`.
 - State persistence (§14, `src/persistence.ts`, `src/world-save.ts`): a controller's `GCSnapshot` and a world save, see [persistence.md](persistence.md).
 
 Not implemented: the prediction authority side and the network wire format.
@@ -49,7 +49,7 @@ packages/viewer/               @ugas/viewer: Vite + React + three + Rapier
 
 All pins live in the `catalog:` of `pnpm-workspace.yaml`, with an override forcing a single `three`. Bump `three`, `@types/three`, `@react-three/fiber` and `@react-three/rapier` together. Check with `pnpm why three` (one version).
 
-`minimumReleaseAgeExclude` in `pnpm-workspace.yaml` exempts the exact version of `@ugas/spec` 1.0.0-draft.31 from pnpm's release-age guard, because it was published recently. Remove the entry once it ages. No other package is exempt: pin versions old enough to pass the guard.
+`minimumReleaseAgeExclude` in `pnpm-workspace.yaml` exempts the exact version of `@ugas/spec` 1.0.0-draft.32 from pnpm's release-age guard, because it was published recently. Remove the entry once it ages. No other package is exempt: pin versions old enough to pass the guard.
 
 ## Changes
 

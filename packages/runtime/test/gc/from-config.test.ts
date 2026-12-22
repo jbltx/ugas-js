@@ -80,9 +80,9 @@ describe('controllerFromConfig: genre packs', () => {
     const own = game.byType.gameplay_effect ?? {};
     const resolveEffect = (n: string) => (n === 'GE_MineralIncome' ? undefined : own[n]);
     expect(() => controllerFromConfig(game, 'GC_Commander', { effects: [], resolveEffect }))
-      .toThrow(/StartupEffects\[0\] \(GE_MineralIncome\): unknown effect/);
-    const income = { Name: 'GE_MineralIncome', DurationPolicy: 'Infinite', Period: { Period: 1 },
-      Modifiers: [{ Attribute: 'Minerals', Operation: 'Add', Magnitude: 1 }] };
+      .toThrow(/startupEffects\[0\] \(GE_MineralIncome\): unknown effect/);
+    const income = { name: 'GE_MineralIncome', durationPolicy: 'Infinite', period: { period: 1 },
+      modifiers: [{ attribute: 'Minerals', operation: 'Add', magnitude: 1 }] };
     const gc = controllerFromConfig(game, 'GC_Commander', { effects: [income], resolveEffect });
     gc.advance(3);
     expect(gc.baseValue('Minerals')).toBe(56);
@@ -92,27 +92,27 @@ describe('controllerFromConfig: genre packs', () => {
     const game = pack('strategy');
     const config = game.byType.gameplay_controller!.GC_Commander!;
     const old = { ...game, byType: { ...game.byType, gameplay_controller: {
-      GC_Commander: { ...config, ActiveEffects: config.StartupEffects, StartupEffects: undefined } } } };
+      GC_Commander: { ...config, activeEffects: config.startupEffects, startupEffects: undefined } } } };
     for (const startupEffects of [true, false])
       expect(() => controllerFromConfig(old, 'GC_Commander', { startupEffects }))
-        .toThrow(/ActiveEffects is not a configuration field: startup effects are StartupEffects \(§4\.6\)/);
+        .toThrow(/activeEffects is not a configuration field: startup effects are startupEffects \(§4\.6\)/);
   });
 });
 
 describe('controllerFromConfig: Team (§4.6, §17.2)', () => {
-  const S = 'https://ugas.jbltx.com/v1.0.0-draft.31/schemas';
+  const S = 'https://ugas.jbltx.com/v1.0.0-draft.32/schemas';
   const withTeam = (team: string) =>
     load([
-      { path: 'a.yaml', text: `$schema: ${S}/attribute_set.json\nName: Stats\nAttributes:\n  - Name: Hits\n    DefaultBaseValue: 0\n` },
-      { path: 'c.yaml', text: `$schema: ${S}/gameplay_controller.json\nName: Knight\nOwnerActor: { ActorType: PlayerState }\nAttributeSets:\n  - Name: Stats\n${team}` },
+      { path: 'a.yaml', text: `$schema: ${S}/attribute_set.json\nname: Stats\nattributes:\n  - name: Hits\n    defaultBaseValue: 0\n` },
+      { path: 'c.yaml', text: `$schema: ${S}/gameplay_controller.json\nname: Knight\nownerActor: { actorType: PlayerState }\nattributeSets:\n  - name: Stats\n${team}` },
     ]);
 
   test("the configuration's Team is the controller's team", () => {
-    expect(controllerFromConfig(withTeam('Team: Blue\n'), 'Knight').team).toBe('Blue');
+    expect(controllerFromConfig(withTeam('team: Blue\n'), 'Knight').team).toBe('Blue');
   });
 
   test('a team given by the creator replaces it', () => {
-    expect(controllerFromConfig(withTeam('Team: Blue\n'), 'Knight', { team: 'Red' }).team).toBe('Red');
+    expect(controllerFromConfig(withTeam('team: Blue\n'), 'Knight', { team: 'Red' }).team).toBe('Red');
   });
 
   test('no Team, no team', () => {
@@ -123,8 +123,8 @@ describe('controllerFromConfig: Team (§4.6, §17.2)', () => {
 describe('controllerFromConfig: a refused grant (§4.3)', () => {
   test('the controller is created without it, lists it, and the other grants work', () => {
     const game = structuredClone(pack('combat'));
-    game.byType.gameplay_ability!.GA_Block!.Tasks = [{ Type: 'Teleport' }];
-    game.byType.gameplay_ability!.GA_Special!.Cost = 'GE_Blocking';
+    game.byType.gameplay_ability!.GA_Block!.tasks = [{ type: 'Teleport' }];
+    game.byType.gameplay_ability!.GA_Special!.cost = 'GE_Blocking';
     const gc = controllerFromConfig(game, 'GC_PlayerCharacter');
     expect(gc.grantedAbilities().map((g) => g.ability)).toEqual(['GA_LightAttack', 'GA_HeavyAttack']);
     expect(gc.refusedGrants().map((r) => [r.ability, r.code])).toEqual([['GA_Block', 'not-implemented'], ['GA_Special', 'data-refused']]);
@@ -142,15 +142,15 @@ describe('controllerFromConfig: a refused grant (§4.3)', () => {
 });
 
 describe('controllerFromConfig: effect grants (§9.8 rule 7)', () => {
-  const S = 'https://ugas.jbltx.com/v1.0.0-draft.31/schemas';
+  const S = 'https://ugas.jbltx.com/v1.0.0-draft.32/schemas';
   const doc = (schema: string, body: string) => `---\n$schema: ${S}/${schema}.json\n${body}`;
   test('an effect entry whose ability is refused is reported once at load, with its effect; applications report nothing again', () => {
     const { game, issues } = loadGame([{ path: 'g.yaml', text: [
-      doc('attribute_set', 'Name: Stats\nAttributes:\n  - Name: Hits\n    DefaultBaseValue: 0\n'),
-      doc('gameplay_ability', 'Name: Ok\n'),
-      doc('gameplay_ability', 'Name: Far\nTasks:\n  - Type: Teleport\n'),
-      doc('gameplay_effect', 'Name: Gear\nDurationPolicy: Infinite\nGrantedAbilities:\n  - AbilityClass: Far\n  - AbilityClass: Ok\n'),
-      doc('gameplay_controller', 'Name: Hero\nOwnerActor: { ActorType: PlayerState }\nAttributeSets:\n  - Name: Stats\nStartupEffects:\n  - EffectClass: Gear\n'),
+      doc('attribute_set', 'name: Stats\nattributes:\n  - name: Hits\n    defaultBaseValue: 0\n'),
+      doc('gameplay_ability', 'name: Ok\n'),
+      doc('gameplay_ability', 'name: Far\ntasks:\n  - type: Teleport\n'),
+      doc('gameplay_effect', 'name: Gear\ndurationPolicy: Infinite\ngrantedAbilities:\n  - abilityClass: Far\n  - abilityClass: Ok\n'),
+      doc('gameplay_controller', 'name: Hero\nownerActor: { actorType: PlayerState }\nattributeSets:\n  - name: Stats\nstartupEffects:\n  - effectClass: Gear\n'),
     ].join('\n') }]);
     expect(issues).toEqual([]);
     const gc = controllerFromConfig(game, 'Hero');

@@ -10,17 +10,17 @@ import type { Game } from '../src/game.ts';
 const game = (): Game => ({
   entities: [],
   byType: {
-    attribute_set: { W: { Name: 'W', Attributes: [{ Name: 'Health', DefaultBaseValue: 100 }, { Name: 'Speed', DefaultBaseValue: 10 }] } },
-    gameplay_controller: { Walker: { Name: 'Walker', AttributeSets: [{ Name: 'W' }], OwnedTags: ['Unit'], StartupEffects: [] } },
+    attribute_set: { W: { name: 'W', attributes: [{ name: 'Health', defaultBaseValue: 100 }, { name: 'Speed', defaultBaseValue: 10 }] } },
+    gameplay_controller: { Walker: { name: 'Walker', attributeSets: [{ name: 'W' }], ownedTags: ['Unit'], startupEffects: [] } },
     gameplay_effect: {
-      Slow: { Name: 'Slow', DurationPolicy: 'Infinite', Modifiers: [{ Attribute: 'Speed', Operation: 'Add', Magnitude: -4 }] },
-      Shield: { Name: 'Shield', DurationPolicy: 'HasDuration', Duration: 10 },
+      Slow: { name: 'Slow', durationPolicy: 'Infinite', modifiers: [{ attribute: 'Speed', operation: 'Add', magnitude: -4 }] },
+      Shield: { name: 'Shield', durationPolicy: 'HasDuration', duration: 10 },
     },
   },
 } as unknown as Game);
 const scene = {
-  Name: 'Marsh', Placements: [{ Controller: 'Walker', InstanceId: 'w', Position: [10, 0, 0] }],
-  Regions: [{ Name: 'Swamp', Shape: 'Sphere', Origin: [10, 0, 0], Radius: 5, AppliedEffects: ['Slow'] }],
+  name: 'Marsh', placements: [{ controller: 'Walker', instanceId: 'w', position: [10, 0, 0] }],
+  regions: [{ name: 'Swamp', shape: 'Sphere', origin: [10, 0, 0], radius: 5, appliedEffects: ['Slow'] }],
 };
 type Save = Record<string, any>;
 const world = (group?: ControllerGroup) => createWorld(game(), undefined, { scene, ...(group && { group }) } as never);
@@ -30,7 +30,7 @@ describe('§14.6 the anchor of a placement the host never moved', () => {
   test('is its Position from creation, and the save holds it', () => {
     const w = world();
     expect(w.controller('w').anchor).toEqual([10, 0, 0]);
-    expect(text(w).Instances[0]).toMatchObject({ Position: [10, 0, 0], Rotation: [0, 0, 0, 1] });
+    expect(text(w).instances[0]).toMatchObject({ position: [10, 0, 0], rotation: [0, 0, 0, 1] });
   });
 
   test('saved and loaded into a fresh world, the instance is in its region as before', () => {
@@ -51,8 +51,8 @@ describe('§14.6 the anchor of a placement the host never moved', () => {
     const w = world();
     w.advance(0.5);
     const s = text(w);
-    delete s.Instances[0].Position;
-    delete s.Instances[0].Rotation;
+    delete s.instances[0].position;
+    delete s.instances[0].rotation;
     w.load(s);
     expect(w.controller('w').anchor).toBeUndefined();
     expect(w.getSnapshot().instances[0]!.position).toBeNull();
@@ -62,7 +62,7 @@ describe('§14.6 the anchor of a placement the host never moved', () => {
     expect(w.regionsOf('w')).toEqual([]);
     expect(w.controller('w').activeEffects().map((e) => e.effect)).not.toContain('Slow');
     expect(w.controller('w').currentValue('Speed')).toBe(10);
-    expect(text(w).Instances[0].Position).toBeUndefined();
+    expect(text(w).instances[0].position).toBeUndefined();
   });
 
   test('an entry with Rotation and no Position is malformed, and nothing changes', () => {
@@ -71,7 +71,7 @@ describe('§14.6 the anchor of a placement the host never moved', () => {
     w.setAnchorPose('w', [11, 0, 0]);
     const s = text(w);
     const before = JSON.stringify(text(w));
-    delete s.Instances[0].Position;
+    delete s.instances[0].position;
     expect(() => w.load(s)).toThrow(expect.objectContaining({ reason: 'malformed' }));
     expect(() => w.load(s)).toThrow(InvalidSavedStateError);
     expect(JSON.stringify(text(w))).toBe(before);
@@ -86,7 +86,7 @@ describe('§14.6 Time of a save when the host advances the group', () => {
     group.advanceUntil(2);
     group.flush();
     const s = text(w);
-    expect(s.Time).toBe(2);
+    expect(s.time).toBe(2);
     expect(w.getSnapshot().time).toBe(2);
     const g2 = new ControllerGroup();
     const fresh = world(g2);
@@ -96,25 +96,25 @@ describe('§14.6 Time of a save when the host advances the group', () => {
     expect(fresh.controller('w').time).toBe(2);
     fresh.advance(1);
     expect(fresh.getSnapshot().time).toBe(3);
-    expect(text(fresh).Time).toBe(3);
+    expect(text(fresh).time).toBe(3);
   });
 });
 
 describe('§14.6 a GC the host keeps outside the world, on the world clock, across a load that sets it back', () => {
-  const mod = (Attribute: string, Magnitude: number) => ({ Attribute, Operation: 'Add', Magnitude });
+  const mod = (attribute: string, magnitude: number) => ({ attribute, operation: 'Add', magnitude });
   const setup = () => {
     const group = new ControllerGroup();
     const w = world(group);
     const outside = new GameplayController({
       group,
-      attributes: [{ Name: 'Health', BaseValue: 100 }, { Name: 'Armor', BaseValue: 10 }],
+      attributes: [{ name: 'Health', baseValue: 100 }, { name: 'Armor', baseValue: 10 }],
       effects: [
-        { Name: 'Shield', DurationPolicy: 'HasDuration', Duration: 10, Modifiers: [mod('Armor', 50)] },
-        { Name: 'Drip', DurationPolicy: 'HasDuration', Duration: 6, Period: { Period: 1 }, Modifiers: [mod('Health', -5)] },
-        { Name: 'Cool', DurationPolicy: 'HasDuration', Duration: 3, GrantedTags: ['Cooldown.Cast'] },
-        { Name: 'Mark', DurationPolicy: 'Infinite', GrantedTags: ['State.Marked'] },
+        { name: 'Shield', durationPolicy: 'HasDuration', duration: 10, modifiers: [mod('Armor', 50)] },
+        { name: 'Drip', durationPolicy: 'HasDuration', duration: 6, period: { period: 1 }, modifiers: [mod('Health', -5)] },
+        { name: 'Cool', durationPolicy: 'HasDuration', duration: 3, grantedTags: ['Cooldown.Cast'] },
+        { name: 'Mark', durationPolicy: 'Infinite', grantedTags: ['State.Marked'] },
       ],
-      abilities: [{ Name: 'Cast', Cooldown: 'Cool', Tasks: [{ Type: 'WaitDelay', Params: { Duration: 2 } }, { Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Mark' } }] }],
+      abilities: [{ name: 'Cast', cooldown: 'Cool', tasks: [{ type: 'WaitDelay', params: { duration: 2 } }, { type: 'ApplyEffectToOwner', params: { effectClass: 'Mark' } }] }],
     } as never);
     const cast = outside.grantAbility('Cast')!;
     w.advance(2);
@@ -168,8 +168,8 @@ describe('§14.6 a GC the host keeps outside the world, on the world clock, acro
   test('a refused load leaves it exactly as it was', () => {
     const { w, outside, s } = setup();
     const before = JSON.stringify(outside.captureState());
-    s.Instances[0].Rotation = [0, 0, 0, 1];
-    delete s.Instances[0].Position;
+    s.instances[0].rotation = [0, 0, 0, 1];
+    delete s.instances[0].position;
     expect(() => w.load(s)).toThrow(InvalidSavedStateError);
     expect(JSON.stringify(outside.captureState())).toBe(before);
     expect(outside.time).toBe(3.5);

@@ -1,6 +1,6 @@
 // Execution Calculations and random streams on their holders (§9.5, §9.5.1, §13.8.3, §14.3.6):
 // the controller stream, activation streams derived from it at Commit, and the effect stream the
-// applier draws for each application of an effect with `Executions`.
+// applier draws for each application of an effect with `executions`.
 import { describe, expect, test } from 'vitest';
 import { errorCode } from '../../src/errors.ts';
 import { ControllerGroup, GameplayController } from '../../src/gc/controller.ts';
@@ -9,30 +9,30 @@ import { DeterministicRng } from '../../src/gc/rng.ts';
 import { PredictionClient } from '../../src/gc/prediction.ts';
 import { captureController, restoreController } from '../../src/persistence.ts';
 
-const mod = (attribute: string, operation: string, magnitude: number) => ({ Attribute: attribute, Operation: operation, Magnitude: magnitude });
-/** `Roll`: draws NextInt(1, 7) and subtracts it from Health. */
-const roll: ExecutionCalculation = { execute: (_s, _t, c) => [{ Attribute: 'Health', Operation: 'Add', Magnitude: -c.rng.nextInt(1, 7) }] };
-const exec = (...names: string[]) => names.map((n) => ({ CalculatorClass: n }));
+const mod = (attribute: string, operation: string, magnitude: number) => ({ attribute: attribute, operation: operation, magnitude: magnitude });
+/** `roll`: draws NextInt(1, 7) and subtracts it from Health. */
+const roll: ExecutionCalculation = { execute: (_s, _t, c) => [{ attribute: 'Health', operation: 'Add', magnitude: -c.rng.nextInt(1, 7) }] };
+const exec = (...names: string[]) => names.map((n) => ({ calculatorClass: n }));
 const effects = [
-  { Name: 'Hit', DurationPolicy: 'Instant', Executions: exec('Roll') },
-  { Name: 'Guarded', DurationPolicy: 'Instant', ApplicationRequiredTags: ['State.Open'], Executions: exec('Roll') },
-  { Name: 'Bleed', DurationPolicy: 'Infinite', Period: { Period: 1 }, Executions: exec('Roll') },
-  { Name: 'Chain', DurationPolicy: 'HasDuration', Duration: 2, Period: { Period: 1 }, ExecutionPolicy: 'RunInSequence', Executions: exec('Roll') },
-  { Name: 'Merge', DurationPolicy: 'HasDuration', Duration: 2, Period: { Period: 1 }, ExecutionPolicy: 'RunInMerge', Executions: exec('Roll') },
-  { Name: 'Plain', DurationPolicy: 'HasDuration', Duration: 2, Period: { Period: 1 }, Modifiers: [mod('Health', 'Add', -1)] },
-  { Name: 'Cost', DurationPolicy: 'Instant', Modifiers: [mod('Mana', 'Add', -1)] },
-  { Name: 'BlockedCost', DurationPolicy: 'Instant', ApplicationBlockedTags: ['State.Silenced'], Modifiers: [mod('Mana', 'Add', -1)] },
-  { Name: 'Silence', DurationPolicy: 'Infinite', GrantedTags: ['State.Silenced'] },
+  { name: 'Hit', durationPolicy: 'Instant', executions: exec('Roll') },
+  { name: 'Guarded', durationPolicy: 'Instant', applicationRequiredTags: ['State.Open'], executions: exec('Roll') },
+  { name: 'Bleed', durationPolicy: 'Infinite', period: { period: 1 }, executions: exec('Roll') },
+  { name: 'Chain', durationPolicy: 'HasDuration', duration: 2, period: { period: 1 }, executionPolicy: 'RunInSequence', executions: exec('Roll') },
+  { name: 'Merge', durationPolicy: 'HasDuration', duration: 2, period: { period: 1 }, executionPolicy: 'RunInMerge', executions: exec('Roll') },
+  { name: 'Plain', durationPolicy: 'HasDuration', duration: 2, period: { period: 1 }, modifiers: [mod('Health', 'Add', -1)] },
+  { name: 'Cost', durationPolicy: 'Instant', modifiers: [mod('Mana', 'Add', -1)] },
+  { name: 'BlockedCost', durationPolicy: 'Instant', applicationBlockedTags: ['State.Silenced'], modifiers: [mod('Mana', 'Add', -1)] },
+  { name: 'Silence', durationPolicy: 'Infinite', grantedTags: ['State.Silenced'] },
 ];
 const abilities = [
-  { Name: 'Strike', Cost: 'Cost', Tasks: [{ Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Hit' } }] },
-  { Name: 'Doomed', Cost: 'BlockedCost', Tasks: [{ Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Hit' } }] },
+  { name: 'Strike', cost: 'Cost', tasks: [{ type: 'ApplyEffectToOwner', params: { effectClass: 'Hit' } }] },
+  { name: 'Doomed', cost: 'BlockedCost', tasks: [{ type: 'ApplyEffectToOwner', params: { effectClass: 'Hit' } }] },
 ];
 
 function make(seed = '42', calculations: Record<string, ExecutionCalculation> = { Roll: roll }, extra: unknown[] = []) {
   return new GameplayController({
     group: new ControllerGroup({ calculations }), seed, effects: [...effects, ...extra], abilities,
-    attributes: [{ Name: 'Health', BaseValue: 1000 }, { Name: 'Mana', BaseValue: 10 }, { Name: 'Armor', BaseValue: 5 }, { Name: 'Power', BaseValue: 3 }],
+    attributes: [{ name: 'Health', baseValue: 1000 }, { name: 'Mana', baseValue: 10 }, { name: 'Armor', baseValue: 5 }, { name: 'Power', baseValue: 3 }],
   });
 }
 const sets = [{ name: 'Stats', attributes: ['Health', 'Mana', 'Armor', 'Power'] }];
@@ -138,9 +138,9 @@ describe('order inside one execution: evaluate, then write (§9.4.2, §9.5)', ()
     const seen: number[] = [];
     const calc: ExecutionCalculation = {
       targetCaptures: [{ attribute: 'Health', captureTime: 'OnExecution' }],
-      execute: (_s, t) => { seen.push(t.get('Health')); return [{ Attribute: 'Health', Operation: 'Override', Magnitude: t.get('Health') + 1 }, { Attribute: 'Mana', Operation: 'Add', Magnitude: t.get('Health') }]; },
+      execute: (_s, t) => { seen.push(t.get('Health')); return [{ attribute: 'Health', operation: 'Override', magnitude: t.get('Health') + 1 }, { attribute: 'Mana', operation: 'Add', magnitude: t.get('Health') }]; },
     };
-    const gc = make('1', { Roll: roll, Read: calc }, [{ Name: 'Both', DurationPolicy: 'Instant', Modifiers: [mod('Health', 'Add', -10)], Executions: exec('Read') }]);
+    const gc = make('1', { Roll: roll, Read: calc }, [{ name: 'Both', durationPolicy: 'Instant', modifiers: [mod('Health', 'Add', -10)], executions: exec('Read') }]);
     gc.applyEffect('Both');
     expect(seen).toEqual([1000]);
     expect(gc.baseValue('Health')).toBe(1001); // Modifiers wrote 990, then the result overrode it
@@ -148,19 +148,19 @@ describe('order inside one execution: evaluate, then write (§9.4.2, §9.5)', ()
   });
 
   test('the Modifiers and the results of one execution are one Base Value write: one clamp around all of them (§5.2)', () => {
-    const minus: ExecutionCalculation = { execute: () => [{ Attribute: 'Shield', Operation: 'Add', Magnitude: -60 }] };
+    const minus: ExecutionCalculation = { execute: () => [{ attribute: 'Shield', operation: 'Add', magnitude: -60 }] };
     const gc = new GameplayController({
       group: new ControllerGroup({ calculations: { Minus: minus } }), seed: '1',
-      effects: [{ Name: 'Swing', DurationPolicy: 'Instant', Modifiers: [mod('Shield', 'Add', 50)], Executions: exec('Minus') }],
-      attributes: [{ Name: 'Shield', BaseValue: 100, Clamping: { Min: 0, Max: 100 } }],
+      effects: [{ name: 'Swing', durationPolicy: 'Instant', modifiers: [mod('Shield', 'Add', 50)], executions: exec('Minus') }],
+      attributes: [{ name: 'Shield', baseValue: 100, min: 0, max: 100 }],
     });
     gc.applyEffect('Swing');
     expect(gc.baseValue('Shield')).toBe(90); // 100 + 50 - 60, clamped once; a clamp between them would give 40
   });
 
   test('a Multiply result on a periodic effect scales the Base Value at each execution', () => {
-    const half: ExecutionCalculation = { execute: () => [{ Attribute: 'Health', Operation: 'Multiply', Magnitude: 0.5 }] };
-    const gc = make('1', { Roll: roll, Half: half }, [{ Name: 'Grow', DurationPolicy: 'Infinite', Period: { Period: 1 }, Executions: exec('Half') }]);
+    const half: ExecutionCalculation = { execute: () => [{ attribute: 'Health', operation: 'Multiply', magnitude: 0.5 }] };
+    const gc = make('1', { Roll: roll, Half: half }, [{ name: 'Grow', durationPolicy: 'Infinite', period: { period: 1 }, executions: exec('Half') }]);
     gc.applyEffect('Grow');
     gc.advance(2);
     expect(gc.baseValue('Health')).toBe(2250);
@@ -170,7 +170,7 @@ describe('order inside one execution: evaluate, then write (§9.4.2, §9.5)', ()
   test('calculations run in declaration order and draw from one stream in that order', () => {
     const order: string[] = [];
     const tagged = (name: string): ExecutionCalculation => ({ execute: (_s, _t, c) => { order.push(`${name}:${c.rng.nextInt(0, 1000)}`); return []; } });
-    const gc = make('3', { Roll: roll, A: tagged('A'), B: tagged('B') }, [{ Name: 'AB', DurationPolicy: 'Instant', Executions: exec('B', 'A') }]);
+    const gc = make('3', { Roll: roll, A: tagged('A'), B: tagged('B') }, [{ name: 'AB', durationPolicy: 'Instant', executions: exec('B', 'A') }]);
     gc.applyEffect('AB');
     const s = new DeterministicRng('3', 0).derive();
     expect(order).toEqual([`B:${s.nextInt(0, 1000)}`, `A:${s.nextInt(0, 1000)}`]);
@@ -185,8 +185,8 @@ describe('captures (§9.5)', () => {
       execute: (_s, t) => { seen.push([t.get('Armor'), t.get('Power')]); return []; },
     };
     const gc = make('1', { Roll: roll, C: calc }, [
-      { Name: 'Watch', DurationPolicy: 'Infinite', Period: { Period: 1 }, Executions: exec('C') },
-      { Name: 'Up', DurationPolicy: 'Instant', Modifiers: [mod('Armor', 'Add', 10), mod('Power', 'Add', 10)] },
+      { name: 'Watch', durationPolicy: 'Infinite', period: { period: 1 }, executions: exec('C') },
+      { name: 'Up', durationPolicy: 'Instant', modifiers: [mod('Armor', 'Add', 10), mod('Power', 'Add', 10)] },
     ]);
     gc.applyEffect('Watch');
     gc.applyEffect('Up');
@@ -196,7 +196,7 @@ describe('captures (§9.5)', () => {
 
   test('a capture of an Attribute the side does not register fails the application (§9.1 test 3), after its seed is drawn', () => {
     const calc: ExecutionCalculation = { targetCaptures: [{ attribute: 'Nope', captureTime: 'OnExecution' }], execute: () => [] };
-    const gc = make('1', { Roll: roll, C: calc }, [{ Name: 'Bad', DurationPolicy: 'Instant', Executions: exec('C') }]);
+    const gc = make('1', { Roll: roll, C: calc }, [{ name: 'Bad', durationPolicy: 'Instant', executions: exec('C') }]);
     expect(gc.applyEffect('Bad').outcome).toBe('rejected');
     expect(gc.controllerStreamState().draws).toBe(2);
   });
@@ -211,7 +211,7 @@ describe('the seam (§15.5)', () => {
 
   test('a request whose ability applies a calculation that cannot be predicted goes to the authority unpredicted (§9.5 rule 4)', () => {
     const group = new ControllerGroup({ monotonicClock: 'host', calculations: { Roll: { ...roll, predictable: false } } });
-    const gc = new GameplayController({ group, effects, abilities, attributes: [{ Name: 'Health', BaseValue: 1000 }, { Name: 'Mana', BaseValue: 10 }] });
+    const gc = new GameplayController({ group, effects, abilities, attributes: [{ name: 'Health', baseValue: 1000 }, { name: 'Mana', baseValue: 10 }] });
     gc.grantAbility('Strike');
     const client = new PredictionClient(gc, { epoch: 1, owner: 'p' });
     const before = gc.captureState();
@@ -263,8 +263,8 @@ describe('streams survive checkpoints and saves (§13.8.3, §14.3.6)', () => {
     plain.applyEffect('Bleed');
     plain.advance(1.5);
     const s = JSON.parse(JSON.stringify(captureController(plain, { ownerActorId: 'me', attributeSets: sets })));
-    expect(s.Stream).toMatchObject({ Profile: 'ugas-pcg32-v1', Draws: 2 });
-    expect(s.ActiveEffects[0].Stream.Draws).toBeGreaterThan(0);
+    expect(s.stream).toMatchObject({ profile: 'ugas-pcg32-v1', draws: 2 });
+    expect(s.activeEffects[0].stream.draws).toBeGreaterThan(0);
     plain.advance(2);
     plain.applyEffect('Hit');
     const loaded = make('99');
@@ -280,7 +280,7 @@ describe('streams survive checkpoints and saves (§13.8.3, §14.3.6)', () => {
     const gc = make();
     gc.applyEffect('Bleed');
     const s = JSON.parse(JSON.stringify(captureController(gc, { ownerActorId: 'me', attributeSets: sets })));
-    delete s.ActiveEffects[0].Stream;
+    delete s.activeEffects[0].stream;
     let code: string | undefined;
     try { restoreController(make(), s, { ownerActorId: 'me', attributeSets: sets }); } catch (e) { code = errorCode(e); }
     expect(code).toBe('content-mismatch');

@@ -18,14 +18,14 @@ const PORTABLE = [
 
 describe('YAML portability (§1.3)', () => {
   test.each(NOT_PORTABLE)('value %s is flagged', (s) => {
-    const errs = check(`Value: ${s}\n`);
+    const errs = check(`value: ${s}\n`);
     expect(errs).toHaveLength(1);
     expect(errs[0]).toContain('t.yaml:1:8');
   });
-  test.each(PORTABLE)('value %s passes', (s) => expect(check(`Value: ${s}\n`)).toEqual([]));
+  test.each(PORTABLE)('value %s passes', (s) => expect(check(`value: ${s}\n`)).toEqual([]));
 
   test('key Y is flagged with its line', () => {
-    const errs = check('Points:\n  - {X: 1, Y: 2}\n');
+    const errs = check('points:\n  - {X: 1, Y: 2}\n');
     expect(errs).toHaveLength(1);
     expect(errs[0]).toContain("t.yaml:2:12: 'Y'");
   });
@@ -35,7 +35,7 @@ describe('YAML portability (§1.3)', () => {
     expect(errs[0]).toContain('merge key');
   });
   test('<< as a plain value is flagged (PyYAML cannot read it)', () => {
-    const errs = check("Tags: ['<<', <<]\n");
+    const errs = check("tags: ['<<', <<]\n");
     expect(errs).toHaveLength(1);
     expect(errs[0]).toContain(':1:14:');
   });
@@ -43,7 +43,7 @@ describe('YAML portability (§1.3)', () => {
     expect(check("a: '010'\nb: \"yes\"\n'Y': 1\nc: !!str 1:30\nd: |\n  yes\n")).toEqual([]);
   });
   test('loadGame reports a non-portable scalar as an issue naming the file', () => {
-    const { issues } = loadGame([{ path: 'bad.yaml', text: 'Name: Health\nDefaultBaseValue: 010\n' }]);
+    const { issues } = loadGame([{ path: 'bad.yaml', text: 'name: Health\ndefaultBaseValue: 010\n' }]);
     expect(issues.some((i) => i.path === 'bad.yaml' && i.message.includes("2:19: '010'"))).toBe(true);
   });
 });

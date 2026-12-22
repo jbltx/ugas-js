@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import { createWorld, loadGame, SceneRefusedError, type Game } from '../src/index.ts';
 import { arenaFiles } from './helpers.ts';
 
-const S = 'https://ugas.jbltx.com/v1.0.0-draft.31/schemas';
+const S = 'https://ugas.jbltx.com/v1.0.0-draft.32/schemas';
 
 function arena(): Game {
   return loadGame(arenaFiles()).game;
@@ -11,7 +11,7 @@ function arena(): Game {
 /** The arena with its scene replaced by `placements` (YAML list body). */
 function withScene(placements: string): Game {
   const files = arenaFiles().filter((f) => f.path !== 'arena_scene.yaml');
-  files.push({ path: 'scene.yaml', text: `$schema: ${S}/scene.json\nName: Test\nPlacements:\n${placements}` });
+  files.push({ path: 'scene.yaml', text: `$schema: ${S}/scene.json\nname: Test\nplacements:\n${placements}` });
   return loadGame(files).game; // issues ignored: tests craft invalid references on purpose
 }
 
@@ -41,7 +41,7 @@ test('attributes are current values, base values, sorted explicit tags, effects 
 
 test('generated ids and Enabled: false skipped', () => {
   const g = withScene(
-    '  - Controller: Goblin\n  - Controller: Goblin\n    Enabled: false\n  - Controller: Goblin\n    AttributeOverrides:\n      Armor: 9\n',
+    '  - controller: Goblin\n  - controller: Goblin\n    enabled: false\n  - controller: Goblin\n    attributeOverrides:\n      Armor: 9\n',
   );
   const s = createWorld(g).getSnapshot();
   expect(s.instances.map((i) => i.id)).toEqual(['Goblin#0', 'Goblin#2']);
@@ -51,21 +51,21 @@ test('generated ids and Enabled: false skipped', () => {
 });
 
 test('duplicate InstanceId throws', () => {
-  const g = withScene('  - Controller: Goblin\n    InstanceId: a\n  - Controller: Goblin\n    InstanceId: a\n');
-  expect(() => createWorld(g)).toThrow(/duplicate InstanceId "a"/);
+  const g = withScene('  - controller: Goblin\n    instanceId: a\n  - controller: Goblin\n    instanceId: a\n');
+  expect(() => createWorld(g)).toThrow(/duplicate instanceId "a"/);
 });
 
 test('two regions of one scene with the same Name are refused, and nothing is created (§18.5)', () => {
-  const region = (radius: number) => `  - Name: Pit\n    Shape: Sphere\n    Origin: [0, 0, 0]\n    Radius: ${radius}\n    GrantedTags:\n      - Zone.Hazard.Fire\n`;
-  const g = withScene(`  - Controller: Goblin\nRegions:\n${region(1)}${region(2)}`);
+  const region = (radius: number) => `  - name: Pit\n    shape: Sphere\n    origin: [0, 0, 0]\n    radius: ${radius}\n    grantedTags:\n      - Zone.Hazard.Fire\n`;
+  const g = withScene(`  - controller: Goblin\nregions:\n${region(1)}${region(2)}`);
   expect(() => createWorld(g)).toThrow(SceneRefusedError);
-  expect(() => createWorld(g)).toThrow(/duplicate region Name "Pit"/);
-  const ok = withScene(`  - Controller: Goblin\nRegions:\n${region(1)}${region(2).replace('Pit', 'Pit2')}`);
+  expect(() => createWorld(g)).toThrow(/duplicate region name "Pit"/);
+  const ok = withScene(`  - controller: Goblin\nregions:\n${region(1)}${region(2).replace('Pit', 'Pit2')}`);
   expect(createWorld(ok).getSnapshot().regions.map((r) => r.name)).toEqual(['Pit', 'Pit2']);
 });
 
 test('unknown controller throws', () => {
-  const g = withScene('  - Controller: Dragon\n');
+  const g = withScene('  - controller: Dragon\n');
   expect(() => createWorld(g)).toThrow(/unknown controller "Dragon"/);
 });
 
@@ -98,10 +98,10 @@ test('anchor pose is reported in the snapshot', () => {
 
 test("Team: the configuration's, replaced by the placement's (§17.2, §18.2)", () => {
   const files = arenaFiles().map((f) =>
-    f.path === 'arena_controllers.yaml' ? { ...f, text: f.text.replace('Name: Goblin\n', 'Name: Goblin\nTeam: Goblins\n') } : f);
+    f.path === 'arena_controllers.yaml' ? { ...f, text: f.text.replace('name: Goblin\n', 'name: Goblin\nteam: Goblins\n') } : f);
   files.push({
     path: 'zz_scene.yaml',
-    text: `$schema: ${S}/scene.json\nName: Teams\nPlacements:\n  - Controller: Goblin\n    InstanceId: a\n  - Controller: Goblin\n    InstanceId: b\n    Team: Rebels\n  - Controller: PlayerCharacter\n    InstanceId: c\n`,
+    text: `$schema: ${S}/scene.json\nname: Teams\nplacements:\n  - controller: Goblin\n    instanceId: a\n  - controller: Goblin\n    instanceId: b\n    team: Rebels\n  - controller: PlayerCharacter\n    instanceId: c\n`,
   });
   const { game, issues } = loadGame(files);
   expect(issues).toEqual([]);
@@ -116,12 +116,12 @@ test('the arena teams come from its placements; the goblins are hostile to the p
 
 test('a refused grant does not stop the world; the snapshot lists it (§4.3)', () => {
   const game = structuredClone(arena());
-  game.byType.gameplay_ability!.FireballAbility!.Tasks = [{ Type: 'Teleport' }];
+  game.byType.gameplay_ability!.FireballAbility!.tasks = [{ type: 'Teleport' }];
   const w = createWorld(game);
   const player = w.getSnapshot().instances.find((i) => i.controlled)!;
   expect(player.abilities).toEqual([]);
   expect(player.refusedAbilities).toEqual([
-    { ability: 'FireballAbility', code: 'not-implemented', reason: expect.stringMatching(/Tasks\[0\]\.Type: extension/) },
+    { ability: 'FireballAbility', code: 'not-implemented', reason: expect.stringMatching(/tasks\[0\]\.type: extension/) },
   ]);
   expect(w.getSnapshot().instances.filter((i) => !i.controlled).every((i) => i.refusedAbilities.length === 0)).toBe(true);
 });

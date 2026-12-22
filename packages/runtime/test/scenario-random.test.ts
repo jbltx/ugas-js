@@ -1,4 +1,4 @@
-// Series D (random draws) as the spec maintainers described it: `world.seed` and inline `Roll`
+// Series D (random draws) as the spec maintainers described it: `world.seed` and inline `roll`
 // calculations, driven through the scenario driver and graded by the public `gradeScenario`.
 import { describe, expect, test } from 'vitest';
 import type { Game } from '../src/game.ts';
@@ -15,13 +15,13 @@ const play = (s: CoreScenario): Play => {
   return p;
 };
 const scenario = (x: Record<string, unknown>) => ({ series: 'D', title: '', spec: ['9.5'], duration: 4, ...x }) as unknown as CoreScenario;
-const roll = { Roll: { Attribute: 'Health', Min: 1, Max: 7, Scale: -1 } };
+const roll = { roll: { attribute: 'Health', min: 1, max: 7, scale: -1 } };
 const effects = [
-  { Name: 'Hit', DurationPolicy: 'Instant', Executions: [roll] },
-  { Name: 'Bleed', DurationPolicy: 'HasDuration', Duration: 2, Period: { Period: 1 }, ExecutionPolicy: 'RunInSequence', Executions: [roll] },
-  { Name: 'Guarded', DurationPolicy: 'Instant', ApplicationRequiredTags: ['State.Open'], Executions: [roll] },
+  { name: 'Hit', durationPolicy: 'Instant', executions: [roll] },
+  { name: 'Bleed', durationPolicy: 'HasDuration', duration: 2, period: { period: 1 }, executionPolicy: 'RunInSequence', executions: [roll] },
+  { name: 'Guarded', durationPolicy: 'Instant', applicationRequiredTags: ['State.Open'], executions: [roll] },
 ];
-const world = (seed?: string) => ({ attributes: [{ Name: 'Health', BaseValue: 100 }], effects, ...(seed !== undefined && { seed }) });
+const world = (seed?: string) => ({ attributes: [{ name: 'Health', baseValue: 100 }], effects, ...(seed !== undefined && { seed }) });
 
 describe('series D: world.seed and Roll', () => {
   test('each application draws a seed from the controller stream, before the §9.1 tests and whatever the result', () => {
@@ -52,13 +52,13 @@ describe('series D: world.seed and Roll', () => {
     const run = (w: unknown) => () => play(scenario({ id: 'DX2', world: w, timeline: [], expect: [] }));
     expect(run(world())).toThrow(ScenarioError);
     expect(run(world('x'))).toThrow(/world\.seed/);
-    expect(run({ attributes: [{ Name: 'Health', BaseValue: 1 }], effects: [], seed: '7' })).not.toThrow();
+    expect(run({ attributes: [{ name: 'Health', baseValue: 1 }], effects: [], seed: '7' })).not.toThrow();
   });
 });
 
 describe('series D: scenario-invalid', () => {
   const run = (w: unknown) => () => play(scenario({ id: 'DX3', world: w, timeline: [], expect: [] }));
-  const one = (e: Record<string, unknown>) => ({ attributes: [{ Name: 'Health', BaseValue: 1 }], effects: [e], seed: '1' });
+  const one = (e: Record<string, unknown>) => ({ attributes: [{ name: 'Health', baseValue: 1 }], effects: [e], seed: '1' });
   test('a seed outside the unsigned 64-bit pattern or limit', () => {
     for (const seed of ['01', '-1', '18446744073709551616', '123456789012345678901', ''])
       expect(run({ attributes: [], effects: [], seed })).toThrow(/scenario-invalid|world\.seed/);
@@ -66,12 +66,12 @@ describe('series D: scenario-invalid', () => {
   });
   test('a Roll whose Min is not below Max', () => {
     for (const [Min, Max] of [[3, 3], [4, 3], [1.5, 3]])
-      expect(run(one({ Name: 'Hit', DurationPolicy: 'Instant', Executions: [{ Roll: { Attribute: 'Health', Min, Max, Scale: 1 } }] })))
+      expect(run(one({ name: 'Hit', durationPolicy: 'Instant', executions: [{ roll: { attribute: 'Health', min: Min, max: Max, scale: 1 } }] })))
         .toThrow(/Min below Max/);
   });
   test('Executions on a durational effect with no Period', () => {
-    expect(run(one({ Name: 'Long', DurationPolicy: 'HasDuration', Duration: 2, Executions: [roll] }))).toThrow(/neither Instant nor periodic/);
-    expect(run(one({ Name: 'Ever', DurationPolicy: 'Infinite', Executions: [roll] }))).toThrow(/neither Instant nor periodic/);
+    expect(run(one({ name: 'Long', durationPolicy: 'HasDuration', duration: 2, executions: [roll] }))).toThrow(/neither Instant nor periodic/);
+    expect(run(one({ name: 'Ever', durationPolicy: 'Infinite', executions: [roll] }))).toThrow(/neither Instant nor periodic/);
   });
   test('a seed in a world with controllers or a scene', () => {
     const e = (w: unknown) => { try { run(w)(); } catch (x) { return x; } return undefined; };
@@ -86,20 +86,20 @@ describe('series D: scenario-invalid', () => {
 describe('saved: stream and Stream', () => {
   const streams = (expect: unknown[]) => scenario({
     id: 'DS1', series: 'S', duration: 3,
-    world: { seed: '42', attributes: [{ Name: 'Health', BaseValue: 100 }], effects: [
-      { Name: 'Hail', DurationPolicy: 'HasDuration', Duration: 4, Period: { Period: 1 }, Executions: [{ Roll: { Attribute: 'Health', Min: 1, Max: 7, Scale: -1 } }] },
-      { Name: 'Calm', DurationPolicy: 'Infinite' },
+    world: { seed: '42', attributes: [{ name: 'Health', baseValue: 100 }], effects: [
+      { name: 'Hail', durationPolicy: 'HasDuration', duration: 4, period: { period: 1 }, executions: [{ roll: { attribute: 'Health', min: 1, max: 7, scale: -1 } }] },
+      { name: 'Calm', durationPolicy: 'Infinite' },
     ] },
     timeline: [{ at: 0, apply: 'Hail' }, { at: 0, apply: 'Calm' }, { at: 2.5, save: 'mid' }],
     expect,
   });
   const check = (over: { stream?: unknown; hail?: unknown; calm?: unknown }) => ({
     check: 'saved', save: 'mid',
-    stream: 'stream' in over ? over.stream : { State: '11128187739024068158', Draws: 2 },
+    stream: 'stream' in over ? over.stream : { state: '11128187739024068158', draws: 2 },
     effects: [
-      { EffectClass: 'Hail', DurationPolicy: 'HasDuration', Level: 1, InstigatorGC: 'controller', RemainingDuration: 1.5,
-        PeriodicState: { PeriodElapsed: 0.5, ExecutionCount: 2 }, Stream: 'hail' in over ? over.hail : { State: '6594675440590357916', Draws: 2 } },
-      { EffectClass: 'Calm', DurationPolicy: 'Infinite', Level: 1, InstigatorGC: 'controller', ...('calm' in over && { Stream: over.calm }) },
+      { effectClass: 'Hail', durationPolicy: 'HasDuration', level: 1, instigatorGC: 'controller', remainingDuration: 1.5,
+        periodicState: { periodElapsed: 0.5, executionCount: 2 }, stream: 'hail' in over ? over.hail : { state: '6594675440590357916', draws: 2 } },
+      { effectClass: 'Calm', durationPolicy: 'Infinite', level: 1, instigatorGC: 'controller', ...('calm' in over && { stream: over.calm }) },
     ],
   });
   const problems = (over: Parameters<typeof check>[0]) => { const s = streams([check(over)]); return compareCore(s, play(s).observations); };
@@ -110,18 +110,18 @@ describe('saved: stream and Stream', () => {
     expect(problems({ hail: undefined, stream: undefined })).toEqual([]);
   });
   test('each wrong stream is a problem', () => {
-    expect(problems({ stream: { State: '11128187739024068159', Draws: 2 } }))
-      .toEqual(['expect[0] saved: stream.State: expected "11128187739024068159", got "11128187739024068158"']);
-    expect(problems({ stream: { State: '11128187739024068158', Draws: 3 } }))
-      .toEqual(['expect[0] saved: stream.Draws: expected 3, got 2']);
-    expect(problems({ hail: { State: '1', Draws: 2 } }))
-      .toEqual(['expect[0] saved: effects[0].Stream.State: expected "1", got "6594675440590357916"']);
-    expect(problems({ hail: { State: '6594675440590357916', Draws: 1 } }))
-      .toEqual(['expect[0] saved: effects[0].Stream.Draws: expected 1, got 2']);
+    expect(problems({ stream: { state: '11128187739024068159', draws: 2 } }))
+      .toEqual(['expect[0] saved: stream.state: expected "11128187739024068159", got "11128187739024068158"']);
+    expect(problems({ stream: { state: '11128187739024068158', draws: 3 } }))
+      .toEqual(['expect[0] saved: stream.draws: expected 3, got 2']);
+    expect(problems({ hail: { state: '1', draws: 2 } }))
+      .toEqual(['expect[0] saved: effects[0].stream.state: expected "1", got "6594675440590357916"']);
+    expect(problems({ hail: { state: '6594675440590357916', draws: 1 } }))
+      .toEqual(['expect[0] saved: effects[0].stream.draws: expected 1, got 2']);
     expect(problems({ hail: null })).toEqual([
-      'expect[0] saved: effects[0].Stream: expected null, got {"Profile":"ugas-pcg32-v1","State":"6594675440590357916","Increment":"1","Draws":2}']);
-    expect(problems({ calm: { State: '1', Draws: 0 } }))
-      .toEqual(['expect[0] saved: effects[1].Stream: expected {"State":"1","Draws":0}, got null']);
+      'expect[0] saved: effects[0].stream: expected null, got {"profile":"ugas-pcg32-v1","state":"6594675440590357916","increment":"1","draws":2}']);
+    expect(problems({ calm: { state: '1', draws: 0 } }))
+      .toEqual(['expect[0] saved: effects[1].stream: expected {"state":"1","draws":0}, got null']);
   });
 });
 
@@ -143,8 +143,8 @@ describe('the spec scenarios S69 to S76 and D01 to D08', () => {
 // Engine part: a seed per controller, per configuration of a scene, and on an activate entry
 // (core README, "Random streams of several controllers and of activations").
 describe('engine: seeds of several controllers and of activations', () => {
-  const health = [{ Name: 'Health', BaseValue: 100 }];
-  const hail = { Name: 'Hail', DurationPolicy: 'HasDuration', Duration: 2, Period: { Period: 1 }, Executions: [roll] };
+  const health = [{ name: 'Health', baseValue: 100 }];
+  const hail = { name: 'Hail', durationPolicy: 'HasDuration', duration: 2, period: { period: 1 }, executions: [roll] };
   const after2 = (seed: string) => { const r = new DeterministicRng(seed, 0).derive(); return 100 - r.nextInt(1, 7) - r.nextInt(1, 7); };
   const engine = (x: Record<string, unknown>) => scenario({ series: 'E', duration: 2, ...x });
 
@@ -164,9 +164,9 @@ describe('engine: seeds of several controllers and of activations', () => {
       world: {
         effects: [hail],
         configurations: [{ name: 'A', seed: '7', attributes: health }, { name: 'B', seed: '42', attributes: health }],
-        scene: { Name: 'M', Placements: [
-          { Controller: 'A', InstanceId: 'a1', Position: [0, 0, 0] }, { Controller: 'A', InstanceId: 'a2', Position: [1, 0, 0] },
-          { Controller: 'B', InstanceId: 'b', Position: [2, 0, 0] }] },
+        scene: { name: 'M', placements: [
+          { controller: 'A', instanceId: 'a1', position: [0, 0, 0] }, { controller: 'A', instanceId: 'a2', position: [1, 0, 0] },
+          { controller: 'B', instanceId: 'b', position: [2, 0, 0] }] },
       },
       timeline: ['a1', 'a2', 'b'].map((t) => ({ at: 0, apply: 'Hail', target: t })),
       expect: [
@@ -180,8 +180,8 @@ describe('engine: seeds of several controllers and of activations', () => {
 
   test('an activate seed is the activation stream (Seed, 0); without one the attempt derives from its controller', () => {
     const w = { effects: [hail], controllers: [{ id: 'a', seed: '7', attributes: health }],
-      abilities: [{ Name: 'Storm', Tasks: [{ Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Hail' } }] }] };
-    const kit = { Name: 'Kit', DurationPolicy: 'Infinite', GrantedAbilities: [{ AbilityClass: 'Storm' }] };
+      abilities: [{ name: 'Storm', tasks: [{ type: 'ApplyEffectToOwner', params: { effectClass: 'Hail' } }] }] };
+    const kit = { name: 'Kit', durationPolicy: 'Infinite', grantedAbilities: [{ abilityClass: 'Storm' }] };
     const fromActivation = (act: DeterministicRng) => { const r = act.derive(); return 100 - r.nextInt(1, 7) - r.nextInt(1, 7); };
     const run = (seed?: string) => {
       const s = engine({
@@ -197,7 +197,7 @@ describe('engine: seeds of several controllers and of activations', () => {
 
   test('scenario-invalid: a missing, misplaced or malformed seed', () => {
     const run = (world: unknown, timeline: unknown[] = []) => () => play(engine({ id: 'EX4', world, timeline, expect: [] }));
-    const scene = { Name: 'M', Placements: [{ Controller: 'A', InstanceId: 'a', Position: [0, 0, 0] }] };
+    const scene = { name: 'M', placements: [{ controller: 'A', instanceId: 'a', position: [0, 0, 0] }] };
     expect(run({ effects: [hail], controllers: [{ id: 'a', attributes: health }] })).toThrow(/controller "a": a seed is required/);
     expect(run({ effects: [hail], configurations: [{ name: 'A', attributes: health }], scene })).toThrow(/configuration "A": a seed is required/);
     expect(run({ effects: [hail], seed: '1', controllers: [{ id: 'a', seed: '1', attributes: health }] })).toThrow(/world\.seed/);

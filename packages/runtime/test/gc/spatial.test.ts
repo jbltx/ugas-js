@@ -5,17 +5,17 @@ import { ControllerGroup, GameplayController, type Vec3 } from '../../src/gc/con
 import { distance, nearest, overlapSphere } from '../../src/gc/spatial.ts';
 
 const effects = [
-  { Name: 'Fanfare', DurationPolicy: 'HasDuration', Duration: 2, Modifiers: [{ Attribute: 'Charisma', Operation: 'Add', Magnitude: 10 }] },
-  { Name: 'Song', DurationPolicy: 'HasDuration', Duration: 3, Period: { Period: 1 },
-    Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: { Type: 'AttributeBased', BackingAttribute: 'Charisma' } }] },
-  { Name: 'Hit', DurationPolicy: 'Instant', Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -5 }] },
+  { name: 'Fanfare', durationPolicy: 'HasDuration', duration: 2, modifiers: [{ attribute: 'Charisma', operation: 'Add', magnitude: 10 }] },
+  { name: 'Song', durationPolicy: 'HasDuration', duration: 3, period: { period: 1 },
+    modifiers: [{ attribute: 'Health', operation: 'Add', magnitude: { type: 'AttributeBased', backingAttribute: 'Charisma' } }] },
+  { name: 'Hit', durationPolicy: 'Instant', modifiers: [{ attribute: 'Health', operation: 'Add', magnitude: -5 }] },
 ];
 
 describe('one order of events for a group (§9.3 rule 4)', () => {
   test.each([['bard first', false], ['ally first', true]])('executions precede expiries across controllers, %s', (_l, allyFirst) => {
     const group = new ControllerGroup();
     const make = (name: string) => new GameplayController({ group, effects,
-      attributes: [{ Name: 'Charisma', BaseValue: name === 'bard' ? 10 : 0 }, { Name: 'Health', BaseValue: 100 }] });
+      attributes: [{ name: 'Charisma', baseValue: name === 'bard' ? 10 : 0 }, { name: 'Health', baseValue: 100 }] });
     const [first, second] = allyFirst ? [make('ally'), make('bard')] : [make('bard'), make('ally')];
     const bard = allyFirst ? second : first;
     const ally = allyFirst ? first : second;
@@ -31,7 +31,7 @@ describe('one order of events for a group (§9.3 rule 4)', () => {
   });
 
   test('a controller created alone keeps its own clock', () => {
-    const gc = new GameplayController({ attributes: [{ Name: 'Health', BaseValue: 1 }] });
+    const gc = new GameplayController({ attributes: [{ name: 'Health', baseValue: 1 }] });
     gc.advance(2);
     expect(gc.time).toBe(2);
     expect(gc.group.controllers).toEqual([gc]);
@@ -42,7 +42,7 @@ describe('spatial queries and the team model (§17.2)', () => {
   const setup = (teamModel?: ConstructorParameters<typeof ControllerGroup>[0]) => {
     const group = new ControllerGroup(teamModel);
     const at = (anchor: Vec3 | undefined, team?: string, tags: string[] = []) => new GameplayController({
-      group, attributes: [{ Name: 'Health', BaseValue: 50 }], effects, ownedTags: tags,
+      group, attributes: [{ name: 'Health', baseValue: 50 }], effects, ownedTags: tags,
       ...(anchor && { anchor }), ...(team !== undefined && { team }),
     });
     return { group, at };
@@ -81,13 +81,13 @@ describe('spatial queries and the team model (§17.2)', () => {
 
 describe('targeting tasks (§8.3, §10.8)', () => {
   const attack = (params: Record<string, unknown>, maxRange?: number) => ({
-    Name: 'Attack', ...(maxRange !== undefined && { MaxRange: maxRange }),
-    Tasks: [{ Type: 'ApplyEffectToTarget', Params: { EffectClass: 'Hit', Affiliation: 'Hostile', ...params } }],
+    name: 'Attack', ...(maxRange !== undefined && { maxRange: maxRange }),
+    tasks: [{ type: 'ApplyEffectToTarget', params: { effectClass: 'Hit', affiliation: 'Hostile', ...params } }],
   });
   const world = (ability: unknown, ownerAnchor: Vec3 | null = [0, 0, 0]) => {
     const group = new ControllerGroup();
     const mk = (anchor: Vec3 | undefined, team: string) => new GameplayController({
-      group, attributes: [{ Name: 'Health', BaseValue: 50 }], effects, abilities: [ability], team, ...(anchor && { anchor }),
+      group, attributes: [{ name: 'Health', baseValue: 50 }], effects, abilities: [ability], team, ...(anchor && { anchor }),
     });
     const me = mk(ownerAnchor ?? undefined, 'red');
     return { me, mk, h: me.grantAbility('Attack') };
@@ -108,7 +108,7 @@ describe('targeting tasks (§8.3, §10.8)', () => {
   });
 
   test('supplied target: filter and task range, no fallback to the nearest', () => {
-    const { me, mk, h } = world(attack({ MaxRange: 1 }));
+    const { me, mk, h } = world(attack({ maxRange: 1 }));
     const near = mk([1, 0, 0], 'blue');
     const far = mk([3, 0, 0], 'blue');
     const friend = mk([0.5, 0, 0], 'red');
@@ -120,20 +120,20 @@ describe('targeting tasks (§8.3, §10.8)', () => {
   });
 
   test('no supplied target: the nearest Hostile, only when within range; ties by creation order', () => {
-    const { me, mk, h } = world(attack({ MaxRange: 2 }));
+    const { me, mk, h } = world(attack({ maxRange: 2 }));
     const a = mk([0, 2, 0], 'blue');
     const b = mk([2, 0, 0], 'blue');
     mk([0.5, 0, 0], 'red');
     me.tryActivateAbility(h);
     expect([a.baseValue('Health'), b.baseValue('Health')]).toEqual([45, 50]);
-    const { me: me2, mk: mk2, h: h2 } = world(attack({ MaxRange: 2 }));
+    const { me: me2, mk: mk2, h: h2 } = world(attack({ maxRange: 2 }));
     const out = mk2([3, 0, 0], 'blue');
     me2.tryActivateAbility(h2);
     expect(out.baseValue('Health')).toBe(50);
   });
 
   test('ApplyEffectToActorsInRadius: nearest MaxTargets first; an owner without an anchor affects nobody', () => {
-    const aoe = { Name: 'Attack', Tasks: [{ Type: 'ApplyEffectToActorsInRadius', Params: { EffectClass: 'Hit', Radius: 3, MaxTargets: 2, Affiliation: 'Hostile' } }] };
+    const aoe = { name: 'Attack', tasks: [{ type: 'ApplyEffectToActorsInRadius', params: { effectClass: 'Hit', radius: 3, maxTargets: 2, affiliation: 'Hostile' } }] };
     const { me, mk, h } = world(aoe);
     const c = mk([3, 0, 0], 'blue');
     const b = mk([0, 2, 0], 'blue');

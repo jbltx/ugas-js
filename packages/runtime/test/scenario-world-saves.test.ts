@@ -12,16 +12,16 @@ const play = (s: CoreScenario): Play => {
   return p;
 };
 const scenario = (x: Record<string, unknown>) => ({ series: 'E', title: '', spec: ['14.6'], duration: 10, ...x }) as unknown as CoreScenario;
-const drip = { Name: 'Drip', DurationPolicy: 'HasDuration', Duration: 6, Period: { Period: 1 }, Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -5 }] };
-const regen = { Name: 'Regen', DurationPolicy: 'Infinite', Period: { Period: 2 }, Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: 3 }] };
+const drip = { name: 'Drip', durationPolicy: 'HasDuration', duration: 6, period: { period: 1 }, modifiers: [{ attribute: 'Health', operation: 'Add', magnitude: -5 }] };
+const regen = { name: 'Regen', durationPolicy: 'Infinite', period: { period: 2 }, modifiers: [{ attribute: 'Health', operation: 'Add', magnitude: 3 }] };
 /** One configuration `Unit`, placements `a` (at the origin) and `b` (no anchor). */
 const scene = {
-  configurations: [{ name: 'Unit', attributes: [{ Name: 'Health', BaseValue: 100 }] }],
+  configurations: [{ name: 'Unit', attributes: [{ name: 'Health', baseValue: 100 }] }],
   effects: [drip, regen],
-  scene: { Name: 'Field', Placements: [{ Controller: 'Unit', InstanceId: 'a', Position: [0, 0, 0] }, { Controller: 'Unit', InstanceId: 'b' }] },
+  scene: { name: 'Field', placements: [{ controller: 'Unit', instanceId: 'a', position: [0, 0, 0] }, { controller: 'Unit', instanceId: 'b' }] },
 };
 const snapshot = (health: number, effects: unknown[] = []) => ({
-  Version: 1, OwnerActorID: 'x', AttributeSets: [{ Name: 'attributes', Attributes: [{ Name: 'Health', BaseValue: health }] }], ActiveEffects: effects, GrantedAbilities: [],
+  version: 1, ownerActorId: 'x', attributeSets: [{ name: 'attributes', attributes: [{ name: 'Health', baseValue: health }] }], activeEffects: effects, grantedAbilities: [],
 });
 /** The trace's times never go back: scenario time never jumps. */
 const monotonic = (p: Play) => {
@@ -42,7 +42,7 @@ describe('world saves in a scene scenario', () => {
       expect: [
         { check: 'saved', save: 'w', time: 2, instances: [{ id: 'a', position: [0, 0, 0] }, { id: 'b', position: null }], order: [{ controller: 'a', effect: 'Drip' }], copies: true, capture_timestamp: null },
         { check: 'saved', save: 'w', controller: 'a', base: { Health: 90 },
-          effects: [{ EffectClass: 'Drip', DurationPolicy: 'HasDuration', Level: 1, InstigatorGC: 'a', RemainingDuration: 4, PeriodicState: { PeriodElapsed: 0, ExecutionCount: 2 } }] },
+          effects: [{ effectClass: 'Drip', durationPolicy: 'HasDuration', level: 1, instigatorGC: 'a', remainingDuration: 4, periodicState: { periodElapsed: 0, executionCount: 2 } }] },
         { check: 'state', controller: 'a', before: 'back', base: { Health: 75 } },
         { check: 'state', controller: 'a', after: 'back', base: { Health: 90 } },
         { check: 'state', controller: 'a', at: 9, base: { Health: 70 } },
@@ -64,22 +64,22 @@ describe('world saves in a scene scenario', () => {
     expect(Object.keys(calls[1]!.states!)).toEqual(['a', 'b']);
     expect(p.events.filter((e) => e.event === 'expired').map((e) => e.at)).toEqual([9]);
     // The set of every controller is `attributes`.
-    expect((p.observations[0]!.document as { Instances: { Snapshot: { AttributeSets: { Name: string }[] } }[] }).Instances
-      .map((i) => i.Snapshot.AttributeSets.map((x) => x.Name))).toEqual([['attributes'], ['attributes']]);
+    expect((p.observations[0]!.document as { instances: { snapshot: { attributeSets: { name: string }[] } }[] }).instances
+      .map((i) => i.snapshot.attributeSets.map((x) => x.name))).toEqual([['attributes'], ['attributes']]);
   });
 
   test('a written load creates what it lists, ends what it does not, and a refused one changes nothing', () => {
     const doc = {
-      Version: 1, Scene: 'Field', Time: 10,
-      Instances: [
-        { InstanceId: 'a', Snapshot: { ...snapshot(50, [{ Handle: '1', EffectClass: 'Drip', DurationPolicy: 'HasDuration', Level: 1, InstigatorGC: 'a', RemainingDuration: 2, PeriodicState: { PeriodElapsed: 0, ExecutionCount: 0 }, ActivationOrder: 0 }]), OwnerActorID: 'a' } },
-        { InstanceId: 'summon', Controller: 'Unit', Snapshot: { ...snapshot(70), OwnerActorID: 'summon' } },
+      version: 1, scene: 'Field', time: 10,
+      instances: [
+        { instanceId: 'a', snapshot: { ...snapshot(50, [{ handle: '1', effectClass: 'Drip', durationPolicy: 'HasDuration', level: 1, instigatorGC: 'a', remainingDuration: 2, periodicState: { periodElapsed: 0, executionCount: 0 }, activationOrder: 0 }]), ownerActorId: 'a' } },
+        { instanceId: 'summon', controller: 'Unit', snapshot: { ...snapshot(70), ownerActorId: 'summon' } },
       ],
     };
     const s = scenario({
       id: 'W02', world: scene, duration: 6,
       timeline: [
-        { id: 'bad', at: 1, load: { ...doc, Version: 2 } },
+        { id: 'bad', at: 1, load: { ...doc, version: 2 } },
         { id: 'good', at: 3, load: doc },
         { at: 4, apply: 'Drip', target: 'summon' },
       ],
@@ -141,9 +141,9 @@ describe('world saves in a scene scenario', () => {
     const s = scenario({
       id: 'W04', duration: 2,
       world: {
-        configurations: [{ name: 'Unit', attributes: [{ Name: 'Health', BaseValue: 100 }] }, { name: 'Bard', attributes: [{ Name: 'Charisma', BaseValue: 5 }] }],
+        configurations: [{ name: 'Unit', attributes: [{ name: 'Health', baseValue: 100 }] }, { name: 'Bard', attributes: [{ name: 'Charisma', baseValue: 5 }] }],
         effects: [drip],
-        scene: { Name: 'Field', Placements: [{ Controller: 'Unit', InstanceId: 'a' }, { Controller: 'Bard', InstanceId: 'bard' }] },
+        scene: { name: 'Field', placements: [{ controller: 'Unit', instanceId: 'a' }, { controller: 'Bard', instanceId: 'bard' }] },
       },
       timeline: [{ at: 1, save: 'w' }, { id: 'back', at: 1.5, restore: 'w' }],
       expect: [
@@ -154,17 +154,17 @@ describe('world saves in a scene scenario', () => {
     });
     const p = play(s);
     expect(compareCore(s, p.observations)).toEqual([]);
-    const doc = p.observations[0]!.document as { Instances: { Snapshot: { AttributeSets: { Name: string }[] } }[] };
-    expect(doc.Instances.map((i) => i.Snapshot.AttributeSets[0]!.Name)).toEqual(['attributes', 'attributes']);
+    const doc = p.observations[0]!.document as { instances: { snapshot: { attributeSets: { name: string }[] } }[] };
+    expect(doc.instances.map((i) => i.snapshot.attributeSets[0]!.name)).toEqual(['attributes', 'attributes']);
   });
 
   test('configurations with the same attributes and other Base Values keep their own values', () => {
     const s = scenario({
       id: 'W07', duration: 1,
       world: {
-        configurations: [{ name: 'Unit', attributes: [{ Name: 'Health', BaseValue: 100 }] }, { name: 'Boss', attributes: [{ Name: 'Health', BaseValue: 500 }] }],
+        configurations: [{ name: 'Unit', attributes: [{ name: 'Health', baseValue: 100 }] }, { name: 'Boss', attributes: [{ name: 'Health', baseValue: 500 }] }],
         effects: [drip],
-        scene: { Name: 'Field', Placements: [{ Controller: 'Unit', InstanceId: 'a' }, { Controller: 'Boss', InstanceId: 'boss' }] },
+        scene: { name: 'Field', placements: [{ controller: 'Unit', instanceId: 'a' }, { controller: 'Boss', instanceId: 'boss' }] },
       },
       timeline: [{ at: 0.5, save: 'w' }],
       expect: [
@@ -175,14 +175,14 @@ describe('world saves in a scene scenario', () => {
     });
     const p = play(s);
     expect(compareCore(s, p.observations)).toEqual([]);
-    const doc = p.observations[2]!.document as { Instances: { Snapshot: { AttributeSets: { Name: string }[] } }[] };
-    expect(doc.Instances.map((i) => i.Snapshot.AttributeSets[0]!.Name)).toEqual(['attributes', 'attributes']);
+    const doc = p.observations[2]!.document as { instances: { snapshot: { attributeSets: { name: string }[] } }[] };
+    expect(doc.instances.map((i) => i.snapshot.attributeSets[0]!.name)).toEqual(['attributes', 'attributes']);
   });
 });
 
 describe('a snapshot of one controller among several', () => {
   const world = {
-    controllers: [{ id: 'a', attributes: [{ Name: 'Health', BaseValue: 100 }] }, { id: 'b', attributes: [{ Name: 'Health', BaseValue: 50 }] }],
+    controllers: [{ id: 'a', attributes: [{ name: 'Health', baseValue: 100 }] }, { id: 'b', attributes: [{ name: 'Health', baseValue: 50 }] }],
     effects: [drip],
   };
   test('captures that controller with its id and the instigator\'s, and its restore touches no other', () => {
@@ -196,7 +196,7 @@ describe('a snapshot of one controller among several', () => {
       ],
       expect: [
         { check: 'saved', save: 's', base: { Health: 95 },
-          effects: [{ EffectClass: 'Drip', DurationPolicy: 'HasDuration', Level: 1, InstigatorGC: 'b', RemainingDuration: 4.5, PeriodicState: { PeriodElapsed: 0.5, ExecutionCount: 1 } }] },
+          effects: [{ effectClass: 'Drip', durationPolicy: 'HasDuration', level: 1, instigatorGC: 'b', remainingDuration: 4.5, periodicState: { periodElapsed: 0.5, executionCount: 1 } }] },
         { check: 'state', controller: 'a', after: 'back', base: { Health: 95 } },
         { check: 'state', controller: 'b', after: 'back', base: { Health: 40 } },
         { check: 'events', controller: 'a', effect: 'Drip', sequence: [{ event: 'applied', at: 0 }, { event: 'executed', at: 1 }, { event: 'executed', at: 2 }, { event: 'executed', at: 3 }, { event: 'executed', at: 4 }] },
@@ -204,24 +204,24 @@ describe('a snapshot of one controller among several', () => {
     });
     const p = play(s);
     expect(compareCore(s, p.observations)).toEqual([]);
-    expect((p.observations[0]!.document as { OwnerActorID: string }).OwnerActorID).toBe('a');
+    expect((p.observations[0]!.document as { ownerActorId: string }).ownerActorId).toBe('a');
     const calls = p.trace!.events.filter((e) => e.save !== undefined);
     expect(calls.map((e) => [e.event, e.controller])).toEqual([['saved', 'a'], ['restored', 'a']]);
     // The document's set is `attributes` with the controller's attributes, and its owner is its id.
     const renamed = structuredClone(p.observations);
-    (renamed[0]!.document as { AttributeSets: { Name: string }[] }).AttributeSets[0]!.Name = 'other';
-    expect(compareCore(s, renamed).join()).toMatch(/AttributeSets/);
+    (renamed[0]!.document as { attributeSets: { name: string }[] }).attributeSets[0]!.name = 'other';
+    expect(compareCore(s, renamed).join()).toMatch(/attributeSets/);
   });
 });
 
 describe('combinations the format forbids', () => {
-  const several = { controllers: [{ id: 'a', attributes: [{ Name: 'Health', BaseValue: 100 }] }, { id: 'b', attributes: [{ Name: 'Health', BaseValue: 100 }] }], effects: [drip] };
-  const one = { attributes: [{ Name: 'Health', BaseValue: 100 }], effects: [drip] };
+  const several = { controllers: [{ id: 'a', attributes: [{ name: 'Health', baseValue: 100 }] }, { id: 'b', attributes: [{ name: 'Health', baseValue: 100 }] }], effects: [drip] };
+  const one = { attributes: [{ name: 'Health', baseValue: 100 }], effects: [drip] };
   const cases: [string, Record<string, unknown>, unknown[]][] = [
     ['a save with controller in a scene', scene, [{ at: 1, save: 'w', controller: 'a' }]],
     ['a save without controller among several controllers', several, [{ at: 1, save: 's' }]],
     ['a save with controller with one controller', one, [{ at: 1, save: 's', controller: 'a' }]],
-    ['a load among several controllers', several, [{ at: 1, id: 'l', load: { Version: 1 } }]],
+    ['a load among several controllers', several, [{ at: 1, id: 'l', load: { version: 1 } }]],
     ['an advance among several controllers', several, [{ at: 1, save: 's', controller: 'a' }, { at: 1, advance: 's', by: 1, as: 'late' }]],
     ['a load of a document without Instances in a scene', scene, [{ at: 1, id: 'l', load: snapshot(1) }]],
     ['an advance of a document without Instances in a scene', scene, [{ at: 1, advance: snapshot(1), by: 1, as: 'late' }]],

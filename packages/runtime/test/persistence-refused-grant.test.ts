@@ -10,18 +10,18 @@ const code = (fn: () => unknown): string | undefined => { try { fn(); } catch (e
 const copy = <T>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
 
 const effects = (priceInstant = true) => [
-  { Name: 'Price', DurationPolicy: priceInstant ? 'Instant' : 'HasDuration', ...(!priceInstant && { Duration: { Type: 'ScalableFloat', Value: 1 } }), Modifiers: [{ Attribute: 'Mana', Operation: 'Add', Magnitude: { Type: 'ScalableFloat', Value: -1 } }] },
-  { Name: 'Slow', DurationPolicy: 'HasDuration', Duration: { Type: 'ScalableFloat', Value: 1 }, Modifiers: [] },
-  { Name: 'NoTag', DurationPolicy: 'HasDuration', Duration: { Type: 'ScalableFloat', Value: 1 }, Modifiers: [], GrantedTags: ['State.Busy'] },
+  { name: 'Price', durationPolicy: priceInstant ? 'Instant' : 'HasDuration', ...(!priceInstant && { duration: { type: 'ScalableFloat', value: 1 } }), modifiers: [{ attribute: 'Mana', operation: 'Add', magnitude: { type: 'ScalableFloat', value: -1 } }] },
+  { name: 'Slow', durationPolicy: 'HasDuration', duration: { type: 'ScalableFloat', value: 1 }, modifiers: [] },
+  { name: 'NoTag', durationPolicy: 'HasDuration', duration: { type: 'ScalableFloat', value: 1 }, modifiers: [], grantedTags: ['State.Busy'] },
 ];
 const abilities = [
-  { Name: 'Good', Cost: 'Price', Tasks: [] },
-  { Name: 'BadCost', Cost: 'Slow', Tasks: [] },
-  { Name: 'BadCool', Cooldown: 'NoTag', Tasks: [] },
-  { Name: 'Broken', Tasks: [{ Type: 'Teleport' }] },
+  { name: 'Good', cost: 'Price', tasks: [] },
+  { name: 'BadCost', cost: 'Slow', tasks: [] },
+  { name: 'BadCool', cooldown: 'NoTag', tasks: [] },
+  { name: 'Broken', tasks: [{ type: 'Teleport' }] },
 ];
 const make = (priceInstant = true) => new GameplayController({
-  group: new ControllerGroup(), effects: effects(priceInstant), abilities, attributes: [{ Name: 'Mana', BaseValue: 10 }],
+  group: new ControllerGroup(), effects: effects(priceInstant), abilities, attributes: [{ name: 'Mana', baseValue: 10 }],
 });
 const sets = [{ name: 'S', attributes: ['Mana'] }];
 const opts = { ownerActorId: 'me', attributeSets: sets };
@@ -33,7 +33,7 @@ const saved = (): GCSnapshot => {
 };
 const naming = (ability: string): GCSnapshot => {
   const s = saved();
-  s.GrantedAbilities[0]!.AbilityClass = ability;
+  s.grantedAbilities[0]!.abilityClass = ability;
   return s;
 };
 
@@ -61,8 +61,8 @@ describe('a GrantedAbilities entry the runtime refuses to grant (§14.4.1)', () 
 
   test('an unknown name and a refused grant: unknown-reference first', () => {
     const s = naming('BadCost');
-    s.GrantedAbilities.push({ AbilityClass: 'Nope', Level: 1, Handle: '7' });
-    s.LastGrantHandle = '7';
+    s.grantedAbilities.push({ abilityClass: 'Nope', level: 1, handle: '7' });
+    s.lastGrantHandle = '7';
     expect(code(() => restoreController(make(), s, opts))).toBe('unknown-reference');
   });
 
@@ -88,15 +88,15 @@ describe('a SourceAbility is only a name the instance carries (§14.3.2, §14.4.
     const gc = make();
     gc.applyEffect('Slow', { sourceAbility: 'Good' });
     const s = copy(captureController(gc, opts)) as GCSnapshot;
-    expect(s.ActiveEffects[0]!.SourceAbility).toBe('Good');
-    s.ActiveEffects[0]!.SourceAbility = ability;
+    expect(s.activeEffects[0]!.sourceAbility).toBe('Good');
+    s.activeEffects[0]!.sourceAbility = ability;
     return s;
   };
 
   test.each(['BadCost', 'Broken'])('an ability the data defines and the runtime refuses to grant (%s): the record loads and keeps the name', (ability) => {
     const gc = make();
     expect(code(() => restoreController(gc, carrying(ability), opts))).toBe('accepted');
-    expect(captureController(gc, opts).ActiveEffects[0]!.SourceAbility).toBe(ability);
+    expect(captureController(gc, opts).activeEffects[0]!.sourceAbility).toBe(ability);
     expect(gc.grantedAbilities()).toEqual([]);
   });
 

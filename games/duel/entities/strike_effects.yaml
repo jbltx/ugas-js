@@ -1,30 +1,30 @@
 # Strike's cost, cooldown and damage.
 
-$schema: https://ugas.jbltx.com/v1.0.0-draft.31/schemas/gameplay_effect.json
-Name: StrikeManaCost
-DurationPolicy: Instant
-Modifiers:
-  - Attribute: Mana
-    Operation: Add
-    Magnitude:
-      Type: ScalableFloat
-      Value: -20.0
+$schema: https://ugas.jbltx.com/v1.0.0-draft.32/schemas/gameplay_effect.json
+name: StrikeManaCost
+durationPolicy: Instant
+modifiers:
+  - attribute: Mana
+    operation: Add
+    magnitude:
+      type: ScalableFloat
+      value: -20.0
 ---
-$schema: https://ugas.jbltx.com/v1.0.0-draft.31/schemas/gameplay_effect.json
-Name: StrikeCooldown
-DurationPolicy: HasDuration
-Duration:
-  Type: ScalableFloat
-  Value: 1.0
-GrantedTags:
+$schema: https://ugas.jbltx.com/v1.0.0-draft.32/schemas/gameplay_effect.json
+name: StrikeCooldown
+durationPolicy: HasDuration
+duration:
+  type: ScalableFloat
+  value: 1.0
+grantedTags:
   - Cooldown.Strike
 ---
-$schema: https://ugas.jbltx.com/v1.0.0-draft.31/schemas/gameplay_effect.json
-Name: StrikeDamage
-DurationPolicy: Instant
-Modifiers:
-  - Attribute: Health
-    Operation: Add
-    Magnitude:
-      Type: ScalableFloat
-      Value: -15.0
+$schema: https://ugas.jbltx.com/v1.0.0-draft.32/schemas/gameplay_effect.json
+name: StrikeDamage
+durationPolicy: Instant
+modifiers:
+  - attribute: Health
+    operation: Add
+    magnitude:
+      type: ScalableFloat
+      value: -15.0

@@ -3,12 +3,12 @@ import { describe, expect, test } from 'vitest';
 import { GameplayController } from '../../src/index.ts';
 
 const ward = (extra: Record<string, unknown>) => ({
-  Name: 'Ward', DurationPolicy: 'Infinite', ExecutionPolicy: 'RunInMerge',
-  Modifiers: [{ Attribute: 'Armor', Operation: 'Add', Magnitude: { Type: 'AttributeBased', BackingAttribute: 'Power', ...extra } }],
+  name: 'Ward', durationPolicy: 'Infinite', executionPolicy: 'RunInMerge',
+  modifiers: [{ attribute: 'Armor', operation: 'Add', magnitude: { type: 'AttributeBased', backingAttribute: 'Power', ...extra } }],
 });
-const empower = { Name: 'Empower', DurationPolicy: 'Instant', Modifiers: [{ Attribute: 'Power', Operation: 'Add', Magnitude: 20 }] };
-const effects = [ward({ Snapshot: true }), { ...ward({}), Name: 'LiveWard' }, empower];
-const gc = (power: number) => new GameplayController({ attributes: [{ Name: 'Power', BaseValue: power }, { Name: 'Armor', BaseValue: 0 }], effects });
+const empower = { name: 'Empower', durationPolicy: 'Instant', modifiers: [{ attribute: 'Power', operation: 'Add', magnitude: 20 }] };
+const effects = [ward({ snapshot: true }), { ...ward({}), name: 'LiveWard' }, empower];
+const gc = (power: number) => new GameplayController({ attributes: [{ name: 'Power', baseValue: power }, { name: 'Armor', baseValue: 0 }], effects });
 
 describe('RunInMerge re-application', () => {
   test('a Snapshot magnitude is captured again from the latest application', () => {

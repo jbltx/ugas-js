@@ -8,108 +8,108 @@ import { afterAll, describe, expect, test } from 'vitest';
 import type { ExecutionCalculation, GradeResult } from '../src/index.ts';
 import { gradeScenarioDir } from '../src/node/index.ts';
 
-const v = 'https://ugas.jbltx.com/v1.0.0-draft.31/schemas';
-const effect = (name: string, calc: string, extra = 'DurationPolicy: Instant') => `$schema: ${v}/gameplay_effect.json
-Name: ${name}
+const v = 'https://ugas.jbltx.com/v1.0.0-draft.32/schemas';
+const effect = (name: string, calc: string, extra = 'durationPolicy: Instant') => `$schema: ${v}/gameplay_effect.json
+name: ${name}
 ${extra}
-Executions:
-  - CalculatorClass: ${calc}
+executions:
+  - calculatorClass: ${calc}
 `;
 const files: Record<string, string> = {
   'vitals.yaml': `$schema: ${v}/attribute_set.json
-Name: Vitals
-Attributes:
-  - Name: Health
-    DefaultBaseValue: 100.0
-  - Name: Shield
-    DefaultBaseValue: 30.0
+name: Vitals
+attributes:
+  - name: Health
+    defaultBaseValue: 100.0
+  - name: Shield
+    defaultBaseValue: 30.0
 `,
   'hero.yaml': `$schema: ${v}/gameplay_controller.json
-Name: Hero
-OwnerActor:
-  ActorType: Player
-AttributeSets:
-  - Name: Vitals
+name: Hero
+ownerActor:
+  actorType: Player
+attributeSets:
+  - name: Vitals
 `,
   'starter.yaml': `$schema: ${v}/gameplay_controller.json
-Name: Starter
-OwnerActor:
-  ActorType: Player
-AttributeSets:
-  - Name: Vitals
-StartupEffects:
-  - EffectClass: GE_StartHit
+name: Starter
+ownerActor:
+  actorType: Player
+attributeSets:
+  - name: Vitals
+startupEffects:
+  - effectClass: GE_StartHit
 `,
   'caster.yaml': `$schema: ${v}/gameplay_controller.json
-Name: Caster
-OwnerActor:
-  ActorType: Player
-AttributeSets:
-  - Name: Vitals
-GrantedAbilities:
-  - AbilityClass: GA_Cast
-    Level: 1
+name: Caster
+ownerActor:
+  actorType: Player
+attributeSets:
+  - name: Vitals
+abilities:
+  - abilityClass: GA_Cast
+    level: 1
 `,
   'cast.yaml': `$schema: ${v}/gameplay_ability.json
-Name: GA_Cast
-Tasks:
-  - Type: ApplyEffectToOwner
-    Params:
-      EffectClass: GE_Hit
+name: GA_Cast
+tasks:
+  - type: ApplyEffectToOwner
+    params:
+      effectClass: GE_Hit
 `,
   'tags.yaml': `$schema: ${v}/gameplay_tag.json
-Tags:
-  - Tag: Cooldown.Pay
+tags:
+  - tag: Cooldown.Pay
 `,
   'pay.yaml': `$schema: ${v}/gameplay_ability.json
-Name: GA_Pay
-Cost: GE_PayCost
-Tasks: []
+name: GA_Pay
+cost: GE_PayCost
+tasks: []
 `,
   'wait.yaml': `$schema: ${v}/gameplay_ability.json
-Name: GA_Wait
-Cooldown: GE_PayCooldown
-Tasks: []
+name: GA_Wait
+cooldown: GE_PayCooldown
+tasks: []
 `,
   'payer.yaml': `$schema: ${v}/gameplay_controller.json
-Name: Payer
-OwnerActor:
-  ActorType: Player
-AttributeSets:
-  - Name: Vitals
-GrantedAbilities:
-  - AbilityClass: GA_Pay
-    Level: 1
-  - AbilityClass: GA_Wait
-    Level: 1
+name: Payer
+ownerActor:
+  actorType: Player
+attributeSets:
+  - name: Vitals
+abilities:
+  - abilityClass: GA_Pay
+    level: 1
+  - abilityClass: GA_Wait
+    level: 1
 `,
   'pay-cost.yaml': effect('GE_PayCost', 'Damage'),
-  'pay-cooldown.yaml': effect('GE_PayCooldown', 'Cool', 'DurationPolicy: HasDuration\nDuration:\n  Type: ScalableFloat\n  Value: 1.0\nGrantedTags:\n  - Cooldown.Pay'),
+  'pay-cooldown.yaml': effect('GE_PayCooldown', 'Cool', 'durationPolicy: HasDuration\nduration:\n  type: ScalableFloat\n  value: 1.0\ngrantedTags:\n  - Cooldown.Pay'),
   'grant.yaml': `$schema: ${v}/gameplay_effect.json
-Name: GE_GrantCast
-DurationPolicy: Infinite
-GrantedAbilities:
-  - AbilityClass: GA_Cast
-    Level: 1
+name: GE_GrantCast
+durationPolicy: Infinite
+grantedAbilities:
+  - abilityClass: GA_Cast
+    level: 1
 `,
   'hit.yaml': effect('GE_Hit', 'Damage'),
   'start-hit.yaml': effect('GE_StartHit', 'Damage'),
   'roll.yaml': effect('GE_Roll', 'Rand'),
   'shielded.yaml': effect('GE_ShieldedHit', 'ShieldAbsorb'),
-  'bleed.yaml': effect('GE_Bleed', 'Damage', 'DurationPolicy: Infinite\nPeriod:\n  Period: 1.0\n  ExecuteOnApplication: false'),
-  'region-hit.yaml': effect('GE_RegionHit', 'Damage', 'DurationPolicy: Infinite\nPeriod:\n  Period: 1.0\n  ExecuteOnApplication: true'),
+  'bleed.yaml': effect('GE_Bleed', 'Damage', 'durationPolicy: Infinite\nperiod:\n  period: 1.0\n  executeOnApplication: false'),
+  'region-hit.yaml': effect('GE_RegionHit', 'Damage', 'durationPolicy: Infinite\nperiod:\n  period: 1.0\n  executeOnApplication: true'),
   'arena.yaml': `$schema: ${v}/scene.json
-Name: Arena
-Placements:
-  - Controller: Hero
-    InstanceId: h
-    Position: [0, 0, 0]
-Regions:
-  - Name: Fire
-    Shape: Sphere
-    Origin: [0, 0, 0]
-    Radius: 5
-    AppliedEffects:
+name: Arena
+placements:
+  - controller: Hero
+    instanceId: h
+    position: [0, 0, 0]
+regions:
+  - name: Fire
+    shape: Sphere
+    origin: [0, 0, 0]
+    radius: 5
+    appliedEffects:
       - GE_RegionHit
 `,
 };
@@ -120,10 +120,10 @@ mkdirSync(join(tmp, 'entities'));
 for (const [name, text] of Object.entries(files)) writeFileSync(join(tmp, 'entities', name), text);
 
 /** 10 damage to Health, reading nothing. */
-const Damage: ExecutionCalculation = { execute: () => [{ Attribute: 'Health', Operation: 'Add', Magnitude: -10 }] };
+const Damage: ExecutionCalculation = { execute: () => [{ attribute: 'Health', operation: 'Add', magnitude: -10 }] };
 /** 1 to 19 damage, drawn from the effect stream. */
 const Rand: ExecutionCalculation = {
-  execute: (_s, _t, context) => [{ Attribute: 'Health', Operation: 'Add', Magnitude: -context.rng.nextInt(1, 20) }],
+  execute: (_s, _t, context) => [{ attribute: 'Health', operation: 'Add', magnitude: -context.rng.nextInt(1, 20) }],
 };
 /** The docs' example (docs/grading.md, "Calculations"): 40 damage, the target's Shield absorbs it first. */
 const ShieldAbsorb: ExecutionCalculation = {
@@ -132,8 +132,8 @@ const ShieldAbsorb: ExecutionCalculation = {
     const damage = 40;
     const absorbed = Math.min(target.get('Shield'), damage);
     return [
-      { Attribute: 'Shield', Operation: 'Add', Magnitude: -absorbed },
-      { Attribute: 'Health', Operation: 'Add', Magnitude: -(damage - absorbed) },
+      { attribute: 'Shield', operation: 'Add', magnitude: -absorbed },
+      { attribute: 'Health', operation: 'Add', magnitude: -(damage - absorbed) },
     ];
   },
 };
@@ -251,8 +251,8 @@ describe('grading with calculations', () => {
   test('an inline Roll keeps working; a calculation of the same name is scenario-invalid', () => {
     const d01 = JSON.parse(readFileSync(fileURLToPath(fileUrl('conformance/core/D01-an-instance-draws-from-its-own-stream.json')), 'utf8'));
     expect(grade(d01, { Damage }).pass).toBe(true);
-    const roll = (d01.world.effects as Entry[]).flatMap((e) => (e.Executions as { Roll: Entry }[] | undefined) ?? [])[0]!.Roll;
-    const name = `Roll ${JSON.stringify([roll.Attribute, roll.Min, roll.Max, roll.Scale])}`;
+    const roll = (d01.world.effects as Entry[]).flatMap((e) => (e.executions as { roll: Entry }[] | undefined) ?? [])[0]!.roll;
+    const name = `Roll ${JSON.stringify([roll.attribute, roll.min, roll.max, roll.scale])}`;
     const r = grade(d01, { [name]: Damage });
     expect(r.status).toBe('error');
     expect(r.error).toMatchObject({ stage: 'scenario', code: 'scenario-invalid' });

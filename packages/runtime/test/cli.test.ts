@@ -17,7 +17,7 @@ afterAll(() => rmSync(tmp, { recursive: true, force: true }));
 
 test('validate arena is ok', () => {
   const r = run(['validate', arena]);
-  expect(r.out).toEqual({ ok: true, issues: [] });
+  expect(r.out).toEqual({ ok: true, issues: [], notes: [] });
   expect(r.code).toBe(0);
 });
 
@@ -26,12 +26,26 @@ test('validate reports a broken reference with its path', () => {
   cpSync(arena, dir, { recursive: true });
   const file = join(dir, 'entities/arena_scene.yaml');
   const text = readFileSync(file, 'utf8');
-  const m = /Controller:\s*(\S+)/.exec(text)!;
-  writeFileSync(file, text.replace(m[0], `Controller: NoSuchController`));
+  const m = /controller:\s*(\S+)/.exec(text)!;
+  writeFileSync(file, text.replace(m[0], `controller: NoSuchController`));
   const r = run(['validate', dir]);
   expect(r.code).toBe(1);
   expect(r.out.ok).toBe(false);
   expect(r.out.issues.some((i: { path: string }) => i.path.includes('arena_scene.yaml'))).toBe(true);
+});
+
+test('validate prints a note for a kind whose $schema names another type and stays ok', () => {
+  const dir = join(tmp, 'noted');
+  cpSync(arena, dir, { recursive: true });
+  const file = join(dir, 'entities/damage_effect.yaml');
+  const text = readFileSync(file, 'utf8');
+  writeFileSync(file, text.replace(/^\$schema: .*$/m, '$schema: https://ugas.jbltx.com/1.0.0/schemas/gameplay_ability.json\nkind: GameplayEffect'));
+  const r = run(['validate', dir]);
+  expect(r.out.ok).toBe(true);
+  expect(r.out.issues).toEqual([]);
+  expect(r.out.notes).toHaveLength(1);
+  expect(r.out.notes[0].path).toContain('damage_effect.yaml');
+  expect(r.code).toBe(0);
 });
 
 test('play with a script file and with stdin give the same output', () => {
@@ -63,13 +77,13 @@ test('play --save writes the end state; play --load starts from it, and a refuse
   const first = run(['play', arena, '-', '--save', file], JSON.stringify({ steps: [{ set: { 'Key.S': 1 } }, { advance: 1.6 }, { set: { 'Key.S': 0 } }] }));
   expect(first.code).toBe(0);
   const saved = JSON.parse(readFileSync(file, 'utf8'));
-  expect(saved).toMatchObject({ Version: 1, Scene: 'Arena' });
+  expect(saved).toMatchObject({ version: 1, scene: 'Arena' });
   const resumed = run(['play', arena, '-', '--load', file], JSON.stringify({ steps: [{ advance: 3 }, { observe: 'inside' }] }));
   const whole = run(['play', arena, lava]);
   expect(resumed.code).toBe(0);
   expect(resumed.out.observations.inside.instances[0].attributes).toEqual(whole.out.observations.inside.instances[0].attributes);
 
-  writeFileSync(file, JSON.stringify({ ...saved, Version: 99 }));
+  writeFileSync(file, JSON.stringify({ ...saved, version: 99 }));
   const bad = run(['play', arena, '--load', file]);
   expect(bad.code).toBe(1);
   expect(bad.out).toMatchObject({ ok: false, code: 'unsupported-version' });

@@ -4,23 +4,23 @@ import { errorCode } from '../../src/errors.ts';
 import { normalizeAbility } from '../../src/gc/abilities.ts';
 import { ControllerGroup, GameplayController } from '../../src/gc/controller.ts';
 
-const ab = (backing: string) => ({ Type: 'AttributeBased', BackingAttribute: backing });
+const ab = (backing: string) => ({ type: 'AttributeBased', backingAttribute: backing });
 const effects = [
-  { Name: 'Buff', DurationPolicy: 'Infinite', GrantedTags: ['State.Buffed'], GameplayCues: ['GameplayCue.Buff'] },
-  { Name: 'Mark', DurationPolicy: 'Infinite', GrantedTags: ['State.Marked'] },
-  { Name: 'Kit', DurationPolicy: 'Infinite', GrantedAbilities: [{ AbilityClass: 'Bandage' }] },
-  { Name: 'Line', DurationPolicy: 'Infinite', ExecutionPolicy: 'RunInSequence' },
-  { Name: 'Hit', DurationPolicy: 'Instant', Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -5 }] },
-  { Name: 'Boost', DurationPolicy: 'Infinite', Modifiers: [{ Attribute: 'Power', Operation: 'Add', Magnitude: 10 }] },
-  { Name: 'Aura', DurationPolicy: 'Infinite', Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: ab('Power') }] },
+  { name: 'Buff', durationPolicy: 'Infinite', grantedTags: ['State.Buffed'], gameplayCues: ['GameplayCue.Buff'] },
+  { name: 'Mark', durationPolicy: 'Infinite', grantedTags: ['State.Marked'] },
+  { name: 'Kit', durationPolicy: 'Infinite', grantedAbilities: [{ abilityClass: 'Bandage' }] },
+  { name: 'Line', durationPolicy: 'Infinite', executionPolicy: 'RunInSequence' },
+  { name: 'Hit', durationPolicy: 'Instant', modifiers: [{ attribute: 'Health', operation: 'Add', magnitude: -5 }] },
+  { name: 'Boost', durationPolicy: 'Infinite', modifiers: [{ attribute: 'Power', operation: 'Add', magnitude: 10 }] },
+  { name: 'Aura', durationPolicy: 'Infinite', modifiers: [{ attribute: 'Health', operation: 'Add', magnitude: ab('Power') }] },
 ];
-const wait = { Type: 'WaitDelay', Params: { Duration: 1 } };
+const wait = { type: 'WaitDelay', params: { duration: 1 } };
 const abilities = [
   // A RemoveEffectFromOwner after the wait is a cleanup task: it still runs on cancel (§8.6).
-  { Name: 'P', Tasks: [{ Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Buff' } }, wait, { Type: 'RemoveEffectFromOwner', Params: { EffectClass: 'Buff' } }] },
-  { Name: 'Q', Instancing: 'Multiple', Tags: { ActivationOwnedTags: ['State.Casting'] }, Tasks: [{ Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Mark' } }, wait, { Type: 'RemoveEffectFromOwner', Params: { EffectClass: 'Mark' } }] },
-  { Name: 'Bandage' },
-  { Name: 'Strike', Tasks: [wait, { Type: 'ApplyEffectToTarget', Params: { EffectClass: 'Hit' } }, { Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Mark' } }] },
+  { name: 'P', tasks: [{ type: 'ApplyEffectToOwner', params: { effectClass: 'Buff' } }, wait, { type: 'RemoveEffectFromOwner', params: { effectClass: 'Buff' } }] },
+  { name: 'Q', instancing: 'Multiple', activationOwnedTags: ['State.Casting'], tasks: [{ type: 'ApplyEffectToOwner', params: { effectClass: 'Mark' } }, wait, { type: 'RemoveEffectFromOwner', params: { effectClass: 'Mark' } }] },
+  { name: 'Bandage' },
+  { name: 'Strike', tasks: [wait, { type: 'ApplyEffectToTarget', params: { effectClass: 'Hit' } }, { type: 'ApplyEffectToOwner', params: { effectClass: 'Mark' } }] },
 ];
 
 function setup() {
@@ -33,7 +33,7 @@ function setup() {
     ability: (gc, e) => log.push(`${gc === a ? 'a' : 'b'} ${e.event} ${e.ability}`),
   };
   const make = () => new GameplayController({
-    attributes: [{ Name: 'Health', BaseValue: 50 }, { Name: 'Power', BaseValue: 30 }],
+    attributes: [{ name: 'Health', baseValue: 50 }, { name: 'Power', baseValue: 30 }],
     effects, abilities, ownedTags: ['State.Alive'], group,
   });
   a = make();
@@ -155,14 +155,14 @@ describe('§4.3 Destruction Cleanup', () => {
 
   test('point 4: one cut, after the attempts are cancelled and before its own effects go (mage, ally, Channel)', () => {
     const fx = [
-      { Name: 'Boost', DurationPolicy: 'Infinite', Modifiers: [{ Attribute: 'Power', Operation: 'Add', Magnitude: 10 }] },
-      { Name: 'Focus', DurationPolicy: 'Infinite', Modifiers: [{ Attribute: 'Power', Operation: 'Add', Magnitude: 5 }] },
-      { Name: 'Aura', DurationPolicy: 'Infinite', Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: ab('Power') }] },
+      { name: 'Boost', durationPolicy: 'Infinite', modifiers: [{ attribute: 'Power', operation: 'Add', magnitude: 10 }] },
+      { name: 'Focus', durationPolicy: 'Infinite', modifiers: [{ attribute: 'Power', operation: 'Add', magnitude: 5 }] },
+      { name: 'Aura', durationPolicy: 'Infinite', modifiers: [{ attribute: 'Health', operation: 'Add', magnitude: ab('Power') }] },
     ];
-    const channel = { Name: 'Channel', Tasks: [{ Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Focus' } }, { Type: 'WaitDelay', Params: { Duration: 10 } }, { Type: 'RemoveEffectFromOwner', Params: { EffectClass: 'Focus' } }] };
+    const channel = { name: 'Channel', tasks: [{ type: 'ApplyEffectToOwner', params: { effectClass: 'Focus' } }, { type: 'WaitDelay', params: { duration: 10 } }, { type: 'RemoveEffectFromOwner', params: { effectClass: 'Focus' } }] };
     const group = new ControllerGroup();
-    const mage = new GameplayController({ attributes: [{ Name: 'Power', BaseValue: 30 }], effects: fx, abilities: [channel], group });
-    const ally = new GameplayController({ attributes: [{ Name: 'Health', BaseValue: 50 }, { Name: 'Power', BaseValue: 0 }], effects: fx, group });
+    const mage = new GameplayController({ attributes: [{ name: 'Power', baseValue: 30 }], effects: fx, abilities: [channel], group });
+    const ally = new GameplayController({ attributes: [{ name: 'Health', baseValue: 50 }, { name: 'Power', baseValue: 0 }], effects: fx, group });
     mage.applyEffect('Boost');
     ally.applyEffect('Aura', { source: mage });
     group.advance(1);
@@ -175,10 +175,10 @@ describe('§4.3 Destruction Cleanup', () => {
   });
 
   test('point 2: the waiting RunInSequence instances go first, so none starts (destroy)', () => {
-    const bleed = { Name: 'Bleed', DurationPolicy: 'HasDuration', Duration: 10, ExecutionPolicy: 'RunInSequence', Period: { Period: 1, ExecuteOnApplication: true }, Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -5 }] };
+    const bleed = { name: 'Bleed', durationPolicy: 'HasDuration', duration: 10, executionPolicy: 'RunInSequence', period: { period: 1, executeOnApplication: true }, modifiers: [{ attribute: 'Health', operation: 'Add', magnitude: -5 }] };
     const group = new ControllerGroup();
     const events: string[] = [];
-    const gc = new GameplayController({ attributes: [{ Name: 'Health', BaseValue: 100 }], effects: [bleed], group });
+    const gc = new GameplayController({ attributes: [{ name: 'Health', baseValue: 100 }], effects: [bleed], group });
     group.observer = { created: () => {}, effect: (_, e) => events.push(`${e.event}@${e.at}`), ability: () => {} };
     gc.applyEffect('Bleed');
     gc.applyEffect('Bleed');
@@ -206,11 +206,11 @@ describe('§4.3 Destruction Cleanup', () => {
   });
 
   test('point 2: removal by name of a RunInSequence queue starts no successor (RemoveEffectFromOwner)', () => {
-    const bleed = { Name: 'Bleed', DurationPolicy: 'HasDuration', Duration: 10, ExecutionPolicy: 'RunInSequence', Period: { Period: 1, ExecuteOnApplication: true }, Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -5 }] };
-    const purge = { Name: 'Purge', Tasks: [{ Type: 'RemoveEffectFromOwner', Params: { EffectClass: 'Bleed' } }] };
+    const bleed = { name: 'Bleed', durationPolicy: 'HasDuration', duration: 10, executionPolicy: 'RunInSequence', period: { period: 1, executeOnApplication: true }, modifiers: [{ attribute: 'Health', operation: 'Add', magnitude: -5 }] };
+    const purge = { name: 'Purge', tasks: [{ type: 'RemoveEffectFromOwner', params: { effectClass: 'Bleed' } }] };
     const group = new ControllerGroup();
     const events: string[] = [];
-    const gc = new GameplayController({ attributes: [{ Name: 'Health', BaseValue: 100 }], effects: [bleed], abilities: [purge], group });
+    const gc = new GameplayController({ attributes: [{ name: 'Health', baseValue: 100 }], effects: [bleed], abilities: [purge], group });
     group.observer = { created: () => {}, effect: (_, e) => { if (e.effect === 'Bleed') events.push(e.event); }, ability: () => {} };
     for (let i = 0; i < 3; i++) gc.applyEffect('Bleed');
     group.advanceUntil(0.5);
@@ -235,11 +235,11 @@ describe('§4.3 Destruction Cleanup', () => {
 
 describe('§4.3: a destruction requested inside an operation', () => {
   const fx = [
-    { Name: 'Lethal', DurationPolicy: 'Instant', Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -100 }] },
-    { Name: 'Tap', DurationPolicy: 'Instant', Modifiers: [{ Attribute: 'Hits', Operation: 'Add', Magnitude: 1 }] },
+    { name: 'Lethal', durationPolicy: 'Instant', modifiers: [{ attribute: 'Health', operation: 'Add', magnitude: -100 }] },
+    { name: 'Tap', durationPolicy: 'Instant', modifiers: [{ attribute: 'Hits', operation: 'Add', magnitude: 1 }] },
   ];
-  const blow = { Name: 'Blow', Tasks: [{ Type: 'ApplyEffectToTarget', Params: { EffectClass: 'Lethal' } }, { Type: 'ApplyEffectToTarget', Params: { EffectClass: 'Tap' } }] };
-  const make = (group: ControllerGroup) => new GameplayController({ attributes: [{ Name: 'Health', BaseValue: 50 }, { Name: 'Hits', BaseValue: 0 }], effects: fx, abilities: [blow], group });
+  const blow = { name: 'Blow', tasks: [{ type: 'ApplyEffectToTarget', params: { effectClass: 'Lethal' } }, { type: 'ApplyEffectToTarget', params: { effectClass: 'Tap' } }] };
+  const make = (group: ControllerGroup) => new GameplayController({ attributes: [{ name: 'Health', baseValue: 50 }, { name: 'Hits', baseValue: 0 }], effects: fx, abilities: [blow], group });
 
   test('from an event handler: carried out when the outermost operation completes; until then the GC is unchanged', () => {
     const group = new ControllerGroup();
@@ -267,8 +267,8 @@ describe('§4.3: a destruction requested inside an operation', () => {
   test('from a task of its own ability: the sequence runs to its next wait first', () => {
     const group = new ControllerGroup();
     const a = new GameplayController({
-      attributes: [{ Name: 'Health', BaseValue: 50 }, { Name: 'Hits', BaseValue: 0 }], effects: fx, group,
-      abilities: [{ Name: 'Last', Tasks: [{ Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Lethal' } }, { Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Tap' } }, { Type: 'WaitDelay', Params: { Duration: 1 } }, { Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Tap' } }] }],
+      attributes: [{ name: 'Health', baseValue: 50 }, { name: 'Hits', baseValue: 0 }], effects: fx, group,
+      abilities: [{ name: 'Last', tasks: [{ type: 'ApplyEffectToOwner', params: { effectClass: 'Lethal' } }, { type: 'ApplyEffectToOwner', params: { effectClass: 'Tap' } }, { type: 'WaitDelay', params: { duration: 1 } }, { type: 'ApplyEffectToOwner', params: { effectClass: 'Tap' } }] }],
     });
     group.observer = { created: () => {}, effect: (_, e) => { if (e.effect === 'Lethal') a.destroy(); }, ability: () => {} };
     a.tryActivateAbility(a.grantAbility('Last')!);
@@ -280,11 +280,11 @@ describe('§4.3: a destruction requested inside an operation', () => {
     const group = new ControllerGroup();
     const a = make(group);
     const b = make(group);
-    const delayed = { Name: 'Late', Tasks: [{ Type: 'WaitDelay', Params: { Duration: 1 } }, { Type: 'ApplyEffectToTarget', Params: { EffectClass: 'Lethal' } }] };
+    const delayed = { name: 'Late', tasks: [{ type: 'WaitDelay', params: { duration: 1 } }, { type: 'ApplyEffectToTarget', params: { effectClass: 'Lethal' } }] };
     const late = b.grantAbility(normalizeAbility(delayed))!;
     group.observer = { created: () => {}, effect: (gc, e) => { if (gc === a && e.effect === 'Lethal') a.destroy(); }, ability: () => {} };
     b.tryActivateAbility(late, a); // its wait began first
-    b.tryActivateAbility(b.grantAbility(normalizeAbility({ ...delayed, Name: 'Late3', Tasks: [{ Type: 'WaitDelay', Params: { Duration: 1 } }, { Type: 'ApplyEffectToTarget', Params: { EffectClass: 'Tap' } }] }))!, a);
+    b.tryActivateAbility(b.grantAbility(normalizeAbility({ ...delayed, name: 'Late3', tasks: [{ type: 'WaitDelay', params: { duration: 1 } }, { type: 'ApplyEffectToTarget', params: { effectClass: 'Tap' } }] }))!, a);
     group.advance(1);
     // b's second wait, due at the same instant, came after the destruction: its target no longer exists.
     expect(a.destroyed).toBe(true);
@@ -295,7 +295,7 @@ describe('§4.3: a destruction requested inside an operation', () => {
 describe('§13.8.3: a checkpoint names another controller by its number, not its position', () => {
   test('a checkpoint taken before a destruction, restored after it: references to the destroyed GC are to one that no longer exists', () => {
     const { group, a, b } = setup();
-    const c = new GameplayController({ attributes: [{ Name: 'Health', BaseValue: 50 }, { Name: 'Power', BaseValue: 7 }], effects, abilities, group });
+    const c = new GameplayController({ attributes: [{ name: 'Health', baseValue: 50 }, { name: 'Power', baseValue: 7 }], effects, abilities, group });
     // c holds an effect b instigated, with a live read of b, and an attempt that targets b.
     b.applyEffect('Boost');
     c.applyEffect('Aura', { source: b });
@@ -348,7 +348,7 @@ describe('§10 rule 1: a supplied target that no longer exists', () => {
 
   test('a target in another group that is destroyed is not selected either', () => {
     const { a } = setup();
-    const lone = new GameplayController({ attributes: [{ Name: 'Health', BaseValue: 50 }], effects });
+    const lone = new GameplayController({ attributes: [{ name: 'Health', baseValue: 50 }], effects });
     const h = a.grantAbility(normalizeAbility(abilities[3]))!;
     a.tryActivateAbility(h, lone);
     lone.destroy();
@@ -360,15 +360,15 @@ describe('§10 rule 1: a supplied target that no longer exists', () => {
   test('point 6: activating with a target that no longer exists is an ordinary activation', () => {
     const group = new ControllerGroup();
     const fx = [
-      { Name: 'Hit', DurationPolicy: 'Instant', Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -5 }] },
-      { Name: 'Mark', DurationPolicy: 'Infinite', GrantedTags: ['State.Marked'] },
-      { Name: 'Pay', DurationPolicy: 'Instant', Modifiers: [{ Attribute: 'Mana', Operation: 'Add', Magnitude: -10 }] },
+      { name: 'Hit', durationPolicy: 'Instant', modifiers: [{ attribute: 'Health', operation: 'Add', magnitude: -5 }] },
+      { name: 'Mark', durationPolicy: 'Infinite', grantedTags: ['State.Marked'] },
+      { name: 'Pay', durationPolicy: 'Instant', modifiers: [{ attribute: 'Mana', operation: 'Add', magnitude: -10 }] },
     ];
     const abl = [
-      { Name: 'Strike', Tasks: [{ Type: 'ApplyEffectToTarget', Params: { EffectClass: 'Hit' } }, { Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Mark' } }] },
-      { Name: 'Bolt', MaxRange: 10, Cost: 'Pay', Tasks: [{ Type: 'ApplyEffectToTarget', Params: { EffectClass: 'Hit' } }] },
+      { name: 'Strike', tasks: [{ type: 'ApplyEffectToTarget', params: { effectClass: 'Hit' } }, { type: 'ApplyEffectToOwner', params: { effectClass: 'Mark' } }] },
+      { name: 'Bolt', maxRange: 10, cost: 'Pay', tasks: [{ type: 'ApplyEffectToTarget', params: { effectClass: 'Hit' } }] },
     ];
-    const attrs = [{ Name: 'Health', BaseValue: 50 }, { Name: 'Mana', BaseValue: 100 }];
+    const attrs = [{ name: 'Health', baseValue: 50 }, { name: 'Mana', baseValue: 100 }];
     const hero = new GameplayController({ attributes: attrs, effects: fx, abilities: abl, group, anchor: [0, 0, 0] });
     const goblin = new GameplayController({ attributes: attrs, effects: fx, abilities: abl, group, anchor: [1, 0, 0] });
     goblin.destroy();
@@ -381,15 +381,15 @@ describe('§10 rule 1: a supplied target that no longer exists', () => {
 
   test('§9.3 rule 4: a target on another clock is treated as one that no longer exists', () => {
     const fx = [
-      { Name: 'Hit', DurationPolicy: 'Instant', Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -5 }] },
-      { Name: 'Mark', DurationPolicy: 'Infinite', GrantedTags: ['State.Marked'] },
-      { Name: 'Pay', DurationPolicy: 'Instant', Modifiers: [{ Attribute: 'Mana', Operation: 'Add', Magnitude: -10 }] },
+      { name: 'Hit', durationPolicy: 'Instant', modifiers: [{ attribute: 'Health', operation: 'Add', magnitude: -5 }] },
+      { name: 'Mark', durationPolicy: 'Infinite', grantedTags: ['State.Marked'] },
+      { name: 'Pay', durationPolicy: 'Instant', modifiers: [{ attribute: 'Mana', operation: 'Add', magnitude: -10 }] },
     ];
     const abl = [
-      { Name: 'Strike', Tasks: [{ Type: 'ApplyEffectToTarget', Params: { EffectClass: 'Hit' } }, { Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Mark' } }] },
-      { Name: 'Bolt', MaxRange: 10, Cost: 'Pay', Tasks: [{ Type: 'ApplyEffectToTarget', Params: { EffectClass: 'Hit' } }] },
+      { name: 'Strike', tasks: [{ type: 'ApplyEffectToTarget', params: { effectClass: 'Hit' } }, { type: 'ApplyEffectToOwner', params: { effectClass: 'Mark' } }] },
+      { name: 'Bolt', maxRange: 10, cost: 'Pay', tasks: [{ type: 'ApplyEffectToTarget', params: { effectClass: 'Hit' } }] },
     ];
-    const attrs = [{ Name: 'Health', BaseValue: 50 }, { Name: 'Mana', BaseValue: 100 }];
+    const attrs = [{ name: 'Health', baseValue: 50 }, { name: 'Mana', baseValue: 100 }];
     const hero = new GameplayController({ attributes: attrs, effects: fx, abilities: abl, group: new ControllerGroup(), anchor: [0, 0, 0] });
     const goblin = new GameplayController({ attributes: attrs, effects: fx, abilities: abl, group: new ControllerGroup(), anchor: [1, 0, 0] });
     goblin.advance(1);
@@ -403,7 +403,7 @@ describe('§10 rule 1: a supplied target that no longer exists', () => {
 
   test('point 5: a holder outside the group is reached too', () => {
     const { a } = setup();
-    const lone = new GameplayController({ attributes: [{ Name: 'Health', BaseValue: 50 }, { Name: 'Power', BaseValue: 0 }], effects });
+    const lone = new GameplayController({ attributes: [{ name: 'Health', baseValue: 50 }, { name: 'Power', baseValue: 0 }], effects });
     a.applyEffect('Boost');
     const aura = lone.applyEffect('Aura', { source: a }).handle!;
     a.destroy();

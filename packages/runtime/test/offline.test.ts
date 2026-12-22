@@ -15,31 +15,31 @@ import { worldSaveSchemaErrors, snapshotSchemaErrors } from '../src/save-schemas
 import type { WorldSave } from '../src/world-save.ts';
 import { arenaFiles } from './helpers.ts';
 
-const mod = (attribute: string, operation: string, magnitude: unknown) => ({ Attribute: attribute, Operation: operation, Magnitude: magnitude });
+const mod = (attribute: string, operation: string, magnitude: unknown) => ({ attribute: attribute, operation: operation, magnitude: magnitude });
 const effects = [
-  { Name: 'Buff', DurationPolicy: 'HasDuration', Duration: 2, GrantedTags: ['State.Buffed'], Modifiers: [mod('Power', 'Add', 5)] },
-  { Name: 'Long', DurationPolicy: 'HasDuration', Duration: 10, Modifiers: [mod('Power', 'Add', 1)] },
-  { Name: 'Aura', DurationPolicy: 'Infinite', Modifiers: [mod('Power', 'Add', 3)] },
-  { Name: 'Exact', DurationPolicy: 'HasDuration', Duration: 3, Period: { Period: 1 }, Modifiers: [mod('Health', 'Add', -1)] },
-  { Name: 'Drip', DurationPolicy: 'Infinite', Period: { Period: 1 }, Modifiers: [mod('Health', 'Add', -1)] },
-  { Name: 'DripRoll', DurationPolicy: 'Infinite', Period: { Period: 1 }, Executions: [{ CalculatorClass: 'Roll' }] },
-  { Name: 'Chain', DurationPolicy: 'HasDuration', Duration: 1, ExecutionPolicy: 'RunInSequence', GrantedTags: ['State.Chained'], Modifiers: [mod('Power', 'Add', 1)] },
-  { Name: 'Stance', DurationPolicy: 'HasDuration', Duration: 2, ExecutionPolicy: 'RunInSequence', GrantedAbilities: [{ AbilityClass: 'Zap' }] },
-  { Name: 'OddSeq', DurationPolicy: 'HasDuration', Duration: 1, ExecutionPolicy: 'RunInSequence', GrantedAbilities: [{ AbilityClass: 'Nope' }, { AbilityClass: 'Zap' }] },
-  { Name: 'Pulse', DurationPolicy: 'HasDuration', Duration: 2, ExecutionPolicy: 'RunInSequence', Period: { Period: 1, ExecuteOnApplication: true }, Modifiers: [mod('Health', 'Add', -1)] },
+  { name: 'Buff', durationPolicy: 'HasDuration', duration: 2, grantedTags: ['State.Buffed'], modifiers: [mod('Power', 'Add', 5)] },
+  { name: 'Long', durationPolicy: 'HasDuration', duration: 10, modifiers: [mod('Power', 'Add', 1)] },
+  { name: 'Aura', durationPolicy: 'Infinite', modifiers: [mod('Power', 'Add', 3)] },
+  { name: 'Exact', durationPolicy: 'HasDuration', duration: 3, period: { period: 1 }, modifiers: [mod('Health', 'Add', -1)] },
+  { name: 'Drip', durationPolicy: 'Infinite', period: { period: 1 }, modifiers: [mod('Health', 'Add', -1)] },
+  { name: 'DripRoll', durationPolicy: 'Infinite', period: { period: 1 }, executions: [{ calculatorClass: 'Roll' }] },
+  { name: 'Chain', durationPolicy: 'HasDuration', duration: 1, executionPolicy: 'RunInSequence', grantedTags: ['State.Chained'], modifiers: [mod('Power', 'Add', 1)] },
+  { name: 'Stance', durationPolicy: 'HasDuration', duration: 2, executionPolicy: 'RunInSequence', grantedAbilities: [{ abilityClass: 'Zap' }] },
+  { name: 'OddSeq', durationPolicy: 'HasDuration', duration: 1, executionPolicy: 'RunInSequence', grantedAbilities: [{ abilityClass: 'Nope' }, { abilityClass: 'Zap' }] },
+  { name: 'Pulse', durationPolicy: 'HasDuration', duration: 2, executionPolicy: 'RunInSequence', period: { period: 1, executeOnApplication: true }, modifiers: [mod('Health', 'Add', -1)] },
 ];
-const abilities = [{ Name: 'Zap', Tasks: [{ Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Buff' } }] }];
-const calculations = { Roll: { execute: (_s: unknown, _t: unknown, c: { rng: { nextInt(a: number, b: number): number } }) => [{ Attribute: 'Health', Operation: 'Add' as const, Magnitude: -c.rng.nextInt(1, 4) }] } };
+const abilities = [{ name: 'Zap', tasks: [{ type: 'ApplyEffectToOwner', params: { effectClass: 'Buff' } }] }];
+const calculations = { Roll: { execute: (_s: unknown, _t: unknown, c: { rng: { nextInt(a: number, b: number): number } }) => [{ attribute: 'Health', operation: 'Add' as const, magnitude: -c.rng.nextInt(1, 4) }] } };
 const make = () => new GameplayController({
   effects, abilities, group: new ControllerGroup({ calculations }),
-  attributes: [{ Name: 'Power', BaseValue: 10 }, { Name: 'Health', BaseValue: 50, Clamping: { Min: 0, Max: 100 } }],
+  attributes: [{ name: 'Power', baseValue: 10 }, { name: 'Health', baseValue: 50, min: 0, max: 100 }],
 });
 const sets = [{ name: 'Stats', attributes: ['Power', 'Health'] }];
 const save = (gc: GameplayController, regions?: { region: string; applied: number[] }[]) =>
   JSON.parse(JSON.stringify(captureController(gc, { ownerActorId: 'me', attributeSets: sets, ...(regions && { regions }) }))) as GCSnapshot;
 const regionOptions = { regions: [{ name: 'Pit', tagsEffect: null }] };
 const load = (gc: GameplayController, s: unknown) => restoreController(gc, s, { ownerActorId: 'me', attributeSets: sets, ...regionOptions });
-const names = (s: GCSnapshot) => s.ActiveEffects.map((r) => `${r.EffectClass}:${r.Handle}`);
+const names = (s: GCSnapshot) => s.activeEffects.map((r) => `${r.effectClass}:${r.handle}`);
 
 describe('advanceSnapshot (§14.5)', () => {
   test('elapsed 0 changes nothing and misses nothing; the input is never changed', () => {
@@ -70,8 +70,8 @@ describe('advanceSnapshot (§14.5)', () => {
     const gc = make();
     gc.applyEffect('Buff');
     const s = save(gc);
-    expect(() => advanceSnapshot(gc, { ...s, Version: 9 }, 1)).toThrow(InvalidSavedStateError);
-    s.ActiveEffects[0]!.EffectClass = 'Nothing';
+    expect(() => advanceSnapshot(gc, { ...s, version: 9 }, 1)).toThrow(InvalidSavedStateError);
+    s.activeEffects[0]!.effectClass = 'Nothing';
     expect(() => advanceSnapshot(gc, s, 1)).toThrow(expect.objectContaining({ reason: 'unknown-reference' }));
   });
 
@@ -81,14 +81,14 @@ describe('advanceSnapshot (§14.5)', () => {
     const stance = gc.applyEffect('Stance').handle!;
     const long = gc.applyEffect('Long').handle!;
     const s = save(gc, [{ region: 'Pit', applied: [buff, long] }, { region: 'Moat', applied: [stance] }]);
-    expect(s.ActiveEffects[1]!.GrantHandles).toEqual(['1']);
+    expect(s.activeEffects[1]!.grantHandles).toEqual(['1']);
     const { snapshot: a } = advanceSnapshot(gc, s, 2.5);
     expect(names(a)).toEqual([`Long:${long}`]);
-    expect(a.ActiveEffects[0]!.RemainingDuration).toBe(7.5);
-    expect(a.Regions).toEqual([{ Region: 'Pit', AppliedEffects: [String(long)] }, { Region: 'Moat', AppliedEffects: [] }]);
-    expect(a.ActiveEffects.flatMap((r) => r.GrantHandles ?? [])).toEqual([]);
-    expect(a.GrantedAbilities).toEqual([]);
-    expect(a.LastGrantHandle).toBe('1');
+    expect(a.activeEffects[0]!.remainingDuration).toBe(7.5);
+    expect(a.regions).toEqual([{ region: 'Pit', appliedEffects: [String(long)] }, { region: 'Moat', appliedEffects: [] }]);
+    expect(a.activeEffects.flatMap((r) => r.grantHandles ?? [])).toEqual([]);
+    expect(a.grantedAbilities).toEqual([]);
+    expect(a.lastGrantHandle).toBe('1');
     // Exactly at expiry is expired: RemainingDuration <= elapsed.
     expect(names(advanceSnapshot(gc, s, 2).snapshot)).toEqual([`Long:${long}`]);
   });
@@ -101,9 +101,9 @@ describe('advanceSnapshot (§14.5)', () => {
     const { snapshot: a } = advanceSnapshot(gc, s, 2);
     // 1 ends at 0.75, 2 runs 0.75 .. 1.75, 3 starts at 1.75 with 0.75 left; 4 waits.
     expect(names(a)).toEqual([`Chain:${h[2]}`, `Chain:${h[3]}`]);
-    expect(a.ActiveEffects.map((r) => r.ExecutionPolicyState)).toEqual([{ QueueIndex: 0 }, { QueueIndex: 1 }]);
-    expect(a.ActiveEffects[0]!.RemainingDuration).toBeCloseTo(0.75, 12);
-    expect(a.ActiveEffects[1]!.RemainingDuration).toBe(1);
+    expect(a.activeEffects.map((r) => r.executionPolicyState)).toEqual([{ queueIndex: 0 }, { queueIndex: 1 }]);
+    expect(a.activeEffects[0]!.remainingDuration).toBeCloseTo(0.75, 12);
+    expect(a.activeEffects[1]!.remainingDuration).toBe(1);
   });
 
   test('RunInSequence: instances behind a survivor advance by 0', () => {
@@ -113,7 +113,7 @@ describe('advanceSnapshot (§14.5)', () => {
     gc.applyEffect('Chain');
     const s = save(gc);
     const { snapshot: a } = advanceSnapshot(gc, s, 0.5);
-    expect(a.ActiveEffects.map((r) => [r.RemainingDuration, r.ExecutionPolicyState!.QueueIndex])).toEqual([[0.5, 0], [1, 1], [1, 2]]);
+    expect(a.activeEffects.map((r) => [r.remainingDuration, r.executionPolicyState!.queueIndex])).toEqual([[0.5, 0], [1, 1], [1, 2]]);
   });
 
   test('a record that starts in the gap moves behind the records running at capture, by start time, then the order its predecessor became active', () => {
@@ -130,7 +130,7 @@ describe('advanceSnapshot (§14.5)', () => {
     // At 1.5 Chain 5 (started at 1) runs, ahead of Stance 4, which still waits.
     const { snapshot: b } = advanceSnapshot(gc, s, 1.5);
     expect(names(b)).toEqual(['Stance:1', 'Long:3', 'Chain:5', 'Stance:4']);
-    expect(b.ActiveEffects.map((r) => r.ExecutionPolicyState?.QueueIndex)).toEqual([0, undefined, 0, 1]);
+    expect(b.activeEffects.map((r) => r.executionPolicyState?.queueIndex)).toEqual([0, undefined, 0, 1]);
     // Two that start at the same time: Chain 1 became active before OddSeq 2, so Chain 3 starts first.
     const same = make();
     same.applyEffect('Chain'); same.applyEffect('OddSeq'); same.applyEffect('Chain'); same.applyEffect('OddSeq');
@@ -144,11 +144,11 @@ describe('advanceSnapshot (§14.5)', () => {
     gc.applyEffect('Long');
     gc.applyEffect('Chain');
     const s = save(gc);
-    expect(advanceSnapshot(gc, s, 1.5).snapshot.ActiveEffects.map((r) => r.ActivationOrder)).toEqual([undefined, undefined]);
-    s.ActiveEffects[0]!.ActivationOrder = 4;
-    s.ActiveEffects[1]!.ActivationOrder = 9;
+    expect(advanceSnapshot(gc, s, 1.5).snapshot.activeEffects.map((r) => r.activationOrder)).toEqual([undefined, undefined]);
+    s.activeEffects[0]!.activationOrder = 4;
+    s.activeEffects[1]!.activationOrder = 9;
     const a = advanceSnapshot(gc, s, 1.5).snapshot;
-    expect(a.ActiveEffects.map((r) => [r.EffectClass, r.ActivationOrder])).toEqual([['Long', 9], ['Chain', 10]]);
+    expect(a.activeEffects.map((r) => [r.effectClass, r.activationOrder])).toEqual([['Long', 9], ['Chain', 10]]);
   });
 
   test('a record that starts makes its grants: handles above LastGrantHandle, only the entries the runtime grants, and LastGrantHandle moves', () => {
@@ -161,22 +161,22 @@ describe('advanceSnapshot (§14.5)', () => {
     gc.applyEffect('Chain');
     gc.applyEffect('Chain'); // waits, grants nothing
     const s = save(gc);
-    expect(s.LastGrantHandle).toBe('3');
+    expect(s.lastGrantHandle).toBe('3');
     const { snapshot: a } = advanceSnapshot(gc, s, 1.5);
     // OddSeq 2 starts at 1, Chain 2 at 1 (OddSeq 1 became active before Chain 1), Stance 2 still waits.
-    expect(a.ActiveEffects.map((r) => [r.EffectClass, r.GrantHandles])).toEqual([['Stance', ['2']], ['OddSeq', ['4']], ['Chain', undefined], ['Stance', undefined]]);
-    expect(a.LastGrantHandle).toBe('4');
+    expect(a.activeEffects.map((r) => [r.effectClass, r.grantHandles])).toEqual([['Stance', ['2']], ['OddSeq', ['4']], ['Chain', undefined], ['Stance', undefined]]);
+    expect(a.lastGrantHandle).toBe('4');
     // Absent LastGrantHandle: above the greatest grant handle of the snapshot.
     const t = structuredClone(s);
-    delete t.LastGrantHandle;
-    t.GrantedAbilities = [];
-    expect(advanceSnapshot(gc, t, 1.5).snapshot.ActiveEffects[1]!.GrantHandles).toEqual(['4']);
+    delete t.lastGrantHandle;
+    t.grantedAbilities = [];
+    expect(advanceSnapshot(gc, t, 1.5).snapshot.activeEffects[1]!.grantHandles).toEqual(['4']);
     const u = structuredClone(t);
-    u.ActiveEffects.find((r) => r.EffectClass === 'OddSeq' && r.GrantHandles)!.GrantHandles = ['2'];
-    u.ActiveEffects.find((r) => r.EffectClass === 'Stance' && r.GrantHandles)!.GrantHandles = ['1'];
+    u.activeEffects.find((r) => r.effectClass === 'OddSeq' && r.grantHandles)!.grantHandles = ['2'];
+    u.activeEffects.find((r) => r.effectClass === 'Stance' && r.grantHandles)!.grantHandles = ['1'];
     const ua = advanceSnapshot(gc, u, 1.5).snapshot;
-    expect(ua.ActiveEffects[1]!.GrantHandles).toEqual(['3']);
-    expect(ua.LastGrantHandle).toBe('3');
+    expect(ua.activeEffects[1]!.grantHandles).toEqual(['3']);
+    expect(ua.lastGrantHandle).toBe('3');
   });
 
   test('a record that starts and ends in the gap took its grant handles: the next starter is above them', () => {
@@ -185,8 +185,8 @@ describe('advanceSnapshot (§14.5)', () => {
     gc.applyEffect('Stance'); // starts at 2 with grant 2, ends at 4
     gc.applyEffect('Stance'); // starts at 4 with grant 3
     const { snapshot: a } = advanceSnapshot(gc, save(gc), 5);
-    expect(a.ActiveEffects.map((r) => r.GrantHandles)).toEqual([['3']]);
-    expect(a.LastGrantHandle).toBe('3');
+    expect(a.activeEffects.map((r) => r.grantHandles)).toEqual([['3']]);
+    expect(a.lastGrantHandle).toBe('3');
   });
 
   test('an advance by more than 0 writes both last handles as the document as given defaults them, 0 staying absent', () => {
@@ -194,12 +194,12 @@ describe('advanceSnapshot (§14.5)', () => {
     gc.applyEffect('Aura'); // handle 1
     gc.applyEffect('Stance'); // handle 2, grant 1; expires at 2
     const s = save(gc);
-    delete s.LastEffectHandle;
-    delete s.LastGrantHandle;
+    delete s.lastEffectHandle;
+    delete s.lastGrantHandle;
     const { snapshot: a } = advanceSnapshot(gc, s, 3);
     // The Stance record held both greatest handles and is gone: the defaults of `a` would be 1 and 0.
     expect(names(a)).toEqual(['Aura:1']);
-    expect([a.LastEffectHandle, a.LastGrantHandle]).toEqual(['2', '1']);
+    expect([a.lastEffectHandle, a.lastGrantHandle]).toEqual(['2', '1']);
     // Restored, the next application and the next grant take handles never used before.
     const gc2 = make();
     load(gc2, a);
@@ -207,12 +207,12 @@ describe('advanceSnapshot (§14.5)', () => {
     expect(gc2.grantAbility('Zap')).toBe(2);
     // A document with no handle at all writes neither; an advance by 0 adds neither.
     const empty = save(make());
-    delete empty.LastEffectHandle;
-    delete empty.LastGrantHandle;
+    delete empty.lastEffectHandle;
+    delete empty.lastGrantHandle;
     const e = advanceSnapshot(gc, empty, 1).snapshot;
-    expect([e.LastEffectHandle, e.LastGrantHandle]).toEqual([undefined, undefined]);
+    expect([e.lastEffectHandle, e.lastGrantHandle]).toEqual([undefined, undefined]);
     const z = advanceSnapshot(gc, s, 0).snapshot;
-    expect([z.LastEffectHandle, z.LastGrantHandle]).toEqual([undefined, undefined]);
+    expect([z.lastEffectHandle, z.lastGrantHandle]).toEqual([undefined, undefined]);
   });
 
   test('periodic executions due while it ran, one due exactly at expiry included; PeriodElapsed stays below the Period', () => {
@@ -220,19 +220,19 @@ describe('advanceSnapshot (§14.5)', () => {
     gc.applyEffect('Exact'); // executions at 1, 2, 3; expires at 3
     gc.advance(0.5);
     const s = save(gc);
-    expect(s.ActiveEffects[0]!.PeriodicState).toEqual({ PeriodElapsed: 0.5, ExecutionCount: 0 });
+    expect(s.activeEffects[0]!.periodicState).toEqual({ periodElapsed: 0.5, executionCount: 0 });
     const short = advanceSnapshot(gc, s, 1.75);
     expect(short.missed.map((m) => [m.FirstAt, m.Period, m.Count, m.OnApplication])).toEqual([[0.5, 1, 2, false]]);
-    expect(short.snapshot.ActiveEffects[0]!.PeriodicState).toEqual({ PeriodElapsed: 0.25, ExecutionCount: 0 });
+    expect(short.snapshot.activeEffects[0]!.periodicState).toEqual({ periodElapsed: 0.25, executionCount: 0 });
     const all = advanceSnapshot(gc, s, 10);
     expect(all.missed.map((m) => [m.FirstAt, m.Count])).toEqual([[0.5, 3]]);
     expect(all.missed[0]!.Owner).toBe('me');
-    expect(all.missed[0]!.Record).toEqual(s.ActiveEffects[0]);
-    expect(all.snapshot.ActiveEffects).toEqual([]);
+    expect(all.missed[0]!.Record).toEqual(s.activeEffects[0]);
+    expect(all.snapshot.activeEffects).toEqual([]);
     // An Infinite periodic effect lands on a boundary: PeriodElapsed is 0, not the Period.
     const d = make();
     d.applyEffect('Drip');
-    expect(advanceSnapshot(d, save(d), 3).snapshot.ActiveEffects[0]!.PeriodicState).toEqual({ PeriodElapsed: 0, ExecutionCount: 0 });
+    expect(advanceSnapshot(d, save(d), 3).snapshot.activeEffects[0]!.periodicState).toEqual({ periodElapsed: 0, executionCount: 0 });
   });
 
   test('missed executions are chronological, ties in activation order; a starter\'s execution on application is listed at its start', () => {
@@ -244,7 +244,7 @@ describe('advanceSnapshot (§14.5)', () => {
     const s = save(gc);
     const { missed } = advanceSnapshot(gc, s, 2);
     // One entry per instance, in the order the instances became active.
-    expect(missed.map((m) => [m.Record.Handle, m.FirstAt, m.Count, m.OnApplication])).toEqual([
+    expect(missed.map((m) => [m.Record.handle, m.FirstAt, m.Count, m.OnApplication])).toEqual([
       ['1', 0.5, 2, false], ['2', 0.5, 2, false], ['3', 1.5, 1, true],
     ]);
   });
@@ -256,8 +256,8 @@ describe('advanceSnapshot (§14.5)', () => {
     const s = save(gc);
     const { snapshot: a, missed } = advanceSnapshot(gc, s, 4);
     expect(missed.map((m) => m.Count)).toEqual([4]);
-    expect(a.ActiveEffects[0]!.PeriodicState!.ExecutionCount).toBe(s.ActiveEffects[0]!.PeriodicState!.ExecutionCount);
-    expect(a.ActiveEffects[0]!.Stream).toEqual(s.ActiveEffects[0]!.Stream);
+    expect(a.activeEffects[0]!.periodicState!.executionCount).toBe(s.activeEffects[0]!.periodicState!.executionCount);
+    expect(a.activeEffects[0]!.stream).toEqual(s.activeEffects[0]!.stream);
   });
 
   test('the advanced snapshot validates against gc_snapshot.json and loads', () => {
@@ -271,20 +271,20 @@ describe('advanceSnapshot (§14.5)', () => {
   });
   test('due times compare as instants: a 0.3 s effect with a 0.1 s Period lists 3; an Infinite one lands on PeriodElapsed 0', () => {
     const fx = [
-      { Name: 'Tick', DurationPolicy: 'HasDuration', Duration: 0.3, Period: { Period: 0.1 }, Modifiers: [mod('Health', 'Add', -1)] },
-      { Name: 'Beat', DurationPolicy: 'Infinite', Period: { Period: 0.1 }, Modifiers: [mod('Health', 'Add', -1)] },
+      { name: 'Tick', durationPolicy: 'HasDuration', duration: 0.3, period: { period: 0.1 }, modifiers: [mod('Health', 'Add', -1)] },
+      { name: 'Beat', durationPolicy: 'Infinite', period: { period: 0.1 }, modifiers: [mod('Health', 'Add', -1)] },
     ];
-    const mk = () => new GameplayController({ effects: fx, attributes: [{ Name: 'Power', BaseValue: 10 }, { Name: 'Health', BaseValue: 50 }] });
+    const mk = () => new GameplayController({ effects: fx, attributes: [{ name: 'Power', baseValue: 10 }, { name: 'Health', baseValue: 50 }] });
     const t = mk();
     t.applyEffect('Tick');
     const a = advanceSnapshot(t, save(t), 0.3);
     expect(a.missed.map((m) => [m.FirstAt, m.Count])).toEqual([[0.1, 3]]);
-    expect(a.snapshot.ActiveEffects).toEqual([]);
+    expect(a.snapshot.activeEffects).toEqual([]);
     const b = mk();
     b.applyEffect('Beat');
     const r = advanceSnapshot(b, save(b), 0.3);
     expect(r.missed.map((m) => m.Count)).toEqual([3]);
-    expect(r.snapshot.ActiveEffects[0]!.PeriodicState!.PeriodElapsed).toBe(0);
+    expect(r.snapshot.activeEffects[0]!.periodicState!.periodElapsed).toBe(0);
     const fresh = mk();
     load(fresh, r.snapshot);
     fresh.advance(0.1 - 1e-6);
@@ -300,16 +300,16 @@ describe('advanceSnapshot (§14.5)', () => {
     const { missed, snapshot } = advanceSnapshot(gc, save(gc), 30 * 24 * 3600);
     expect(performance.now() - start).toBeLessThan(1000);
     expect(missed.map((m) => [m.FirstAt, m.Period, m.Count, m.OnApplication])).toEqual([[1, 1, 2592000, false]]);
-    expect(snapshot.ActiveEffects[0]!.PeriodicState!.PeriodElapsed).toBe(0);
+    expect(snapshot.activeEffects[0]!.periodicState!.periodElapsed).toBe(0);
   });
 
   test('CaptureTimestamp: written from the caller\'s reading, removed without one, kept by an advance of 0', () => {
     const gc = make();
     gc.applyEffect('Buff');
     const s = JSON.parse(JSON.stringify(captureController(gc, { ownerActorId: 'me', attributeSets: sets, captureTimestamp: 1000 }))) as GCSnapshot;
-    expect('CaptureTimestamp' in advanceSnapshot(gc, s, 5).snapshot).toBe(false);
-    expect(advanceSnapshot(gc, s, 5, { captureTimestamp: 1600 }).snapshot.CaptureTimestamp).toBe(1600);
-    expect(advanceSnapshot(gc, s, 0).snapshot.CaptureTimestamp).toBe(1000);
+    expect('captureTimestamp' in advanceSnapshot(gc, s, 5).snapshot).toBe(false);
+    expect(advanceSnapshot(gc, s, 5, { captureTimestamp: 1600 }).snapshot.captureTimestamp).toBe(1600);
+    expect(advanceSnapshot(gc, s, 0).snapshot.captureTimestamp).toBe(1000);
     expect(() => advanceSnapshot(gc, s, 5, { captureTimestamp: Number.NaN })).toThrow(/captureTimestamp must be a finite number/);
   });
 
@@ -318,13 +318,13 @@ describe('advanceSnapshot (§14.5)', () => {
     gc.applyEffect('Exact');
     const s = save(gc);
     const bad = structuredClone(s);
-    bad.ActiveEffects[0]!.PeriodicState!.PeriodElapsed = 1;
+    bad.activeEffects[0]!.periodicState!.periodElapsed = 1;
     expect(() => advanceSnapshot(gc, bad, 0)).toThrow(expect.objectContaining({ reason: 'content-mismatch' }));
     expect(() => advanceSnapshot(gc, s, 1, { load: { ownerActorId: 'you', attributeSets: sets } })).toThrow(expect.objectContaining({ reason: 'unknown-reference' }));
     expect(() => advanceSnapshot(gc, s, 1, { load: { ownerActorId: 'me', attributeSets: sets } })).not.toThrow();
     // A stale copy is no refusal: value-mismatch needs a restored world.
     const stale = structuredClone(s);
-    stale.AttributeSets[0]!.Attributes[0]!.CurrentValue = 999;
+    stale.attributeSets[0]!.attributes[0]!.currentValue = 999;
     expect(() => advanceSnapshot(gc, stale, 0)).not.toThrow();
   });
 
@@ -332,12 +332,12 @@ describe('advanceSnapshot (§14.5)', () => {
     // A and B: RunInSequence, Override on Speed at one Priority. At 10 the first B and the second A
     // expire; B became active first, so its successor starts first and the third A starts last.
     const fx = [
-      { Name: 'A', DurationPolicy: 'HasDuration', Duration: 5, ExecutionPolicy: 'RunInSequence', Modifiers: [mod('Speed', 'Override', 10)] },
-      { Name: 'B', DurationPolicy: 'HasDuration', Duration: 10, ExecutionPolicy: 'RunInSequence', Modifiers: [mod('Speed', 'Override', 20)] },
+      { name: 'A', durationPolicy: 'HasDuration', duration: 5, executionPolicy: 'RunInSequence', modifiers: [mod('Speed', 'Override', 10)] },
+      { name: 'B', durationPolicy: 'HasDuration', duration: 10, executionPolicy: 'RunInSequence', modifiers: [mod('Speed', 'Override', 20)] },
     ];
     const speed = [{ name: 'Stats', attributes: ['Speed'] }];
     const mk = () => {
-      const gc = new GameplayController({ effects: fx, attributes: [{ Name: 'Speed', BaseValue: 1 }] });
+      const gc = new GameplayController({ effects: fx, attributes: [{ name: 'Speed', baseValue: 1 }] });
       for (const e of ['A', 'B', 'A', 'A', 'B']) gc.applyEffect(e);
       gc.advance(1);
       return gc;
@@ -347,8 +347,8 @@ describe('advanceSnapshot (§14.5)', () => {
     live.advance(10);
     const offline = mk();
     const { snapshot: a } = advanceSnapshot(offline, snap(offline), 10);
-    expect(a.ActiveEffects.map((r) => r.EffectClass)).toEqual(['B', 'A']);
-    const fresh = new GameplayController({ effects: fx, attributes: [{ Name: 'Speed', BaseValue: 1 }] });
+    expect(a.activeEffects.map((r) => r.effectClass)).toEqual(['B', 'A']);
+    const fresh = new GameplayController({ effects: fx, attributes: [{ name: 'Speed', baseValue: 1 }] });
     restoreController(fresh, a, { ownerActorId: 'me', attributeSets: speed });
     expect(fresh.currentValue('Speed')).toBe(10);
     expect(fresh.currentValue('Speed')).toBe(live.currentValue('Speed'));
@@ -382,13 +382,13 @@ describe('offline against live: the same time advanced offline before the load, 
     expect(missed).toEqual([]);
     const fresh = make();
     load(fresh, a);
-    const after = save(fresh, a.Regions!.map((m) => ({ region: m.Region, applied: m.AppliedEffects.map(Number) })));
+    const after = save(fresh, a.regions!.map((m) => ({ region: m.region, applied: m.appliedEffects.map(Number) })));
     const round = (x: GCSnapshot) => JSON.parse(JSON.stringify(x, (_k, v) => (typeof v === 'number' ? Math.round(v * 1e9) / 1e9 : v)));
     expect(round(after)).toEqual(round(expected));
-    expect(after.Regions).toEqual([{ Region: 'Pit', AppliedEffects: [] }]);
+    expect(after.regions).toEqual([{ region: 'Pit', appliedEffects: [] }]);
     // The advanced document itself: the same, but for the Current Value copies it leaves out once a record ended or started.
     const noCopies = structuredClone(expected);
-    for (const set of noCopies.AttributeSets) for (const x of set.Attributes) delete x.CurrentValue;
+    for (const set of noCopies.attributeSets) for (const x of set.attributes) delete x.currentValue;
     expect(round(a)).toEqual(round(noCopies));
     expect(fresh.grantedAbilities()).toEqual(live.gc.grantedAbilities());
     expect(fresh.currentValue('Power')).toBe(live.gc.currentValue('Power'));
@@ -415,11 +415,11 @@ describe('offline against live: the same time advanced offline before the load, 
 
 describe('advanceWorldSave (§14.5, §14.6 rule 4)', () => {
   const chain = { path: 'entities/chain.yaml', text: [
-    '$schema: https://ugas.jbltx.com/v1.0.0-draft.31/schemas/gameplay_effect.json', 'Name: ChainEffect', 'DurationPolicy: HasDuration', 'Duration: { Type: ScalableFloat, Value: 1 }', 'ExecutionPolicy: RunInSequence',
-    'Modifiers:', '  - Attribute: Health', '    Operation: Add', '    Magnitude: { Type: ScalableFloat, Value: -1 }', '',
+    '$schema: https://ugas.jbltx.com/v1.0.0-draft.31/schemas/gameplay_effect.json', 'name: ChainEffect', 'durationPolicy: HasDuration', 'duration: { type: ScalableFloat, value: 1 }', 'executionPolicy: RunInSequence',
+    'modifiers:', '  - attribute: Health', '    operation: Add', '    magnitude: { type: ScalableFloat, value: -1 }', '',
   ].join('\n') };
-  const slow = { path: 'entities/slow.yaml', text: chain.text.replace('Name: ChainEffect', 'Name: SlowEffect').replace('Value: 1 }', 'Value: 2 }') };
-  const slower = { path: 'entities/slower.yaml', text: chain.text.replace('Name: ChainEffect', 'Name: SlowerEffect').replace('Value: 1 }', 'Value: 2.25 }') };
+  const slow = { path: 'entities/slow.yaml', text: chain.text.replace('name: ChainEffect', 'name: SlowEffect').replace('value: 1 }', 'value: 2 }') };
+  const slower = { path: 'entities/slower.yaml', text: chain.text.replace('name: ChainEffect', 'name: SlowerEffect').replace('value: 1 }', 'value: 2.25 }') };
   const game = () => loadGame([...arenaFiles(), chain, slow, slower]).game;
   const setup = (goblin = 'SlowEffect') => {
     const w = createWorld(game());
@@ -433,18 +433,18 @@ describe('advanceWorldSave (§14.5, §14.6 rule 4)', () => {
 
   test('every snapshot by the same elapsed, Time moves; starters take ActivationOrder by start time, then the order their predecessors became active', () => {
     const s = text(setup());
-    expect(s.Instances.map((i) => i.Snapshot.ActiveEffects.map((r) => r.ActivationOrder))).toEqual([[1, undefined, undefined], [0, undefined, undefined], []]);
+    expect(s.instances.map((i) => i.snapshot.activeEffects.map((r) => r.activationOrder))).toEqual([[1, undefined, undefined], [0, undefined, undefined], []]);
     const { save: a } = advanceWorldSave(game(), s, 2);
-    expect(a.Time).toBe(2.5);
-    expect(a.Extensions).toEqual(s.Extensions);
+    expect(a.time).toBe(2.5);
+    expect(a.extensions).toEqual(s.extensions);
     // player-1: chain 2 starts at 0.5, chain 3 at 1.5; goblin-1: slow 2 starts at 1.5. At 1.5, goblin-1's
     // slow 1 (ActivationOrder 0) expires before player-1's chain 2 (2), so slow 2 starts first.
-    expect(a.Instances.map((i) => i.Snapshot.ActiveEffects.map((r) => [r.Handle, r.ActivationOrder, r.ExecutionPolicyState?.QueueIndex]))).toEqual([
+    expect(a.instances.map((i) => i.snapshot.activeEffects.map((r) => [r.handle, r.activationOrder, r.executionPolicyState?.queueIndex]))).toEqual([
       [['3', 4, 0]], [['2', 3, 0], ['3', undefined, 1]], [],
     ]);
     expect(worldSaveSchemaErrors(a)).toBeUndefined();
     // At 1, chain 2 has started (2) and chain 3 still waits (none).
-    expect(advanceWorldSave(game(), s, 1).save.Instances[0]!.Snapshot.ActiveEffects.map((r) => r.ActivationOrder)).toEqual([2, undefined]);
+    expect(advanceWorldSave(game(), s, 1).save.instances[0]!.snapshot.activeEffects.map((r) => r.activationOrder)).toEqual([2, undefined]);
     expect(advanceWorldSave(game(), s, 0)).toEqual({ save: s, missed: [], expirations: [] });
     expect(() => advanceWorldSave(game(), s, -1)).toThrow(/^advanceWorldSave: elapsed must be/);
   });
@@ -458,7 +458,7 @@ describe('advanceWorldSave (§14.5, §14.6 rule 4)', () => {
     fresh.load(a);
     const got = text(fresh);
     // The tick count is an extension of this runtime: offline time is no tick.
-    expect({ ...got, Extensions: undefined }).toEqual({ ...expected, Extensions: undefined });
+    expect({ ...got, extensions: undefined }).toEqual({ ...expected, extensions: undefined });
   });
 
   test('equal start times across a world: as live, the starts follow the order their predecessors became active', () => {
@@ -467,18 +467,18 @@ describe('advanceWorldSave (§14.5, §14.6 rule 4)', () => {
     const live = setup();
     live.advance(2);
     const expected = text(live);
-    expect(expected.Instances.map((i) => i.Snapshot.ActiveEffects.map((r) => r.ActivationOrder))).toEqual([[1], [0, undefined], []]);
+    expect(expected.instances.map((i) => i.snapshot.activeEffects.map((r) => r.activationOrder))).toEqual([[1], [0, undefined], []]);
     const { save: a } = advanceWorldSave(game(), text(setup()), 2);
     const fresh = createWorld(game());
     fresh.load(a);
-    expect({ ...text(fresh), Extensions: undefined }).toEqual({ ...expected, Extensions: undefined });
+    expect({ ...text(fresh), extensions: undefined }).toEqual({ ...expected, extensions: undefined });
   });
 
   test('CurrentValue copies: one record ended anywhere removes them from every snapshot; none ended keeps them all', () => {
     const w = createWorld(game());
     w.controller('player-1').applyEffect('ChainEffect');
     const s = text(w);
-    const copies = (x: WorldSave) => x.Instances.flatMap((i) => i.Snapshot.AttributeSets.flatMap((set) => set.Attributes.filter((at) => at.CurrentValue !== undefined))).length;
+    const copies = (x: WorldSave) => x.instances.flatMap((i) => i.snapshot.attributeSets.flatMap((set) => set.attributes.filter((at) => at.currentValue !== undefined))).length;
     expect(copies(s)).toBeGreaterThan(0);
     expect(copies(advanceWorldSave(game(), s, 0.5).save)).toBe(copies(s));
     const { save: a } = advanceWorldSave(game(), s, 2);
@@ -489,7 +489,7 @@ describe('advanceWorldSave (§14.5, §14.6 rule 4)', () => {
   test('CaptureTimestamp is the reading the caller gives, removed when none is given, on the save and every snapshot; an advance by 0 keeps it', () => {
     const w = createWorld(game());
     const s = JSON.parse(JSON.stringify(w.save({ captureTimestamp: 1000 }))) as WorldSave;
-    const stamps = (x: WorldSave) => [x.CaptureTimestamp, ...x.Instances.map((i) => i.Snapshot.CaptureTimestamp)];
+    const stamps = (x: WorldSave) => [x.captureTimestamp, ...x.instances.map((i) => i.snapshot.captureTimestamp)];
     expect(stamps(advanceWorldSave(game(), s, 5).save).every((t) => t === undefined)).toBe(true);
     expect(stamps(advanceWorldSave(game(), s, 5, { captureTimestamp: 1600 }).save).every((t) => t === 1600)).toBe(true);
     expect(stamps(advanceWorldSave(game(), s, 0, { captureTimestamp: 1600 }).save).every((t) => t === 1000)).toBe(true);
@@ -497,10 +497,10 @@ describe('advanceWorldSave (§14.5, §14.6 rule 4)', () => {
 
   test('refused as a load refuses it, also by 0: an unknown scene, a record a load refuses', () => {
     const s = text(setup());
-    expect(() => advanceWorldSave(game(), { ...s, Scene: 'Nowhere' }, 0)).toThrow(expect.objectContaining({ reason: 'unknown-reference' }));
+    expect(() => advanceWorldSave(game(), { ...s, scene: 'Nowhere' }, 0)).toThrow(expect.objectContaining({ reason: 'unknown-reference' }));
     const bad = structuredClone(s);
-    bad.Instances[0]!.Snapshot.ActiveEffects[0]!.DurationPolicy = 'Infinite';
-    delete bad.Instances[0]!.Snapshot.ActiveEffects[0]!.RemainingDuration;
+    bad.instances[0]!.snapshot.activeEffects[0]!.durationPolicy = 'Infinite';
+    delete bad.instances[0]!.snapshot.activeEffects[0]!.remainingDuration;
     expect(() => advanceWorldSave(game(), bad, 0)).toThrow(expect.objectContaining({ reason: 'content-mismatch' }));
   });
 

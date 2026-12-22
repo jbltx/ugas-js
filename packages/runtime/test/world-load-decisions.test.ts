@@ -14,14 +14,14 @@ import { arenaFiles } from './helpers.ts';
 const yaml = (path: string, lines: string[]) => ({ path, text: [...lines, ''].join('\n') });
 const extra = [
   yaml('entities/extra_effects.yaml', [
-    '$schema: https://ugas.jbltx.com/v1.0.0-draft.31/schemas/gameplay_effect.json', 'Name: Siphon', 'DurationPolicy: Infinite',
-    'Modifiers:', '  - Attribute: Armor', '    Operation: Add', '    Magnitude: { Type: AttributeBased, BackingAttribute: AttackPower }',
-    '---', '$schema: https://ugas.jbltx.com/v1.0.0-draft.31/schemas/gameplay_effect.json', 'Name: Might', 'DurationPolicy: Infinite',
-    'Modifiers:', '  - Attribute: AttackPower', '    Operation: Add', '    Magnitude: { Type: ScalableFloat, Value: 10 }',
-    '---', '$schema: https://ugas.jbltx.com/v1.0.0-draft.31/schemas/gameplay_effect.json', 'Name: Chain', 'DurationPolicy: HasDuration',
-    'Duration: { Type: ScalableFloat, Value: 1 }', 'ExecutionPolicy: RunInSequence',
-    '---', '$schema: https://ugas.jbltx.com/v1.0.0-draft.31/schemas/gameplay_effect.json', 'Name: Brand', 'DurationPolicy: Infinite',
-    'Modifiers:', '  - Attribute: Armor', '    Operation: Add', '    Magnitude: { Type: AttributeBased, BackingAttribute: AttackPower, Snapshot: true }',
+    '$schema: https://ugas.jbltx.com/v1.0.0-draft.32/schemas/gameplay_effect.json', 'name: Siphon', 'durationPolicy: Infinite',
+    'modifiers:', '  - attribute: Armor', '    operation: Add', '    magnitude: { type: AttributeBased, backingAttribute: AttackPower }',
+    '---', '$schema: https://ugas.jbltx.com/v1.0.0-draft.32/schemas/gameplay_effect.json', 'name: Might', 'durationPolicy: Infinite',
+    'modifiers:', '  - attribute: AttackPower', '    operation: Add', '    magnitude: { type: ScalableFloat, value: 10 }',
+    '---', '$schema: https://ugas.jbltx.com/v1.0.0-draft.32/schemas/gameplay_effect.json', 'name: Chain', 'durationPolicy: HasDuration',
+    'duration: { type: ScalableFloat, value: 1 }', 'executionPolicy: RunInSequence',
+    '---', '$schema: https://ugas.jbltx.com/v1.0.0-draft.32/schemas/gameplay_effect.json', 'name: Brand', 'durationPolicy: Infinite',
+    'modifiers:', '  - attribute: Armor', '    operation: Add', '    magnitude: { type: AttributeBased, backingAttribute: AttackPower, snapshot: true }',
   ]),
 ];
 const game = () => loadGame([...arenaFiles(), ...extra]).game;
@@ -55,7 +55,7 @@ describe('§14.6 rule 8: a world load creates every instance it lists', () => {
     expect(old.grantAbility('FireballAbility')).toBeNull();
     expect(old.group.controllers).not.toContain(old);
     let err: unknown;
-    try { restoreController(old, s.Instances[0].Snapshot, { ownerActorId: 'player-1', attributeSets: attributeSetsOf(w.game, 'PlayerCharacter') }); } catch (e) { err = e; }
+    try { restoreController(old, s.instances[0].snapshot, { ownerActorId: 'player-1', attributeSets: attributeSetsOf(w.game, 'PlayerCharacter') }); } catch (e) { err = e; }
     expect(errorCode(err)).toBe('unknown-reference');
     // The new one has the saved state.
     expect(now.activeEffects().map((e) => e.effect)).toContain('Might');
@@ -66,11 +66,11 @@ describe('§14.6 rule 8: a world load creates every instance it lists', () => {
     const s = text(w.save());
     const old = w.controller('player-1');
     const hold = normalizeAbility({
-      Name: 'Hold', Tags: { ActivationOwnedTags: ['State.Holding'] },
-      Tasks: [
-        { Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Might' } },
-        { Type: 'WaitGameplayEvent', Params: { EventTag: 'Event.Never' } },
-        { Type: 'RemoveEffectFromOwner', Params: { EffectClass: 'Might' } }, // a cleanup task: runs on a cancel (§10.7 rule 5)
+      name: 'Hold', activationOwnedTags: ['State.Holding'],
+      tasks: [
+        { type: 'ApplyEffectToOwner', params: { effectClass: 'Might' } },
+        { type: 'WaitGameplayEvent', params: { eventTag: 'Event.Never' } },
+        { type: 'RemoveEffectFromOwner', params: { effectClass: 'Might' } }, // a cleanup task: runs on a cancel (§10.7 rule 5)
       ],
     });
     expect(old.tryActivateAbility(old.grantAbility(hold)!).activated).toBe(true);
@@ -120,7 +120,7 @@ describe('§14.6 rule 8: a world load creates every instance it lists', () => {
       const events = group.events.length;
       const held = [...group.controllers];
       if (refuse) {
-        s.Instances[2].Snapshot.AttributeSets[0].Attributes[0].CurrentValue = -1;
+        s.instances[2].snapshot.attributeSets[0].attributes[0].currentValue = -1;
         expect(() => w.load(s)).toThrow(InvalidSavedStateError);
         expect(states()).toEqual(['active', 'queued']);
         expect(group.events.length).toBe(events);
@@ -160,7 +160,7 @@ describe('§14.6 rule 8: a world load creates every instance it lists', () => {
     played.advance(0.5);
     played.controller('player-1').controllerStream.next();
     const s = text(played.save());
-    for (const i of s.Instances) delete i.Snapshot.Stream;
+    for (const i of s.instances) delete i.snapshot.stream;
     for (let k = 0; k < 3; k++) played.controller('goblin-2').controllerStream.next();
     played.load(s);
     const fresh = createWorld(game(), 'Arena', { seeds });
@@ -196,7 +196,7 @@ describe('§14.6 rule 8: a world load creates every instance it lists', () => {
       let loads = 0;
       w.subscribeLoad(() => loads++);
       if (refuse) {
-        s.Instances[2].Snapshot.AttributeSets[0].Attributes[0].CurrentValue = -1;
+        s.instances[2].snapshot.attributeSets[0].attributes[0].currentValue = -1;
         expect(() => w.load(s)).toThrow(InvalidSavedStateError);
         expect(w.instanceIds.map((id) => w.controller(id))).toEqual(held);
         expect(held.every((gc) => !gc.destroyed)).toBe(true);
@@ -220,10 +220,10 @@ describe('§14.6 rule 8: a world load creates every instance it lists', () => {
     w.load(s);
     expect(told).toEqual([['player-1', 'goblin-1', 'goblin-2']]);
     const bad = text(s);
-    bad.Version = 9;
+    bad.version = 9;
     expect(() => w.load(bad)).toThrow(InvalidSavedStateError);
     const other = text(s);
-    other.Scene = 'Nowhere';
+    other.scene = 'Nowhere';
     expect(() => w.load(other)).toThrow(InvalidSavedStateError);
     expect(told).toHaveLength(1);
     off();
@@ -237,8 +237,8 @@ describe('§14.6 rule 8: a world load creates every instance it lists', () => {
     w.setAnchorPose('player-1', [0, 0, 10]);
     w.advance(0.25);
     const s = text(w.save());
-    delete s.Instances[0].Position;
-    delete s.Instances[0].Rotation;
+    delete s.instances[0].position;
+    delete s.instances[0].rotation;
     regions.length = 0;
     w.load(s);
     expect(w.regionsOf('player-1')).toEqual(['LavaPit']);
@@ -410,8 +410,8 @@ describe('§14.6 rule 8, §14.4 step 6: an instigator outside the world on its c
   test('a save names it by the host\'s identity; with none, the capture throws as before', () => {
     expect(errorCode((() => { try { setup(false).w.save(); } catch (e) { return e; } })())).toBe('instigator-without-identity');
     const { w } = setup(true);
-    const r = w.save().Instances[1]!.Snapshot.ActiveEffects.find((x) => x.EffectClass === 'Siphon')!;
-    expect(r).toMatchObject({ InstigatorGC: 'account', SourceLastValues: { AttackPower: 15 } });
+    const r = w.save().instances[1]!.snapshot.activeEffects.find((x) => x.effectClass === 'Siphon')!;
+    expect(r).toMatchObject({ instigatorGC: 'account', sourceLastValues: { AttackPower: 15 } });
   });
 
   test('a load resolves the name to it, compares no copy of the save, and links the read to it', () => {
@@ -425,7 +425,7 @@ describe('§14.6 rule 8, §14.4 step 6: an instigator outside the world on its c
     expect(e.source).toBe(gc.group.idOf(outside));
     // A name of an instance of the save wins over an outside GC of the same identity.
     const clash = text(s);
-    clash.Instances[1].Snapshot.ActiveEffects.find((x: Save) => x.EffectClass === 'Siphon').InstigatorGC = 'player-1';
+    clash.instances[1].snapshot.activeEffects.find((x: Save) => x.effectClass === 'Siphon').instigatorGC = 'player-1';
     w.load(clash);
     const again = w.controller('goblin-1').captureState().effects.find((x) => x.effect === 'Siphon')!;
     expect(again.source).toBe(gc.group.idOf(w.controller('player-1')));
@@ -434,10 +434,10 @@ describe('§14.6 rule 8, §14.4 step 6: an instigator outside the world on its c
   test('a name that resolves to no GC leaves the copies compared', () => {
     const { w } = setup(true);
     const s = text(w.save());
-    const r = s.Instances[1].Snapshot.ActiveEffects.find((x: Save) => x.EffectClass === 'Siphon');
-    r.InstigatorGC = 'nobody';
-    const armor = s.Instances[1].Snapshot.AttributeSets.flatMap((x: Save) => x.Attributes).find((a: Save) => a.Name === 'Armor');
-    armor.CurrentValue += 1;
+    const r = s.instances[1].snapshot.activeEffects.find((x: Save) => x.effectClass === 'Siphon');
+    r.instigatorGC = 'nobody';
+    const armor = s.instances[1].snapshot.attributeSets.flatMap((x: Save) => x.attributes).find((a: Save) => a.name === 'Armor');
+    armor.currentValue += 1;
     let err: unknown;
     try { w.load(s); } catch (e) { err = e; }
     expect((err as InvalidSavedStateError).reason).toBe('value-mismatch');
@@ -461,8 +461,8 @@ describe('§14.6 rule 8, §14.4 step 6: an instigator outside the world on its c
       outside = controllerFromConfig(g, 'PlayerCharacter', { group: w.controller('player-1').group });
       w.controller('goblin-1').applyEffect(effect, { source: outside });
       const s = text(w.save());
-      const armor = s.Instances[1].Snapshot.AttributeSets.flatMap((x: Save) => x.Attributes).find((a: Save) => a.Name === 'Armor');
-      armor.CurrentValue += 1;
+      const armor = s.instances[1].snapshot.attributeSets.flatMap((x: Save) => x.attributes).find((a: Save) => a.name === 'Armor');
+      armor.currentValue += 1;
       try { w.load(s); } catch (e) { return (e as InvalidSavedStateError).reason; }
       return 'accepted';
     };
@@ -479,7 +479,7 @@ describe('§14.6 rule 8, §14.4 step 6: an instigator outside the world on its c
       b.applyEffect(effect, { source: a });
       const opts = { ownerActorId: 'b', attributeSets: attributeSetsOf(g, 'Goblin'), actorId: (gc: GameplayController) => (gc === a ? 'a' : undefined) };
       const snap = text(captureController(b, opts));
-      snap.AttributeSets.flatMap((x: Save) => x.Attributes).find((x: Save) => x.Name === 'Armor').CurrentValue += 1;
+      snap.attributeSets.flatMap((x: Save) => x.attributes).find((x: Save) => x.name === 'Armor').currentValue += 1;
       try { restoreController(b, snap, { ...opts, actor: (id) => (id === 'a' ? a : undefined) }); } catch (e) { return (e as InvalidSavedStateError).reason; }
       return 'accepted';
     };

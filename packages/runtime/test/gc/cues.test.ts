@@ -7,9 +7,9 @@ import {
 } from '../../src/index.ts';
 import { arenaFiles } from '../helpers.ts';
 
-const hp = [{ Name: 'Health', BaseValue: 100, Clamping: { Min: 0, Max: 100 } }];
-const Hit = { Name: 'Hit', DurationPolicy: 'Instant', GameplayCues: ['GameplayCue.Hit'], Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -10 }] };
-const Burn = (name: string, extra: object = {}) => ({ Name: name, DurationPolicy: 'HasDuration', Duration: 3, GameplayCues: ['GameplayCue.Burning'], ...extra });
+const hp = [{ name: 'Health', baseValue: 100, min: 0, max: 100 }];
+const Hit = { name: 'Hit', durationPolicy: 'Instant', gameplayCues: ['GameplayCue.Hit'], modifiers: [{ attribute: 'Health', operation: 'Add', magnitude: -10 }] };
+const Burn = (name: string, extra: object = {}) => ({ name: name, durationPolicy: 'HasDuration', duration: 3, gameplayCues: ['GameplayCue.Burning'], ...extra });
 
 const setup = (effects: object[]) => {
   const group = new ControllerGroup();
@@ -22,9 +22,9 @@ const setup = (effects: object[]) => {
 
 describe('Gameplay Cues (§12)', () => {
   test('normalizeEffect keeps GameplayCues, without duplicates, and leaves them out when there are none', () => {
-    expect(normalizeEffect({ Name: 'E', DurationPolicy: 'Instant', GameplayCues: ['GameplayCue.A', 'GameplayCue.A'] }).cues).toEqual(['GameplayCue.A']);
-    expect('cues' in normalizeEffect({ Name: 'E', DurationPolicy: 'Instant' })).toBe(false);
-    expect(() => normalizeEffect({ Name: 'E', DurationPolicy: 'Instant', GameplayCues: 'GameplayCue.A' })).toThrow(/GameplayCues/);
+    expect(normalizeEffect({ name: 'E', durationPolicy: 'Instant', gameplayCues: ['GameplayCue.A', 'GameplayCue.A'] }).cues).toEqual(['GameplayCue.A']);
+    expect('cues' in normalizeEffect({ name: 'E', durationPolicy: 'Instant' })).toBe(false);
+    expect(() => normalizeEffect({ name: 'E', durationPolicy: 'Instant', gameplayCues: 'GameplayCue.A' })).toThrow(/gameplayCues/);
   });
 
   test('an Instant application fires a burst (Execute) on the target, with its source', () => {
@@ -34,13 +34,13 @@ describe('Gameplay Cues (§12)', () => {
   });
 
   test('a failed application fires no cue (§9.1)', () => {
-    const { a, cues } = setup([{ ...Hit, ApplicationRequiredTags: ['State.Never'] }]);
+    const { a, cues } = setup([{ ...Hit, applicationRequiredTags: ['State.Never'] }]);
     expect(a.applyEffect('Hit').outcome).toBe('rejected');
     expect(cues()).toEqual([]);
   });
 
   test('a looping cue is Add on 0 → 1 and Remove on 1 → 0 of the effects carrying it, per controller (§12.4)', () => {
-    const { group, a, b, cues } = setup([Burn('Lava'), Burn('Torch', { Duration: 5 })]);
+    const { group, a, b, cues } = setup([Burn('Lava'), Burn('Torch', { duration: 5 })]);
     a.applyEffect('Lava');
     b.applyEffect('Lava');
     group.advance(1);
@@ -53,7 +53,7 @@ describe('Gameplay Cues (§12)', () => {
   });
 
   test('an explicit removal stops the looping cue; removing a queued instance does not', () => {
-    const { a, cues } = setup([Burn('Seq', { ExecutionPolicy: 'RunInSequence' })]);
+    const { a, cues } = setup([Burn('Seq', { executionPolicy: 'RunInSequence' })]);
     const first = a.applyEffect('Seq').handle!;
     const queued = a.applyEffect('Seq').handle!;
     a.removeEffect(queued);
@@ -62,8 +62,8 @@ describe('Gameplay Cues (§12)', () => {
   });
 
   test('a periodic execution fires a burst each time (§9.1), after the Add', () => {
-    const { group, a, cues } = setup([Burn('Dot', { Period: { Period: 1, ExecuteOnApplication: true }, Duration: 2.5,
-      Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -1 }] })]);
+    const { group, a, cues } = setup([Burn('Dot', { period: { period: 1, executeOnApplication: true }, duration: 2.5,
+      modifiers: [{ attribute: 'Health', operation: 'Add', magnitude: -1 }] })]);
     a.applyEffect('Dot');
     group.advance(3);
     expect(cues()).toEqual([
@@ -73,8 +73,8 @@ describe('Gameplay Cues (§12)', () => {
     ]);
   });
 
-  const Dot = Burn('Dot', { Period: { Period: 1, ExecuteOnApplication: true }, Duration: 2.5,
-    Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -1 }] });
+  const Dot = Burn('Dot', { period: { period: 1, executeOnApplication: true }, duration: 2.5,
+    modifiers: [{ attribute: 'Health', operation: 'Add', magnitude: -1 }] });
 
   test('every notification carries the instance\'s instigator: a periodic execution and the Remove too (§12.4 Context)', () => {
     const { group, a, b, cues } = setup([Dot]);
@@ -88,7 +88,7 @@ describe('Gameplay Cues (§12)', () => {
   });
 
   test('a queued instance\'s start carries its own instigator, not the one of the instance before it', () => {
-    const { group, a, b, cues } = setup([Burn('Seq', { ExecutionPolicy: 'RunInSequence' })]);
+    const { group, a, b, cues } = setup([Burn('Seq', { executionPolicy: 'RunInSequence' })]);
     a.applyEffect('Seq');
     expect(a.applyEffect('Seq', { source: b }).outcome).toBe('queued');
     group.advance(6);
@@ -150,7 +150,7 @@ describe('Gameplay Cues (§12)', () => {
   });
 
   test('activeCues lists the looping cues that are on, with the first-activated instance and the count (§12.4 GetActiveCues)', () => {
-    const { group, a, b } = setup([Hit, Burn('Burn'), Burn('Seq', { ExecutionPolicy: 'RunInSequence' })]);
+    const { group, a, b } = setup([Hit, Burn('Burn'), Burn('Seq', { executionPolicy: 'RunInSequence' })]);
     const on = () => a.activeCues().map((c) => `${c.cue} ${c.effect} by ${c.source === b ? 'b' : c.source === a ? 'a' : '-'} @${c.level} x${c.count}`);
     a.applyEffect('Hit', { source: b });
     expect(on()).toEqual([]);
@@ -171,8 +171,8 @@ describe('Gameplay Cues (§12)', () => {
   });
 
   test('activeCues: Add contexts at the current time, in the order their first instances became active (§12.4 GetActiveCues)', () => {
-    const Z = { Name: 'Z', DurationPolicy: 'Infinite', GameplayCues: ['GameplayCue.Z', 'GameplayCue.Y'] };
-    const A = { Name: 'A', DurationPolicy: 'Infinite', GameplayCues: ['GameplayCue.A'] };
+    const Z = { name: 'Z', durationPolicy: 'Infinite', gameplayCues: ['GameplayCue.Z', 'GameplayCue.Y'] };
+    const A = { name: 'A', durationPolicy: 'Infinite', gameplayCues: ['GameplayCue.A'] };
     const { group, a, b, cues } = setup([Z, A]);
     a.applyEffect('Z', { source: b });
     group.advance(1);
@@ -189,7 +189,7 @@ describe('Gameplay Cues (§12)', () => {
   });
 
   test('a RunInMerge re-application fires no cue (§9.6)', () => {
-    const { a, cues } = setup([Burn('M', { ExecutionPolicy: 'RunInMerge' })]);
+    const { a, cues } = setup([Burn('M', { executionPolicy: 'RunInMerge' })]);
     a.applyEffect('M');
     expect(a.applyEffect('M').outcome).toBe('merged');
     expect(cues()).toEqual(['Add GameplayCue.Burning on a by a (M@0)']);

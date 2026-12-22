@@ -12,11 +12,11 @@ const ARENA = ['player-1', 'goblin-1', 'goblin-2'];
 
 // The cooldown removal after the wait is a cleanup task: it runs when the attempt is cancelled (§8.6).
 const hold = normalizeAbility({
-  Name: 'Hold',
-  Tasks: [
-    { Type: 'ApplyEffectToOwner', Params: { EffectClass: 'FireballCooldown_5s' } },
-    { Type: 'WaitDelay', Params: { Duration: 10 } },
-    { Type: 'RemoveEffectFromOwner', Params: { EffectClass: 'FireballCooldown_5s' } },
+  name: 'Hold',
+  tasks: [
+    { type: 'ApplyEffectToOwner', params: { effectClass: 'FireballCooldown_5s' } },
+    { type: 'WaitDelay', params: { duration: 10 } },
+    { type: 'RemoveEffectFromOwner', params: { effectClass: 'FireballCooldown_5s' } },
   ],
 });
 
@@ -194,16 +194,16 @@ const codeOf = (f: () => unknown) => {
   return undefined;
 };
 
-/** A world of Arena whose last instance, `stray`, is no placement: a world load created it from `Controller` (§14.6). */
+/** A world of Arena whose last instance, `stray`, is no placement: a world load created it from `controller` (§14.6). */
 function withStray(regionEvents: string[] = []) {
   const w = createWorld(game(), 'Arena', { onRegion: (e) => regionEvents.push(`${e.event} ${e.region} ${e.instance}`) });
   const save = JSON.parse(JSON.stringify(w.save())) as WorldSave;
-  const copy = JSON.parse(JSON.stringify(save.Instances[1]));
-  copy.InstanceId = 'stray';
-  copy.Controller = 'Goblin';
-  copy.Snapshot.OwnerActorID = 'stray';
-  copy.Snapshot.ActiveEffects = copy.Snapshot.ActiveEffects.filter((r: { ActivationOrder?: number }) => r.ActivationOrder === undefined);
-  save.Instances.push(copy);
+  const copy = JSON.parse(JSON.stringify(save.instances[1]));
+  copy.instanceId = 'stray';
+  copy.controller = 'Goblin';
+  copy.snapshot.ownerActorId = 'stray';
+  copy.snapshot.activeEffects = copy.snapshot.activeEffects.filter((r: { activationOrder?: number }) => r.activationOrder === undefined);
+  save.instances.push(copy);
   w.load(save);
   return w;
 }
@@ -247,7 +247,7 @@ describe('world.unload: an instance that is no placement stays (§18.3)', () => 
     const stray = s.controller('stray');
     s.unload();
     // A refused load leaves the world unloaded, with nothing rebuilt and the survivor there.
-    expect(() => s.load({ ...saved, Scene: 'Nowhere' })).toThrow();
+    expect(() => s.load({ ...saved, scene: 'Nowhere' })).toThrow();
     expect(s.getSnapshot().regions).toEqual([]);
     expect(s.getSnapshot().spawnPoints).toEqual([]);
     expect(s.instanceIds).toEqual(['stray']);

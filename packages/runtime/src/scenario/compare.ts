@@ -218,13 +218,13 @@ export function judgeCoreExpectation(exp: CoreExpectation, obs: unknown, tol: To
 }
 
 /**
- * The fields of an expected record a `saved` check compares (README, "Expectations"); `Handle`,
- * `ActivationOrder` and `SourceLastValues` are never compared. `QueueIndex` is written flat.
+ * The fields of an expected record a `saved` check compares (README, "Expectations"); `handle`,
+ * `activationOrder` and `sourceLastValues` are never compared. `queueIndex` is written flat.
  */
-const RECORD_FIELDS = ['EffectClass', 'DurationPolicy', 'Level', 'InstigatorGC', 'SourceAbility', 'RemainingDuration',
-  'PeriodicState', 'QueueIndex', 'CapturedAttributes', 'SetByCallerMagnitudes', 'Stream', 'GrantHandles'] as const;
+const RECORD_FIELDS = ['effectClass', 'durationPolicy', 'level', 'instigatorGC', 'sourceAbility', 'remainingDuration',
+  'periodicState', 'queueIndex', 'capturedAttributes', 'setByCallerMagnitudes', 'stream', 'grantHandles'] as const;
 /** Integer record fields, compared exactly; every other number within the tolerance. */
-const INTEGER_FIELDS = new Set(['Level', 'ExecutionCount', 'QueueIndex']);
+const INTEGER_FIELDS = new Set(['level', 'executionCount', 'queueIndex']);
 
 function valuesEqual(want: unknown, got: unknown, tol: Tolerance, key: string): boolean {
   if (isObj(want)) {
@@ -247,33 +247,33 @@ function judgeSaved(exp: Extract<CoreExpectation, { check: 'saved' }>, doc: unkn
     problems.push(`document: ${e instanceof Error ? e.message : String(e)}`);
     return;
   }
-  if (doc.OwnerActorID !== owner) diff('document.OwnerActorID', owner, doc.OwnerActorID);
+  if (doc.ownerActorId !== owner) diff('document.ownerActorId', owner, doc.ownerActorId);
   if (sets) {
-    const names = doc.AttributeSets.map((x) => x.Name);
+    const names = doc.attributeSets.map((x) => x.name);
     const want = sets.map((x) => x.name);
-    if (names.length !== want.length || names.some((n, i) => n !== want[i])) diff('document.AttributeSets', want, names);
+    if (names.length !== want.length || names.some((n, i) => n !== want[i])) diff('document.attributeSets', want, names);
     else sets.forEach((x, i) => {
-      const held = doc.AttributeSets[i]!.Attributes.map((a) => a.Name).sort();
+      const held = doc.attributeSets[i]!.attributes.map((a) => a.name).sort();
       const wanted = [...x.attributes].sort();
-      if (held.length !== wanted.length || held.some((n, k) => n !== wanted[k])) diff(`document.AttributeSets.${x.name}`, wanted, held);
+      if (held.length !== wanted.length || held.some((n, k) => n !== wanted[k])) diff(`document.attributeSets.${x.name}`, wanted, held);
     });
   }
   // What an advance changes (§14.5).
   if (exp.copies !== undefined) {
-    const copies = doc.AttributeSets.some((set) => set.Attributes.some((a) => a.CurrentValue !== undefined));
+    const copies = doc.attributeSets.some((set) => set.attributes.some((a) => a.currentValue !== undefined));
     if (copies !== exp.copies) diff('copies', exp.copies, copies);
   }
   if (exp.activation_order !== undefined) {
-    const running = doc.ActiveEffects.filter((r) => !isWaiting(r));
-    const ok = exp.activation_order ? running.every((r) => r.ActivationOrder !== undefined) : running.every((r) => r.ActivationOrder === undefined);
-    if (!ok) diff('activation_order', exp.activation_order, running.map((r) => r.ActivationOrder ?? null));
+    const running = doc.activeEffects.filter((r) => !isWaiting(r));
+    const ok = exp.activation_order ? running.every((r) => r.activationOrder !== undefined) : running.every((r) => r.activationOrder === undefined);
+    if (!ok) diff('activation_order', exp.activation_order, running.map((r) => r.activationOrder ?? null));
   }
   if (exp.capture_timestamp !== undefined) {
-    const got = doc.CaptureTimestamp ?? null;
+    const got = doc.captureTimestamp ?? null;
     if (exp.capture_timestamp === null ? got !== null : !numbersEqual(got, exp.capture_timestamp, tol)) diff('capture_timestamp', exp.capture_timestamp, got);
   }
   if (exp.last_handles !== undefined) {
-    for (const [key, field] of [['effect', 'LastEffectHandle'], ['grant', 'LastGrantHandle']] as const) {
+    for (const [key, field] of [['effect', 'lastEffectHandle'], ['grant', 'lastGrantHandle']] as const) {
       const want = exp.last_handles[key];
       if (want === undefined) continue;
       const raw = doc[field];
@@ -282,43 +282,43 @@ function judgeSaved(exp: Extract<CoreExpectation, { check: 'saved' }>, doc: unkn
     }
   }
   // The controller stream (§14.3.6): State and Draws exactly, Profile and Increment not.
-  if (exp.stream !== undefined) judgeStream('stream', exp.stream, doc.Stream, diff);
+  if (exp.stream !== undefined) judgeStream('stream', exp.stream, doc.stream, diff);
   if (exp.base) {
-    const bases = new Map(doc.AttributeSets.flatMap((set) => set.Attributes.map((a) => [a.Name, a.BaseValue] as const)));
+    const bases = new Map(doc.attributeSets.flatMap((set) => set.attributes.map((a) => [a.name, a.baseValue] as const)));
     for (const [name, w] of Object.entries(exp.base)) if (!numbersEqual(bases.get(name), w, tol)) diff(`base.${name}`, w, bases.get(name));
   }
-  // Grant order is ascending Handle (§8.1, §14.2), and a record's GrantHandles are in declaration order.
-  const handles = doc.GrantedAbilities.map((g) => Number(g.Handle));
-  if (handles.some((h, i) => i > 0 && h <= handles[i - 1]!)) diff('document.GrantedAbilities', 'grant order (ascending Handle)', handles);
-  for (const r of doc.ActiveEffects as unknown as { Handle: string; GrantHandles?: string[] }[]) {
-    const held = (r.GrantHandles ?? []).map(Number);
-    if (held.some((h, i) => i > 0 && h <= held[i - 1]!)) diff(`document.ActiveEffects[${r.Handle}].GrantHandles`, 'ascending', held);
+  // Grant order is ascending Handle (§8.1, §14.2), and a record's grantHandles are in declaration order.
+  const handles = doc.grantedAbilities.map((g) => Number(g.handle));
+  if (handles.some((h, i) => i > 0 && h <= handles[i - 1]!)) diff('document.grantedAbilities', 'grant order (ascending handle)', handles);
+  for (const r of doc.activeEffects as unknown as { handle: string; grantHandles?: string[] }[]) {
+    const held = (r.grantHandles ?? []).map(Number);
+    if (held.some((h, i) => i > 0 && h <= held[i - 1]!)) diff(`document.activeEffects[${r.handle}].grantHandles`, 'ascending', held);
   }
   if (exp.grants) {
-    const got = doc.GrantedAbilities.map(({ Handle: _, ...g }) => g);
+    const got = doc.grantedAbilities.map(({ handle: _, ...g }) => g);
     if (!grantsEqual(exp.grants, got)) diff('grants', exp.grants, got);
   }
   if (exp.effects) {
-    const got = doc.ActiveEffects as unknown as Record<string, unknown>[];
+    const got = doc.activeEffects as unknown as Record<string, unknown>[];
     if (got.length !== exp.effects.length) {
-      diff('effects', exp.effects.map((r) => r.EffectClass), got.map((r) => r.EffectClass));
+      diff('effects', exp.effects.map((r) => r.effectClass), got.map((r) => r.effectClass));
       return;
     }
     exp.effects.forEach((w, i) => {
       const g = got[i]!;
       for (const field of RECORD_FIELDS) {
-        const key = field === 'QueueIndex' ? 'ExecutionPolicyState' : field;
-        const want = field === 'QueueIndex' ? (w.QueueIndex === undefined ? undefined : { QueueIndex: w.QueueIndex }) : w[field];
-        if (key === 'Stream') {
+        const key = field === 'queueIndex' ? 'executionPolicyState' : field;
+        const want = field === 'queueIndex' ? (w.queueIndex === undefined ? undefined : { queueIndex: w.queueIndex }) : w[field];
+        if (key === 'stream') {
           // Left out asserts nothing; null: the record has none.
-          if (want === null) { if (Object.hasOwn(g, key)) diff(`effects[${i}].Stream`, null, g[key]); }
-          else if (want !== undefined) judgeStream(`effects[${i}].Stream`, want, g[key], diff);
+          if (want === null) { if (Object.hasOwn(g, key)) diff(`effects[${i}].stream`, null, g[key]); }
+          else if (want !== undefined) judgeStream(`effects[${i}].stream`, want, g[key], diff);
         } else if (want === undefined) {
           if (Object.hasOwn(g, key)) diff(`effects[${i}].${key}`, null, g[key]);
-        } else if (key === 'GrantHandles') {
+        } else if (key === 'grantHandles') {
           // A count: the handle numbers are the runtime's.
           const n = Array.isArray(g[key]) ? (g[key] as unknown[]).length : undefined;
-          if (n !== want) diff(`effects[${i}].GrantHandles`, want, n);
+          if (n !== want) diff(`effects[${i}].grantHandles`, want, n);
         } else if (!valuesEqual(want, g[key], tol, key)) diff(`effects[${i}].${key}`, want, g[key]);
       }
     });
@@ -326,14 +326,14 @@ function judgeSaved(exp: Extract<CoreExpectation, { check: 'saved' }>, doc: unkn
 }
 
 /**
- * A saved stream (§9.5.1, §14.3.6) against `{ State, Draws }`: `State` as decimal text and `Draws`
- * as an integer, both exactly; `Profile` and `Increment` are not compared.
+ * A saved stream (§9.5.1, §14.3.6) against `{ State, Draws }`: `state` as decimal text and `draws`
+ * as an integer, both exactly; `profile` and `increment` are not compared.
  */
 function judgeStream(path: string, want: unknown, got: unknown, diff: (path: string, want: unknown, got: unknown) => void): void {
-  const w = want as { State?: unknown; Draws?: unknown };
+  const w = want as { state?: unknown; draws?: unknown };
   if (!isObj(got)) { diff(path, want, got ?? null); return; }
-  if (got.State !== w.State) diff(`${path}.State`, w.State, got.State);
-  if (!intEqual(got.Draws, w.Draws as number)) diff(`${path}.Draws`, w.Draws, got.Draws);
+  if (got.state !== w.state) diff(`${path}.state`, w.state, got.state);
+  if (!intEqual(got.draws, w.draws as number)) diff(`${path}.draws`, w.draws, got.draws);
 }
 
 /** Two grant lists: the same entries in the same order, each with the same keys and values. */
@@ -343,7 +343,7 @@ function grantsEqual(want: readonly unknown[], got: unknown): boolean {
     const g: unknown = got[i];
     if (!isObj(w) || !isObj(g)) return false;
     const wk = Object.keys(w), gk = Object.keys(g);
-    return wk.length === gk.length && wk.every((k) => Object.hasOwn(g, k) && (k === 'level' || k === 'Level' ? intEqual(g[k], w[k] as number) : g[k] === w[k]));
+    return wk.length === gk.length && wk.every((k) => Object.hasOwn(g, k) && (k === 'level' ? intEqual(g[k], w[k] as number) : g[k] === w[k]));
   });
 }
 
@@ -366,7 +366,7 @@ function savedKind(s: CoreScenario, name: string): { world?: true; owner?: strin
   const owner = s.timeline.find((e) => e.save === name)?.controller;
   if (owner === undefined) return undefined;
   const entry = s.world?.controllers?.find((c) => c.id === owner);
-  return { owner, ...(entry && { sets: [{ name: 'attributes', attributes: entry.attributes.map((a) => (a as { Name: string }).Name) }] }) };
+  return { owner, ...(entry && { sets: [{ name: 'attributes', attributes: entry.attributes.map((a) => (a as { name: string }).name) }] }) };
 }
 
 /**
@@ -374,11 +374,11 @@ function savedKind(s: CoreScenario, name: string): { world?: true; owner?: strin
  * the attributes of its placement's configuration, or of the configuration its entry names.
  * Undefined for a pack world, whose sets are its configurations'.
  */
-function inlineInstanceSets(s: CoreScenario, entry: { InstanceId: string; Controller?: string }): AttributeSetLayout[] | undefined {
+function inlineInstanceSets(s: CoreScenario, entry: { instanceId: string; controller?: string }): AttributeSetLayout[] | undefined {
   if (!s.world) return undefined;
-  const placement = ((s.world.scene?.Placements ?? []) as { InstanceId?: string; Controller?: string }[]).find((p) => p.InstanceId === entry.InstanceId);
-  const config = (s.world.configurations ?? []).find((c) => c.name === (placement?.Controller ?? entry.Controller));
-  return config && [{ name: 'attributes', attributes: config.attributes.map((a) => (a as { Name: string }).Name) }];
+  const placement = ((s.world.scene?.placements ?? []) as { instanceId?: string; controller?: string }[]).find((p) => p.instanceId === entry.instanceId);
+  const config = (s.world.configurations ?? []).find((c) => c.name === (placement?.controller ?? entry.controller));
+  return config && [{ name: 'attributes', attributes: config.attributes.map((a) => (a as { name: string }).name) }];
 }
 
 /**
@@ -397,57 +397,57 @@ function judgeWorldSaved(exp: Extract<CoreExpectation, { check: 'saved' }>, doc:
     return;
   }
   const scene = s.world?.scene ?? s.pack?.scene;
-  const sceneName = typeof scene === 'string' ? scene : (scene as { Name?: string } | undefined)?.Name;
-  if (sceneName !== undefined && doc.Scene !== sceneName) diff('document.Scene', sceneName, doc.Scene);
+  const sceneName = typeof scene === 'string' ? scene : (scene as { name?: string } | undefined)?.name;
+  if (sceneName !== undefined && doc.scene !== sceneName) diff('document.scene', sceneName, doc.scene);
   if (exp.controller !== undefined) {
-    const entry = doc.Instances.find((i) => i.InstanceId === exp.controller);
-    if (!entry) { diff('document.Instances', `an instance ${exp.controller}`, doc.Instances.map((i) => i.InstanceId)); return; }
-    judgeSaved(exp, entry.Snapshot, tol, diff, problems, inlineInstanceSets(s, entry), entry.InstanceId);
-    if (exp.regions !== undefined) judgeRegions(exp.regions, entry.Snapshot, diff);
+    const entry = doc.instances.find((i) => i.instanceId === exp.controller);
+    if (!entry) { diff('document.instances', `an instance ${exp.controller}`, doc.instances.map((i) => i.instanceId)); return; }
+    judgeSaved(exp, entry.snapshot, tol, diff, problems, inlineInstanceSets(s, entry), entry.instanceId);
+    if (exp.regions !== undefined) judgeRegions(exp.regions, entry.snapshot, diff);
     return;
   }
-  if (exp.time !== undefined && !numbersEqual(doc.Time, exp.time, tol)) diff('time', exp.time, doc.Time);
+  if (exp.time !== undefined && !numbersEqual(doc.time, exp.time, tol)) diff('time', exp.time, doc.time);
   if (exp.instances !== undefined) {
-    const got = doc.Instances;
-    if (got.length !== exp.instances.length || got.some((g, i) => g.InstanceId !== exp.instances![i]!.id))
-      diff('instances', exp.instances.map((w) => w.id), got.map((g) => g.InstanceId));
+    const got = doc.instances;
+    if (got.length !== exp.instances.length || got.some((g, i) => g.instanceId !== exp.instances![i]!.id))
+      diff('instances', exp.instances.map((w) => w.id), got.map((g) => g.instanceId));
     else exp.instances.forEach((w, i) => {
       const g = got[i]!;
       if (w.position !== undefined) {
-        const have = g.Position ?? null;
+        const have = g.position ?? null;
         const ok = w.position === null ? have === null : have !== null && w.position.every((x, d) => numbersEqual(have[d], x, tol));
         if (!ok) diff(`instances.${w.id}.position`, w.position, have);
       }
-      if ((g.Controller ?? null) !== (w.controller ?? null)) diff(`instances.${w.id}.controller`, w.controller ?? null, g.Controller ?? null);
-      if ((g.Team ?? null) !== (w.team ?? null)) diff(`instances.${w.id}.team`, w.team ?? null, g.Team ?? null);
+      if ((g.controller ?? null) !== (w.controller ?? null)) diff(`instances.${w.id}.controller`, w.controller ?? null, g.controller ?? null);
+      if ((g.team ?? null) !== (w.team ?? null)) diff(`instances.${w.id}.team`, w.team ?? null, g.team ?? null);
     });
   }
   if (exp.order !== undefined) {
-    const got = doc.Instances.flatMap((i) => i.Snapshot.ActiveEffects.filter((r) => !isWaiting(r))
-      .map((r) => ({ rank: r.ActivationOrder ?? -1, controller: i.InstanceId, effect: r.EffectClass })))
+    const got = doc.instances.flatMap((i) => i.snapshot.activeEffects.filter((r) => !isWaiting(r))
+      .map((r) => ({ rank: r.activationOrder ?? -1, controller: i.instanceId, effect: r.effectClass })))
       .sort((a, b) => a.rank - b.rank).map(({ controller, effect }) => ({ controller, effect }));
     if (got.length !== exp.order.length || got.some((g, i) => g.controller !== exp.order![i]!.controller || g.effect !== exp.order![i]!.effect))
       diff('order', exp.order, got);
   }
   if (exp.copies !== undefined) {
-    const copies = doc.Instances.some((i) => i.Snapshot.AttributeSets.some((set) => set.Attributes.some((a) => a.CurrentValue !== undefined)));
+    const copies = doc.instances.some((i) => i.snapshot.attributeSets.some((set) => set.attributes.some((a) => a.currentValue !== undefined)));
     if (copies !== exp.copies) diff('copies', exp.copies, copies);
   }
   if (exp.capture_timestamp !== undefined) {
     // The world save and every snapshot in it carry the value, or none has one.
     const want = exp.capture_timestamp;
-    const held: [string, number | null][] = [['document', doc.CaptureTimestamp ?? null],
-      ...doc.Instances.map((i): [string, number | null] => [`instances.${i.InstanceId}`, i.Snapshot.CaptureTimestamp ?? null])];
+    const held: [string, number | null][] = [['document', doc.captureTimestamp ?? null],
+      ...doc.instances.map((i): [string, number | null] => [`instances.${i.instanceId}`, i.snapshot.captureTimestamp ?? null])];
     for (const [where, have] of held)
       if (want === null ? have !== null : !numbersEqual(have, want, tol)) diff(`capture_timestamp (${where})`, want, have);
   }
 }
 
-/** The `regions` of a `saved` check against a snapshot's `Regions`: each handle read as a position in `ActiveEffects`. */
-function judgeRegions(want: readonly { Region: string; AppliedEffects: number[] }[], snap: GCSnapshot,
+/** The `regions` of a `saved` check against a snapshot's `regions`: each handle read as a position in `activeEffects`. */
+function judgeRegions(want: readonly { region: string; appliedEffects: number[] }[], snap: GCSnapshot,
   diff: (path: string, want: unknown, got: unknown) => void): void {
-  const at = new Map(snap.ActiveEffects.map((r, i) => [r.Handle, i]));
-  const got = (snap.Regions ?? []).map((m) => ({ Region: m.Region, AppliedEffects: m.AppliedEffects.map((h) => at.get(h) ?? null) }));
+  const at = new Map(snap.activeEffects.map((r, i) => [r.handle, i]));
+  const got = (snap.regions ?? []).map((m) => ({ region: m.region, appliedEffects: m.appliedEffects.map((h) => at.get(h) ?? null) }));
   if (JSON.stringify(got) !== JSON.stringify(want)) diff('regions', want, got);
 }
 
@@ -466,5 +466,5 @@ export function compareCore(scenario: CoreScenario, observations: readonly CoreO
 /** The one Attribute Set of an inline world's snapshot (README, "Saves and restores"), or undefined. */
 function inlineSets(s: CoreScenario): AttributeSetLayout[] | undefined {
   if (!s.world || s.world.controllers || s.world.scene) return undefined;
-  return [{ name: 'attributes', attributes: (s.world.attributes ?? []).map((a) => (a as { Name: string }).Name) }];
+  return [{ name: 'attributes', attributes: (s.world.attributes ?? []).map((a) => (a as { name: string }).name) }];
 }

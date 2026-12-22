@@ -19,8 +19,8 @@ async function main(argv: string[]): Promise<void> {
   const [command, ...rest] = argv;
   if (command === 'validate') {
     if (!rest[0]) fail(USAGE);
-    const { issues } = loadGameDir(resolve(rest[0]));
-    print({ ok: issues.length === 0, issues });
+    const { issues, notes } = loadGameDir(resolve(rest[0]));
+    print({ ok: issues.length === 0, issues, notes });
     process.exit(issues.length ? 1 : 0);
   }
   if (command !== 'play') fail(USAGE);

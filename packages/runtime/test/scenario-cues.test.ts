@@ -1,5 +1,5 @@
 // Gameplay Cues in the core scenario format (conformance/core/README.md, "cues", "active_cues",
-// "Run traces"): an effect's `GameplayCues`, the `cue` events of a trace, and the two checks.
+// "Run traces"): an effect's `gameplayCues`, the `cue` events of a trace, and the two checks.
 import { describe, expect, test } from 'vitest';
 import type { Game } from '../src/game.ts';
 import { compareCore } from '../src/scenario/compare.ts';
@@ -8,7 +8,7 @@ import type { CoreObservation, CoreScenario } from '../src/scenario/types.ts';
 
 const FIRE = 'GameplayCue.Fire';
 const SMOKE = 'GameplayCue.Smoke';
-const health = [{ Name: 'Health', BaseValue: 100 }];
+const health = [{ name: 'Health', baseValue: 100 }];
 
 const scenario = (effects: object[], timeline: object[], expect: object[], duration = 10, world: object = {}) => ({
   id: 'T-cues', series: 'Q', title: '', spec: ['12.4'], duration, timeline,
@@ -27,11 +27,11 @@ const cueEvents = (t: RunTrace) => t.events.flatMap((e, k) => (e.event === 'cue'
   ? [{ k, at: e.at, cue: e.cue, type: e.type, effect: e.effect, ...(e.timeline !== undefined && { timeline: e.timeline }), ...(e.controller && { controller: e.controller }) }]
   : []));
 
-const burn = (extra: object = {}) => ({ Name: 'Burn', DurationPolicy: 'HasDuration', Duration: 2, GameplayCues: [FIRE], ...extra });
+const burn = (extra: object = {}) => ({ name: 'Burn', durationPolicy: 'HasDuration', duration: 2, gameplayCues: [FIRE], ...extra });
 
 describe('cue notifications', () => {
   test('an Instant application sends one Execute, after its applied event and with its state', () => {
-    const hit = { Name: 'Hit', DurationPolicy: 'Instant', Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -10 }], GameplayCues: [FIRE] };
+    const hit = { name: 'Hit', durationPolicy: 'Instant', modifiers: [{ attribute: 'Health', operation: 'Add', magnitude: -10 }], gameplayCues: [FIRE] };
     const s = scenario([hit], [{ at: 1, apply: 'Hit' }], [
       { check: 'cues', sequence: [{ at: 1, cue: FIRE, type: 'Execute', effect: 'Hit' }] },
     ]);
@@ -51,14 +51,14 @@ describe('cue notifications', () => {
   });
 
   test('an explicit removal sends Remove after its removed event', () => {
-    const s = scenario([burn({ DurationPolicy: 'Infinite', Duration: undefined })], [{ at: 0, apply: 'Burn', remove_at: 3 }], [
+    const s = scenario([burn({ durationPolicy: 'Infinite', duration: undefined })], [{ at: 0, apply: 'Burn', remove_at: 3 }], [
       { check: 'cues', sequence: [{ at: 0, cue: FIRE, type: 'Add', effect: 'Burn' }, { at: 3, cue: FIRE, type: 'Remove', effect: 'Burn' }] },
     ]);
     expect(play(s).trace.events.map((e) => e.event)).toEqual(['applied', 'cue', 'removed', 'cue']);
   });
 
   test('two effects with one tag: Add once, Remove from the instance whose end takes the count to 0', () => {
-    const lamp = { Name: 'Lamp', DurationPolicy: 'HasDuration', Duration: 5, GameplayCues: [FIRE] };
+    const lamp = { name: 'Lamp', durationPolicy: 'HasDuration', duration: 5, gameplayCues: [FIRE] };
     const s = scenario([burn(), lamp], [{ at: 0, apply: 'Burn' }, { at: 1, apply: 'Lamp' }], [
       { check: 'cues', sequence: [{ at: 0, cue: FIRE, type: 'Add', effect: 'Burn' }, { at: 6, cue: FIRE, type: 'Remove', effect: 'Lamp' }] },
     ]);
@@ -66,8 +66,8 @@ describe('cue notifications', () => {
   });
 
   test('a tag listed twice counts once: one Execute, one Add, one Remove, one active entry', () => {
-    const hit = { Name: 'Hit', DurationPolicy: 'Instant', GameplayCues: [FIRE, FIRE] };
-    const s = scenario([hit, burn({ GameplayCues: [FIRE, FIRE] })], [{ at: 0, apply: 'Hit' }, { at: 1, apply: 'Burn' }], [
+    const hit = { name: 'Hit', durationPolicy: 'Instant', gameplayCues: [FIRE, FIRE] };
+    const s = scenario([hit, burn({ gameplayCues: [FIRE, FIRE] })], [{ at: 0, apply: 'Hit' }, { at: 1, apply: 'Burn' }], [
       { check: 'cues', sequence: [
         { at: 0, cue: FIRE, type: 'Execute', effect: 'Hit' },
         { at: 1, cue: FIRE, type: 'Add', effect: 'Burn' }, { at: 3, cue: FIRE, type: 'Remove', effect: 'Burn' }] },
@@ -77,7 +77,7 @@ describe('cue notifications', () => {
   });
 
   test('two tags of one effect come in the order the effect lists them', () => {
-    const s = scenario([burn({ GameplayCues: [SMOKE, FIRE] })], [{ at: 0, apply: 'Burn' }], [
+    const s = scenario([burn({ gameplayCues: [SMOKE, FIRE] })], [{ at: 0, apply: 'Burn' }], [
       { check: 'cues', sequence: [
         { at: 0, cue: SMOKE, type: 'Add', effect: 'Burn' }, { at: 0, cue: FIRE, type: 'Add', effect: 'Burn' },
         { at: 2, cue: SMOKE, type: 'Remove', effect: 'Burn' }, { at: 2, cue: FIRE, type: 'Remove', effect: 'Burn' }] },
@@ -87,8 +87,8 @@ describe('cue notifications', () => {
   });
 
   test('a periodic effect: applied, Add, executed, Execute; then Execute after each execution', () => {
-    const poison = { Name: 'Poison', DurationPolicy: 'HasDuration', Duration: 2, Period: { Period: 1, ExecuteOnApplication: true },
-      Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -1 }], GameplayCues: [FIRE] };
+    const poison = { name: 'Poison', durationPolicy: 'HasDuration', duration: 2, period: { period: 1, executeOnApplication: true },
+      modifiers: [{ attribute: 'Health', operation: 'Add', magnitude: -1 }], gameplayCues: [FIRE] };
     const s = scenario([poison], [{ at: 0, apply: 'Poison' }], [
       { check: 'cues', sequence: [
         { at: 0, cue: FIRE, type: 'Add', effect: 'Poison' }, { at: 0, cue: FIRE, type: 'Execute', effect: 'Poison' },
@@ -103,9 +103,9 @@ describe('cue notifications', () => {
   });
 
   test('a failed, a merged and a queued application send nothing', () => {
-    const blocked = burn({ Name: 'Blocked', ApplicationRequiredTags: ['State.Never'] });
-    const shield = burn({ Name: 'Shield', ExecutionPolicy: 'RunInMerge' });
-    const queued = burn({ Name: 'Queued', ExecutionPolicy: 'RunInSequence', GameplayCues: [SMOKE] });
+    const blocked = burn({ name: 'Blocked', applicationRequiredTags: ['State.Never'] });
+    const shield = burn({ name: 'Shield', executionPolicy: 'RunInMerge' });
+    const queued = burn({ name: 'Queued', executionPolicy: 'RunInSequence', gameplayCues: [SMOKE] });
     const s = scenario([blocked, shield, queued], [
       { at: 0, apply: 'Blocked', id: 'x' }, { at: 0, apply: 'Shield' }, { at: 1, apply: 'Shield', id: 'm' },
       { at: 5, apply: 'Queued' }, { at: 6, apply: 'Queued', id: 'q' },
@@ -127,25 +127,25 @@ describe('cue notifications', () => {
   });
 
   test('the cue filter keeps one tag; a wrong sequence is reported', () => {
-    const s = scenario([burn({ GameplayCues: [SMOKE, FIRE] })], [{ at: 0, apply: 'Burn' }], [
+    const s = scenario([burn({ gameplayCues: [SMOKE, FIRE] })], [{ at: 0, apply: 'Burn' }], [
       { check: 'cues', cue: FIRE, sequence: [{ at: 0, cue: FIRE, type: 'Add', effect: 'Burn' }, { at: 2, cue: FIRE, type: 'Remove', effect: 'Burn' }] },
     ]);
     const { observations } = play(s);
-    const wrong = scenario([burn({ GameplayCues: [SMOKE, FIRE] })], [{ at: 0, apply: 'Burn' }], [
+    const wrong = scenario([burn({ gameplayCues: [SMOKE, FIRE] })], [{ at: 0, apply: 'Burn' }], [
       { check: 'cues', cue: FIRE, sequence: [{ at: 2, cue: FIRE, type: 'Remove', effect: 'Burn' }, { at: 0, cue: FIRE, type: 'Add', effect: 'Burn' }] },
     ]);
     expect(compareCore(wrong, observations)).not.toEqual([]);
   });
 
   test('a world without GameplayCues has no cue event and an empty cues sequence', () => {
-    const s = scenario([burn({ GameplayCues: undefined })], [{ at: 0, apply: 'Burn' }], [{ check: 'cues', sequence: [] }]);
+    const s = scenario([burn({ gameplayCues: undefined })], [{ at: 0, apply: 'Burn' }], [{ check: 'cues', sequence: [] }]);
     expect(cueEvents(play(s).trace)).toEqual([]);
   });
 });
 
 describe('active_cues', () => {
-  const lamp = { Name: 'Lamp', DurationPolicy: 'HasDuration', Duration: 5, GameplayCues: [SMOKE, FIRE] };
-  const effects = [burn({ Duration: 4 }), lamp];
+  const lamp = { name: 'Lamp', durationPolicy: 'HasDuration', duration: 5, gameplayCues: [SMOKE, FIRE] };
+  const effects = [burn({ duration: 4 }), lamp];
   const timeline = [{ at: 0, apply: 'Burn', id: 'b', level: 3 }, { at: 1, apply: 'Lamp', id: 'l', level: 2 }];
 
   test('at, after and before: the first active instance of each tag, in the order those became active', () => {
@@ -161,7 +161,7 @@ describe('active_cues', () => {
   });
 
   test('a merge at a new level sends nothing, and active_cues reports the merged level', () => {
-    const s = scenario([burn({ ExecutionPolicy: 'RunInMerge' })], [{ at: 0, apply: 'Burn', level: 1 }, { at: 1, apply: 'Burn', level: 5 }], [
+    const s = scenario([burn({ executionPolicy: 'RunInMerge' })], [{ at: 0, apply: 'Burn', level: 1 }, { at: 1, apply: 'Burn', level: 5 }], [
       { check: 'cues', sequence: [{ at: 0, cue: FIRE, type: 'Add', effect: 'Burn' }, { at: 3, cue: FIRE, type: 'Remove', effect: 'Burn' }] },
       { check: 'active_cues', at: 2, cues: [{ cue: FIRE, effect: 'Burn', level: 5 }] },
     ]);
@@ -169,7 +169,7 @@ describe('active_cues', () => {
   });
 
   test('a restore sends nothing; a restored instance that ends later sends Remove', () => {
-    const s = scenario([burn({ Duration: 4 })], [{ at: 0, apply: 'Burn' }, { at: 1, save: 's' }, { at: 5, restore: 's' }], [
+    const s = scenario([burn({ duration: 4 })], [{ at: 0, apply: 'Burn' }, { at: 1, save: 's' }, { at: 5, restore: 's' }], [
       { check: 'cues', sequence: [
         { at: 0, cue: FIRE, type: 'Add', effect: 'Burn' }, { at: 4, cue: FIRE, type: 'Remove', effect: 'Burn' },
         { at: 8, cue: FIRE, type: 'Remove', effect: 'Burn' }] },
@@ -216,10 +216,10 @@ describe('a pack effect', () => {
   const game = {
     entities: [],
     byType: {
-      attribute_set: { Vitals: { Name: 'Vitals', Attributes: [{ Name: 'Health', DefaultBaseValue: 100 }] } },
-      gameplay_controller: { Hero: { Name: 'Hero', AttributeSets: [{ Name: 'Vitals' }] } },
-      gameplay_effect: { GE_Burn: { $schema: 'gameplay_effect', Name: 'GE_Burn', DurationPolicy: 'HasDuration', Duration: 2,
-        GameplayCues: [FIRE], EffectTags: ['Effect.Fire'] } },
+      attribute_set: { Vitals: { name: 'Vitals', attributes: [{ name: 'Health', defaultBaseValue: 100 }] } },
+      gameplay_controller: { Hero: { name: 'Hero', attributeSets: [{ name: 'Vitals' }] } },
+      gameplay_effect: { GE_Burn: { $schema: 'gameplay_effect', name: 'GE_Burn', durationPolicy: 'HasDuration', duration: 2,
+        gameplayCues: [FIRE], effectTags: ['Effect.Fire'] } },
     },
   } as unknown as Game;
 
@@ -251,8 +251,8 @@ describe('the events check', () => {
 describe('cue checks that leave the effect out (Q11)', () => {
   const BURNING = 'GameplayCue.Burning';
   const effects = [
-    { Name: 'Burn', DurationPolicy: 'HasDuration', Duration: 4, GameplayCues: [BURNING] },
-    { Name: 'Scorch', DurationPolicy: 'HasDuration', Duration: 5, GameplayCues: [BURNING] },
+    { name: 'Burn', durationPolicy: 'HasDuration', duration: 4, gameplayCues: [BURNING] },
+    { name: 'Scorch', durationPolicy: 'HasDuration', duration: 5, gameplayCues: [BURNING] },
   ];
   const timeline = [{ at: 0, apply: 'Burn' }, { at: 1, apply: 'Scorch' }];
   const failures = (expect: object[]) => {

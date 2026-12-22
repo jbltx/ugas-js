@@ -1,7 +1,7 @@
 // The Gameplay Controller (§4): one owner of attributes, tags and active effects, and its clock.
 import { errorCode, isDataErrorCode, UgasError, type DataErrorCode } from '../errors.ts';
 import { Attributes, type AttributeDefinition, type BoundModifier, type ResolvedModifier } from './attributes.ts';
-import { evaluateAttributeBased, normalizeEffect, type AttributeBasedMagnitude, type EffectDefinition, type EffectModifier, type Magnitude } from './effects.ts';
+import { evaluateAttributeBased, isEffectDefinition, normalizeEffect, type AttributeBasedMagnitude, type EffectDefinition, type EffectModifier, type Magnitude } from './effects.ts';
 import { CurveTable, curveValue, type RefusedCurve } from './curves.ts';
 import { TagContainer } from './tags.ts';
 import { forwardOf, overlapCone, overlapSphere } from './spatial.ts';
@@ -10,7 +10,7 @@ import { DeterministicRng, isValidSeed, type RngState } from './rng.ts';
 import { captured, checkCalculation, checkResult, type ExecutionCalculation, type ModifierResult } from './executions.ts';
 import type { AsyncRequestState, ControllerCheckpoint, EffectInstanceState, RestoreOptions } from './checkpoint.ts';
 import {
-  AbilitySystem, normalizeAbility,
+  AbilitySystem, isAbilityDefinition, normalizeAbility,
   type AbilityDefinition, type AbilityHandle, type ActivationCheck, type ActivationResult, type GrantedAbility, type GrantOptions,
   type AsyncActivationRequest, type AsyncValidationOptions, type AttemptEvent, type AttemptStatus, type RefusedGrant,
 } from './abilities.ts';
@@ -65,7 +65,7 @@ export interface CueEvent {
   type: CueType;
   /** The effect that triggered it. */
   effect: string;
-  /** The `Level` of the effect instance that caused it (§9.9). */
+  /** The `level` of the effect instance that caused it (§9.9). */
   level: number;
   at: number;
   /**
@@ -76,7 +76,7 @@ export interface CueEvent {
   source: GameplayController | null;
 }
 
-/** An `ExpirationEffects` entry the runtime could not apply (§9.2 "An unknown name"): `effect` lists `entry`. */
+/** An `expirationEffects` entry the runtime could not apply (§9.2 "An unknown name"): `effect` lists `entry`. */
 export interface RefusedExpirationEffect { effect: string; entry: string; code: DataErrorCode; reason: string }
 
 export interface ApplyResult {
@@ -89,7 +89,7 @@ export interface ApplyResult {
   handle: EffectHandle | null;
   /** `ReplaceOldest` at the cap (§9.6): the oldest instance this application removed. */
   replaced?: EffectHandle;
-  /** `RemoveEffectsWithTags` (§9.1): the instances this application removed, in removal order; absent when none. */
+  /** `removeEffectsWithTags` (§9.1): the instances this application removed, in removal order; absent when none. */
   removed?: EffectHandle[];
 }
 
@@ -110,7 +110,7 @@ export interface AreaTarget { target: GameplayController; handle: EffectHandle |
 
 export interface ApplyOptions {
   /**
-   * The instigator (§9.9 `InstigatorGC`): the controller an `AttributeBased` magnitude with
+   * The instigator (§9.9 `instigatorGC`): the controller an `AttributeBased` magnitude with
    * `Source: Source` reads (§9.4.2). Default: the target itself, as for a self-applied effect or
    * one without an instigator. `null`: the application has no instigator (a region's, §17.4); a
    * `Source: Source` magnitude then reads the target. One whose clock is not at the target's time
@@ -118,22 +118,22 @@ export interface ApplyOptions {
    */
   source?: GameplayController | null;
   /**
-   * The application's `Level` (§9.9), an integer of at least 1 that a curve reads (§9.4.2).
+   * The application's `level` (§9.9), an integer of at least 1 that a curve reads (§9.4.2).
    * Default 1.
    */
   level?: number;
   /**
    * @internal The activation that makes the application (§9.5 rule 3): a Commit or a task. An
-   * effect with `Executions` then takes its seed from `stream`, the activation stream; an attempt
+   * effect with `executions` then takes its seed from `stream`, the activation stream; an attempt
    * that holds none (a State that left it out, §13.8.6) gives no seed, and the instance holds no
    * stream and runs no calculation. Absent: the seed comes from the target's controller stream.
    */
   activation?: { stream?: DeterministicRng | undefined; attempt?: number };
-  /** `SourceAbility` (§14.3.2): the `Name` of the ability whose Commit or task makes the application. */
+  /** `sourceAbility` (§14.3.2): the `name` of the ability whose Commit or task makes the application. */
   sourceAbility?: string;
   /**
    * `EffectContext.WorldOrigin` (§9.9): the point of a positional application (a ground-targeted
-   * cast, an impact). Only an effect with an `Area` reads it, as the origin of its query (§17.3 rule 3).
+   * cast, an impact). Only an effect with an `area` reads it, as the origin of its query (§17.3 rule 3).
    */
   worldOrigin?: Vec3;
 }
@@ -147,19 +147,19 @@ function levelOf(level: number | undefined): number {
 
 export interface ControllerOptions {
   attributes: readonly AttributeDefinition[];
-  /** Effect definitions by `Name`, in entity-schema form or already normalised. */
+  /** Effect definitions by `name`, in entity-schema form or already normalised. */
   effects?: readonly unknown[];
   /**
-   * Looks up an effect by `Name` that is not in `effects`, in entity-schema form or normalised.
+   * Looks up an effect by `name` that is not in `effects`, in entity-schema form or normalised.
    * It is normalised and registered on first use, so an effect this runtime cannot express only
    * throws when something applies it.
    */
   resolveEffect?: (name: string) => unknown;
-  /** The controller's `OwnedTags`: one grant of a generated Infinite effect applied at t = 0 (§9.7). */
+  /** The controller's `ownedTags`: one grant of a generated Infinite effect applied at t = 0 (§9.7). */
   ownedTags?: readonly string[];
-  /** Ability definitions by `Name`, in entity-schema form or already normalised (§8.7). */
+  /** Ability definitions by `name`, in entity-schema form or already normalised (§8.7). */
   abilities?: readonly unknown[];
-  /** Looks up an ability by `Name` that is not in `abilities`; normalised on first grant. */
+  /** Looks up an ability by `name` that is not in `abilities`; normalised on first grant. */
   resolveAbility?: (name: string) => unknown;
   /**
    * The group the controller is created into: controllers that can affect one another share one
@@ -178,7 +178,7 @@ export interface ControllerOptions {
    * directional query needs it. Absent, or a function returning undefined or null: the identity.
    */
   orientation?: Quat | (() => Quat | null | undefined);
-  /** The controller's `Team` (§17.2 team model): a non-empty string, fixed for its lifetime. */
+  /** The controller's `team` (§17.2 team model): a non-empty string, fixed for its lifetime. */
   team?: string;
   /** Asynchronous activation (§8.8): the default timeout and the bound on known attempt IDs. */
   asyncValidation?: AsyncValidationOptions;
@@ -206,7 +206,7 @@ export type Relation = 'Allied' | 'Hostile' | 'Neutral';
 export type TeamModel = (a: GameplayController, b: GameplayController) => Relation;
 
 /**
- * The default team model (§17.2 "Team model"): Allied when both have a `Team` and they are equal,
+ * The default team model (§17.2 "Team model"): Allied when both have a `team` and they are equal,
  * Hostile when both have one and they differ, Neutral when at least one has none.
  */
 export const defaultTeamModel: TeamModel = (a, b) =>
@@ -226,7 +226,7 @@ export class ControllerGroup {
   private readonly calcs = new Map<string, ExecutionCalculation>();
 
   /**
-   * Registers the Execution Calculation an effect names by `CalculatorClass` (§9.5, §15.5), for
+   * Registers the Execution Calculation an effect names by `calculatorClass` (§9.5, §15.5), for
    * every member. A name is registered once; a malformed calculation or a second registration of a
    * name throws `data-refused`. Register before creating the controllers whose effects name it:
    * an effect naming a calculation nobody registered is refused (`unknown-calculation`).
@@ -600,7 +600,7 @@ export interface AbilityEvent { event: 'activated' | 'rejected' | 'ended' | 'can
 
 /** Name of the generated effect holding the owned tags; not a legal entity name. */
 export const OWNED_TAGS_EFFECT = '<OwnedTags>';
-/** Name of a placement's generated `StartupTags` effect (the world's `STARTUP_TAGS_EFFECT`). */
+/** Name of a placement's generated `startupTags` effect (the world's `STARTUP_TAGS_EFFECT`). */
 const STARTUP_TAGS = '<StartupTags>';
 
 interface Instance {
@@ -610,11 +610,11 @@ interface Instance {
   start: number;
   /** Ordering key: when it became active, from the group's one ordering sequence. */
   order: number;
-  /** The `Level` of its application, replaced by a `RunInMerge` re-application (§9.6, §9.9). */
+  /** The `level` of its application, replaced by a `RunInMerge` re-application (§9.6, §9.9). */
   level: number;
   /** The instigator of its application (§9.9), replaced by a `RunInMerge` re-application; null when none. */
   source: GameplayController | null;
-  /** `SourceAbility` of its application (§14.3.2), replaced by a `RunInMerge` re-application. */
+  /** `sourceAbility` of its application (§14.3.2), replaced by a `RunInMerge` re-application. */
   ability?: string;
   expireAt?: number;
   /** A HasDuration instance's duration, evaluated when it was applied; its clock starts when it starts. */
@@ -630,13 +630,13 @@ interface Instance {
   /** Its effect stream (§9.5 rule 3), when it holds one. */
   stream?: DeterministicRng;
   /** Values its calculations capture `OnApplication` (§9.5), by side, taken at its (latest) application. */
-  captures?: { Source?: Record<string, number>; Target?: Record<string, number> };
-  /** The kept value of each `OnExecution` `Source` capture once the instigator is gone (§9.4.2 late read). */
+  captures?: { source?: Record<string, number>; target?: Record<string, number> };
+  /** The kept value of each `OnExecution` `source` capture once the instigator is gone (§9.4.2 late read). */
   sourceLast?: Record<string, number>;
   /** The handles of the grants it holds (§9.8), in declaration order; empty unless it runs. */
   grants: AbilityHandle[];
   /**
-   * The instant of the expiry whose `ExpirationEffects` made this instance (§9.2 "Chains"), when
+   * The instant of the expiry whose `expirationEffects` made this instance (§9.2 "Chains"), when
    * one did: its due time and the clock it was processed at (an expiry due at the same instant as an
    * advance's end is processed at that end, and §9.3 rule 7 is not transitive, so both are kept). A `RunInMerge` merge does not set or clear it: the merged instance is the one first
    * applied, and an expiry applied it only if an expiry made it.
@@ -644,7 +644,7 @@ interface Instance {
   expiryApplied?: { at: number; clock: number };
 }
 
-/** One `GrantedAbilities` entry the runtime grants on this controller (§9.8 rule 7: refused ones are left out). */
+/** One `grantedAbilities` entry the runtime grants on this controller (§9.8 rule 7: refused ones are left out). */
 export interface PlannedGrant { def: AbilityDefinition; entry: EffectAbilityGrant }
 
 /**
@@ -674,9 +674,9 @@ export class GameplayController {
   private readonly unreadableAbilities = new Map<string, { code: DataErrorCode; reason: string }>();
   private readonly refused: RefusedGrant[] = [];
   private readonly refusedExpirations: RefusedExpirationEffect[] = [];
-  /** While an expiry applies its `ExpirationEffects`: that expiry's instant (§9.2 "Chains"). */
+  /** While an expiry applies its `expirationEffects`: that expiry's instant (§9.2 "Chains"). */
   private expiryApplying: { at: number; clock: number } | undefined;
-  /** Per effect definition, the entries of its `GrantedAbilities` this controller grants (§9.8 rule 7). */
+  /** Per effect definition, the entries of its `grantedAbilities` this controller grants (§9.8 rule 7). */
   private readonly grantPlans = new WeakMap<EffectDefinition, { plan: PlannedGrant[]; refused: RefusedGrant[] }>();
   /** The effect definitions whose refused entries `refusedGrants()` already lists: each is reported once. */
   private readonly reportedPlans = new WeakSet<EffectDefinition>();
@@ -687,7 +687,7 @@ export class GameplayController {
    * sequence when they become active, waits when they begin (§9.3 rule 4, §10.7 rules 8 and 9).
    */
   readonly group: ControllerGroup;
-  /** `Team` (§17.2), fixed for the controller's lifetime. */
+  /** `team` (§17.2), fixed for the controller's lifetime. */
   readonly team: string | undefined;
   private readonly anchorSource: Vec3 | (() => Vec3 | null | undefined) | undefined;
   private readonly orientationSource: Quat | (() => Quat | null | undefined) | undefined;
@@ -722,7 +722,7 @@ export class GameplayController {
         this.registerAbility(raw);
       } catch (e) {
         const code = errorCode(e);
-        const name = (raw as { Name?: unknown } | null)?.Name;
+        const name = (raw as { name?: unknown } | null)?.name;
         if (!isDataErrorCode(code) || typeof name !== 'string' || this.abilityRegistry.has(name) || this.unreadableAbilities.has(name)) throw e;
         this.unreadableAbilities.set(name, { code, reason: (e as Error).message });
       }
@@ -751,7 +751,7 @@ export class GameplayController {
   onLeave?: () => void;
 
   /**
-   * @internal The rank of a region's `GrantedTags` effect among the regions of its world, by effect
+   * @internal The rank of a region's `grantedTags` effect among the regions of its world, by effect
    * name: the order the regions are declared (§4.3 step 3, §17.4). Undefined for any other name.
    */
   regionRank?: (effect: string) => number | undefined;
@@ -802,12 +802,12 @@ export class GameplayController {
    * 1. every active attempt is cancelled and every pending one retired, in attempt order (start
    *    order, §8.6, §8.8.1); cleanup tasks and end handlers run;
    * 2. every reference another member holds to it ends: an instance it instigated has no instigator,
-   *    every late `Source` read of it (a live magnitude, one evaluated at a periodic execution) keeps
+   *    every late `source` read of it (a live magnitude, one evaluated at a periodic execution) keeps
    *    the Current Value its Attribute has now, and a supplied target that is this
    *    controller is not selected (§9.4.2, §9.9, §10.8);
    * 3. every effect instance on it is removed, as instances removed together (§9.6): the waiting ones,
    *    then the running ones in activation order, then the generated ones in their fixed order (each
-   *    region's `GrantedTags` in declared order, `StartupTags`, `OwnedTags`), each with its events and cues;
+   *    region's `grantedTags` in declared order, `startupTags`, `ownedTags`), each with its events and cues;
    * 4. the grants that remain are removed, in grant order;
    * 5. it leaves its group (and its world, through `onLeave`); held inputs are dropped.
    *
@@ -846,8 +846,8 @@ export class GameplayController {
       this.lifecycle = 'severed';
       // 3.
       // The others first, as instances removed together; then the generated ones, which have no
-      // rank, in their fixed order: each region's GrantedTags in declared order, then StartupTags,
-      // then OwnedTags (§4.3 step 3, §9.7).
+      // rank, in their fixed order: each region's grantedTags in declared order, then startupTags,
+      // then ownedTags (§4.3 step 3, §9.7).
       const generated = (i: Instance) => i.def.name.startsWith('<');
       for (let left = this.live().filter((i) => !generated(i)); left.length; left = this.live().filter((i) => !generated(i))) this.removeTogether(left);
       for (let left = this.live(); left.length; left = this.live()) this.removeNow(this.generatedInOrder(left)[0]!.handle);
@@ -875,9 +875,9 @@ export class GameplayController {
   }
 
   /**
-   * The generated instances in their fixed order (§4.3 step 3): each region's `GrantedTags` effect in
-   * the order the regions are declared, then the placement's `StartupTags`, then the configuration's
-   * `OwnedTags`; any other (none is left at a destruction) first, in activation order.
+   * The generated instances in their fixed order (§4.3 step 3): each region's `grantedTags` effect in
+   * the order the regions are declared, then the placement's `startupTags`, then the configuration's
+   * `ownedTags`; any other (none is left at a destruction) first, in activation order.
    */
   private generatedInOrder(list: readonly Instance[]): Instance[] {
     const rank = (i: Instance): [number, number] => {
@@ -1217,9 +1217,9 @@ export class GameplayController {
 
   // -------------------------------------------------------------- effects
   /**
-   * Applies an effect to this controller, by registered `Name` or as a definition, at the current
+   * Applies an effect to this controller, by registered `name` or as a definition, at the current
    * time (§9.1, §9.6). `options.source` is the instigator; without it the effect is self-applied.
-   * An effect with an `Area` makes the area application (§17.3) and returns `{ outcome: 'area',
+   * An effect with an `area` makes the area application (§17.3) and returns `{ outcome: 'area',
    * handle: null }`, made or not: `applyEffectInArea` gives its result.
    */
   applyEffect(effect: string | EffectDefinition, options: ApplyOptions = {}): ApplyResult {
@@ -1229,7 +1229,7 @@ export class GameplayController {
 
   /**
    * `ApplyGameplayEffectInArea` (§4, §17.3): the same application as `applyEffect`, with the area
-   * application's result. An effect with no `Area` makes one ordinary application to this
+   * application's result. An effect with no `area` makes one ordinary application to this
    * controller: `made` with this one target and the handle its application returned (null when it
    * failed), or not made, with no target, when §9.1 makes no application (this controller no
    * longer exists, the instigator no longer exists or is on another clock).
@@ -1274,7 +1274,7 @@ export class GameplayController {
     const failed: AreaResult = { made: false, targets: [] };
     const instigator = options.source === undefined ? this : options.source;
     // An area application needs an instigator: its filter and a Cone's direction are relative to
-    // it (§17.3 rules 3 and 4). A scene whose region names an effect with an `Area` is not loaded
+    // it (§17.3 rules 3 and 4). A scene whose region names an effect with an `area` is not loaded
     // (§17.4, §18.2), so no region reaches this; a host call with `source: null` still does, and
     // the application fails.
     if (!instigator) return failed;
@@ -1305,7 +1305,7 @@ export class GameplayController {
     }
     if (radius === undefined || !Number.isFinite(radius) || !(radius > 0)) return failed;
     // Rules 1, 4 and 5: one query relative to the instigator, ordered by distance then creation
-    // order, truncated to MaxTargets.
+    // order, truncated to maxTargets.
     const filter = { requireTags: area.requireTags, excludeTags: area.excludeTags, affiliation: area.affiliation, maxResults: area.maxTargets };
     const hits = area.shape === 'Cone'
       ? overlapCone(instigator, origin, forwardOf(instigator.orientation), radius, area.halfAngleDeg!, filter)
@@ -1355,7 +1355,7 @@ export class GameplayController {
   }
 
   /**
-   * One application (§9.1), then, when it succeeded and its effect lists `RemoveEffectsWithTags`,
+   * One application (§9.1), then, when it succeeded and its effect lists `removeEffectsWithTags`,
    * the removals it makes, in the same operation ("Removal on application"): the application is
    * complete first, events dispatched, then the matching instances held now are removed together
    * (§9.6 rule 5). A merge, a queued and a refreshed application remove too; a failed one does not.
@@ -1369,7 +1369,7 @@ export class GameplayController {
 
   /**
    * The instances a removal on application matches (§9.1 rule 1): running or waiting, of an effect
-   * whose `GrantedTags` or `EffectTags` list one of `tags` or a descendant (whole segments). Never
+   * whose `grantedTags` or `effectTags` list one of `tags` or a descendant (whole segments). Never
    * an instance of the applying effect itself, nor of a runtime-generated effect (§9.7).
    */
   private matchingRemoval(def: EffectDefinition, tags: readonly string[]): Instance[] {
@@ -1413,7 +1413,7 @@ export class GameplayController {
       return this.reject(def, now);
 
     // Test 3 (§9.1): every magnitude that is evaluated at application, and a HasDuration
-    // `Duration`, must evaluate. Modifiers on attributes this controller lacks are skipped first.
+    // `duration`, must evaluate. Modifiers on attributes this controller lacks are skipped first.
     const evaluated = this.evaluateApplication(def, source, level);
     if (!evaluated) return this.reject(def, now);
     const { modifiers, duration } = evaluated;
@@ -1548,7 +1548,7 @@ export class GameplayController {
 
   /**
    * @internal A world load replaced the controllers of `gone` (§14.6 "Load"): an instance they
-   * instigated has an instigator that no longer exists (§9.9), and each late `Source` read of one of
+   * instigated has an instigator that no longer exists (§9.9), and each late `source` read of one of
    * them (a live magnitude, one evaluated at a periodic execution) keeps the Current Value its
    * Attribute has now (§9.4.2): one value per Attribute, the same for every modifier that reads it.
    * An active attempt that targets one of them keeps a target that is not selected (§10 rule 1).
@@ -1624,7 +1624,7 @@ export class GameplayController {
   }
 
   /**
-   * An effect's `DurationPolicy` and `GrantedTags`, without registering or normalizing it: the
+   * An effect's `durationPolicy` and `grantedTags`, without registering or normalizing it: the
    * grant-time cost and cooldown check (§8.3) needs only these, and must not fail on a field this
    * runtime cannot model (such as a `CustomCalculation` duration) until the effect is applied.
    */
@@ -1633,11 +1633,11 @@ export class GameplayController {
     if (known) return { durationPolicy: known.durationPolicy, grantedTags: known.grantedTags, area: known.area !== undefined, removes: known.removeEffectsWithTags !== undefined };
     const raw = this.resolveEffect?.(effect);
     if (raw === undefined || raw === null) throw new Error(`unknown effect ${JSON.stringify(effect)}`);
-    if (isNormalized(raw)) return { durationPolicy: raw.durationPolicy, grantedTags: raw.grantedTags, area: raw.area !== undefined, removes: raw.removeEffectsWithTags !== undefined };
-    const r = raw as { DurationPolicy?: unknown; GrantedTags?: unknown; Area?: unknown; RemoveEffectsWithTags?: unknown };
-    const tags = Array.isArray(r.GrantedTags) ? r.GrantedTags.filter((t): t is string => typeof t === 'string') : [];
-    return { durationPolicy: r.DurationPolicy, grantedTags: tags, area: r.Area !== undefined,
-      removes: Array.isArray(r.RemoveEffectsWithTags) && r.RemoveEffectsWithTags.length > 0 };
+    if (isEffectDefinition(raw)) return { durationPolicy: raw.durationPolicy, grantedTags: raw.grantedTags, area: raw.area !== undefined, removes: raw.removeEffectsWithTags !== undefined };
+    const r = raw as { durationPolicy?: unknown; grantedTags?: unknown; area?: unknown; removeEffectsWithTags?: unknown };
+    const tags = Array.isArray(r.grantedTags) ? r.grantedTags.filter((t): t is string => typeof t === 'string') : [];
+    return { durationPolicy: r.durationPolicy, grantedTags: tags, area: r.area !== undefined,
+      removes: Array.isArray(r.removeEffectsWithTags) && r.removeEffectsWithTags.length > 0 };
   }
 
   /** The registered definition of an effect, resolving it on first use. */
@@ -1645,11 +1645,11 @@ export class GameplayController {
     return this.definition(effect);
   }
 
-  /** Whether `applyEffect` would accept the application now (§9.1 tests, `MaxInstances`); changes nothing. */
+  /** Whether `applyEffect` would accept the application now (§9.1 tests, `maxInstances`); changes nothing. */
   wouldAccept(effect: string | EffectDefinition, options: ApplyOptions = {}): boolean {
     const def = this.definition(effect);
     // An area application has no single answer: each target's is its own (§17.3 rule 6).
-    if (def.area) throw new UgasError('not-implemented', `effect ${JSON.stringify(def.name)}: wouldAccept has no answer for an effect with an Area (§17.3)`);
+    if (def.area) throw new UgasError('not-implemented', `effect ${JSON.stringify(def.name)}: wouldAccept has no answer for an effect with an area (§17.3)`);
     if (!def.requiredTags.every((t) => this.tags.matches(t)) || def.blockedTags.some((t) => this.tags.matches(t))) return false;
     const evaluated = this.evaluateApplication(def, options.source ?? this, levelOf(options.level));
     if (!evaluated) return false;
@@ -1664,7 +1664,7 @@ export class GameplayController {
 
   // ------------------------------------------------------------ abilities
   /**
-   * Grants an ability by registered `Name` or as a definition (§4.5 `GrantAbility`). A grant the
+   * Grants an ability by registered `name` or as a definition (§4.5 `GrantAbility`). A grant the
    * runtime refuses (§4.3: an extension task it does not implement, a cost or cooldown of the wrong
    * kind, an ability it cannot find or read) returns `null`, the invalid handle, is listed by
    * `refusedGrants()`, and changes nothing else. Only a programming error throws.
@@ -1710,7 +1710,7 @@ export class GameplayController {
   }
 
   /**
-   * @internal The entries of an effect's `GrantedAbilities` this controller grants, in declaration
+   * @internal The entries of an effect's `grantedAbilities` this controller grants, in declaration
    * order, with the ability each names (§9.8 rule 7: an entry whose ability the runtime refuses is
    * left out). Computed once per definition. `report`: list the refused entries in
    * `refusedGrants()`, once per definition.
@@ -1740,7 +1740,7 @@ export class GameplayController {
   }
 
   /**
-   * Reads the `GrantedAbilities` of an effect now and lists its refused entries in
+   * Reads the `grantedAbilities` of an effect now and lists its refused entries in
    * `refusedGrants()` (§9.8 rule 7), as a load does for each effect of the game that grants.
    * An application reports nothing again. Throws as `applyEffect` does for an effect it cannot read.
    */
@@ -1907,7 +1907,7 @@ export class GameplayController {
 
   /**
    * The §8.3 cost check for an Instant cost effect: its modifiers applied to each Base Value in
-   * authored order, without clamping, leave it at or above the attribute's resolved `Min` (0 when none).
+   * authored order, without clamping, leave it at or above the attribute's resolved `min` (0 when none).
    * A cost that cannot be worked out is not affordable: a modifier on an attribute this controller
    * does not register, or a magnitude whose backing attribute it does not register, answers `false`.
    * Unlike an ordinary application (§9.1), such a modifier is not skipped. A curve is read at
@@ -1979,7 +1979,7 @@ export class GameplayController {
   }
 
   /**
-   * The late `Source` reads of an instance's calculations (`OnExecution` Source captures, §9.4.2)
+   * The late `source` reads of an instance's calculations (`OnExecution` Source captures, §9.4.2)
    * on an instigator that is another controller: each Attribute's Current Value now, or its kept
    * value once the instigator is gone. Undefined when there are none.
    */
@@ -1998,7 +1998,7 @@ export class GameplayController {
   private calculationsOf(def: EffectDefinition): { name: string; calc: ExecutionCalculation }[] {
     return (def.executions ?? []).map((name) => {
       const calc = this.group.calculation(name);
-      if (!calc) throw new UgasError('unknown-calculation', `effect ${JSON.stringify(def.name)}: Executions names calculation ${JSON.stringify(name)}, which is not registered (§9.5, §15.5)`);
+      if (!calc) throw new UgasError('unknown-calculation', `effect ${JSON.stringify(def.name)}: executions names calculation ${JSON.stringify(name)}, which is not registered (§9.5, §15.5)`);
       return { name, calc };
     });
   }
@@ -2008,10 +2008,10 @@ export class GameplayController {
    * this controller, Current Values. Null when a captured Attribute, of either capture time, is not
    * registered on the side it reads: the magnitude cannot be evaluated (§9.1 test 3).
    */
-  private captureOnApplication(calcs: readonly { calc: ExecutionCalculation }[], source: GameplayController): { Source?: Record<string, number>; Target?: Record<string, number> } | null {
-    const out: { Source?: Record<string, number>; Target?: Record<string, number> } = {};
+  private captureOnApplication(calcs: readonly { calc: ExecutionCalculation }[], source: GameplayController): { source?: Record<string, number>; target?: Record<string, number> } | null {
+    const out: { source?: Record<string, number>; target?: Record<string, number> } = {};
     for (const { calc } of calcs)
-      for (const [side, list, gc] of [['Source', calc.sourceCaptures, source], ['Target', calc.targetCaptures, this]] as const)
+      for (const [side, list, gc] of [['source', calc.sourceCaptures, source], ['target', calc.targetCaptures, this]] as const)
         for (const c of list ?? []) {
           if (!gc.attributes.has(c.attribute)) return null;
           if (c.captureTime === 'OnApplication') (out[side] ??= {})[c.attribute] = gc.attributes.current(c.attribute);
@@ -2025,7 +2025,7 @@ export class GameplayController {
    * does not register are skipped, as a Modifier's are (§9.1).
    */
   private runCalculations(calcs: readonly { name: string; calc: ExecutionCalculation }[],
-    x: { def: EffectDefinition; level: number; source: GameplayController | null; captures: { Source?: Record<string, number>; Target?: Record<string, number> }; stream: DeterministicRng; sourceLast?: Record<string, number> },
+    x: { def: EffectDefinition; level: number; source: GameplayController | null; captures: { source?: Record<string, number>; target?: Record<string, number> }; stream: DeterministicRng; sourceLast?: Record<string, number> },
     at: number): ResolvedModifier[] {
     const rng = x.stream;
     const context = { rng: { nextFloat: () => rng.nextFloat(), nextInt: (a: number, b: number) => rng.nextInt(a, b) }, effect: x.def.name, level: x.level, at };
@@ -2034,7 +2034,7 @@ export class GameplayController {
       const side = (which: 'Source' | 'Target') => {
         const values = new Map<string, number>();
         for (const c of (which === 'Source' ? calc.sourceCaptures : calc.targetCaptures) ?? []) {
-          if (c.captureTime === 'OnApplication') { const v = x.captures[which]?.[c.attribute]; if (v !== undefined) values.set(c.attribute, v); continue; }
+          if (c.captureTime === 'OnApplication') { const v = x.captures[which === 'Source' ? 'source' : 'target']?.[c.attribute]; if (v !== undefined) values.set(c.attribute, v); continue; }
           // OnExecution: read now. A Source read once the instigator is gone is its kept value (§9.4.2).
           if (which === 'Target') values.set(c.attribute, this.attributes.current(c.attribute));
           else if (x.source) values.set(c.attribute, x.source.attributes.current(c.attribute));
@@ -2046,7 +2046,7 @@ export class GameplayController {
       const results: readonly ModifierResult[] = calc.execute(side('Source'), side('Target'), context);
       for (const r of results) {
         checkResult(name, r);
-        if (this.attributes.has(r.Attribute)) out.push({ attribute: r.Attribute, operation: r.Operation, magnitude: r.Magnitude });
+        if (this.attributes.has(r.attribute)) out.push({ attribute: r.attribute, operation: r.operation, magnitude: r.magnitude });
       }
     }
     return out;
@@ -2117,9 +2117,9 @@ export class GameplayController {
    * and cues, a `RunInSequence` successor's start, all done by `end`), each listed effect is applied
    * to this controller, in listed order, in the same operation, before the next expiry of the
    * instant. Only an expiry calls this; no removal does. Each is an ordinary application with the
-   * instance's `Level`, instigator and source ability; no activation, so a seed comes from this
+   * instance's `level`, instigator and source ability; no activation, so a seed comes from this
    * controller's stream (§9.5 rule 3). An instance with no instigator (a region's, or one whose
-   * instigator is gone, `detachFrom`) applies with none: `Source` reads the target and an `Area` is
+   * instigator is gone, `detachFrom`) applies with none: `source` reads the target and an `area` is
    * not made. The results are returned to nobody. §13.7: a client's simulated step applies none.
    * An entry that names no effect this runtime has is reported (`refusedExpirationEffects`) and
    * applies nothing; the next entry is applied.
@@ -2144,7 +2144,7 @@ export class GameplayController {
   private applyExpirationList(inst: Instance, names: readonly string[]): void {
     for (const name of names) {
       if (!this.registry.has(name) && (this.resolveEffect?.(name) ?? undefined) === undefined) {
-        this.reportExpirationEntry(inst.def.name, name, 'data-refused', `effect ${JSON.stringify(inst.def.name)}: ExpirationEffects names ${JSON.stringify(name)}, an effect the runtime does not have (§9.2)`);
+        this.reportExpirationEntry(inst.def.name, name, 'data-refused', `effect ${JSON.stringify(inst.def.name)}: expirationEffects names ${JSON.stringify(name)}, an effect the runtime does not have (§9.2)`);
         continue;
       }
       let def: EffectDefinition;
@@ -2169,7 +2169,7 @@ export class GameplayController {
   }
 
   /**
-   * Every `ExpirationEffects` entry this controller could not apply (§9.2 "An unknown name"): an
+   * Every `expirationEffects` entry this controller could not apply (§9.2 "An unknown name"): an
    * authoring error, reported once per effect and entry, in the order found (at an expiry). The
    * entry applies nothing; the effect behaves as if it were absent.
    */
@@ -2289,7 +2289,7 @@ export class GameplayController {
   }
 
   private register(raw: unknown): EffectDefinition {
-    const def = isNormalized(raw) ? raw : normalizeEffect(raw);
+    const def = isEffectDefinition(raw) ? raw : normalizeEffect(raw);
     if (this.registry.has(def.name)) throw new UgasError('data-refused', `effect ${JSON.stringify(def.name)} is registered twice`);
     this.calculationsOf(def);
     this.registry.set(def.name, def);
@@ -2304,8 +2304,8 @@ export class GameplayController {
   /**
    * What one application evaluates when it is made (§9.4.2), also for an instance that then waits
    * in a RunInSequence queue: the applicable modifiers with `Snapshot: true` magnitudes captured,
-   * and a HasDuration effect's `Duration`; every other `AttributeBased` magnitude is bound to the
-   * controller it reads: `Source: Source` the instigator `source`, `Target` this one. Null when
+   * and a HasDuration effect's `duration`; every other `AttributeBased` magnitude is bound to the
+   * controller it reads: `Source: Source` the instigator `source`, `target` this one. Null when
    * test 3 of §9.1 fails: a magnitude reads an attribute that controller does not register, or the
    * duration is not finite and above zero.
    */
@@ -2344,7 +2344,7 @@ export class GameplayController {
     return this.attributes.hasCycle();
   }
 
-  /** @internal The definition of an ability by `Name` (§14.2: a capture reads an active attempt's cleanup tasks). */
+  /** @internal The definition of an ability by `name` (§14.2: a capture reads an active attempt's cleanup tasks). */
   abilityDefinitionOf(name: string): AbilityDefinition {
     return this.abilityDefinition(name);
   }
@@ -2377,7 +2377,7 @@ export class GameplayController {
   }
 
   private registerAbility(raw: unknown): AbilityDefinition {
-    const def = isObjectWith(raw, 'abilityTags') ? raw as AbilityDefinition : normalizeAbility(raw);
+    const def = isAbilityDefinition(raw) ? raw : normalizeAbility(raw);
     if (this.abilityRegistry.has(def.name)) throw new UgasError('data-refused', `ability ${JSON.stringify(def.name)} is registered twice`);
     this.abilityRegistry.set(def.name, def);
     return def;
@@ -2428,15 +2428,8 @@ function isCurve(m: Magnitude | undefined): m is { type: 'Curve'; curve: string;
   return typeof m === 'object' && m.type === 'Curve';
 }
 
-function isNormalized(v: unknown): v is EffectDefinition {
-  return typeof v === 'object' && v !== null && 'durationPolicy' in v && 'name' in v;
-}
 
-function isObjectWith(v: unknown, key: string): boolean {
-  return typeof v === 'object' && v !== null && key in v;
-}
-
-function setCaptures(inst: Instance, captures: { Source?: Record<string, number>; Target?: Record<string, number> }): void {
-  if (captures.Source || captures.Target) inst.captures = captures;
+function setCaptures(inst: Instance, captures: { source?: Record<string, number>; target?: Record<string, number> }): void {
+  if (captures.source || captures.target) inst.captures = captures;
   else delete inst.captures;
 }

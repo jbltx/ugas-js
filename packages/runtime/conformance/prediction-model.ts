@@ -11,7 +11,7 @@
 // - A `target` is an enemy controller in the same group, never advanced, that the ability's
 //   `ApplyEffectToTarget` hits (`Hit`, or `HitAuthorityOnly` tagged `Gameplay.Effect.AuthoritativeOnly` for `authority_only`); while
 //   predicting, the client turns it into an overlay and the enemy is never changed.
-// - `blocked_by`: the node's ability lists `ActivationBlockedTags`, so its real §8.3 check refuses
+// - `blocked_by`: the node's ability lists `activationBlockedTags`, so its real §8.3 check refuses
 //   it (BlockedTags) while the controller holds any of them. A label `b:s` blocks through the tag
 //   of node b:s's cooldown and owned tags; any label also blocks through `Held.E<i>`, the tag every
 //   effect of that name in a `state` grants (i numbers the names as first met).
@@ -70,11 +70,11 @@ export function runPredictionFixture(f: BehaviorFixture): BehaviorObservation[] 
   const tick = (init.tick_mana as number | undefined) ?? 0;
   const tickDraws = (init.tick_draws as number | undefined) ?? 0;
   const effects = new Map<string, unknown>([
-    ['Hit', { Name: 'Hit', DurationPolicy: 'Instant', Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -1 }] }],
-    ['HitAuthorityOnly', { Name: 'HitAuthorityOnly', DurationPolicy: 'Instant', EffectTags: ['Gameplay.Effect.AuthoritativeOnly'], Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -1 }] }],
-    ['Broken', { Name: 'Broken', DurationPolicy: 'HasDuration' }], // refused by the spec: no Duration
-    ['Late', { Name: 'Late', DurationPolicy: 'Instant', Executions: [{ CalculatorClass: 'Secret' }] }], // Secret: Predictable false
-    ['Regen', { Name: 'Regen', DurationPolicy: 'Infinite', Period: { Period: period || 1 }, Modifiers: [{ Attribute: 'Mana', Operation: 'Add', Magnitude: tick }], ...(tickDraws && { Executions: [{ CalculatorClass: 'Draws' }] }) }],
+    ['Hit', { name: 'Hit', durationPolicy: 'Instant', modifiers: [{ attribute: 'Health', operation: 'Add', magnitude: -1 }] }],
+    ['HitAuthorityOnly', { name: 'HitAuthorityOnly', durationPolicy: 'Instant', effectTags: ['Gameplay.Effect.AuthoritativeOnly'], modifiers: [{ attribute: 'Health', operation: 'Add', magnitude: -1 }] }],
+    ['Broken', { name: 'Broken', durationPolicy: 'HasDuration' }], // refused by the spec: no Duration
+    ['Late', { name: 'Late', durationPolicy: 'Instant', executions: [{ calculatorClass: 'Secret' }] }], // Secret: Predictable false
+    ['Regen', { name: 'Regen', durationPolicy: 'Infinite', period: { period: period || 1 }, modifiers: [{ attribute: 'Mana', operation: 'Add', magnitude: tick }], ...(tickDraws && { executions: [{ calculatorClass: 'Draws' }] }) }],
   ]);
   const abilities = new Map<string, Obj>();
   const hidden = new Set<string>(); // abilities granted from their definition, not resolvable by name
@@ -98,15 +98,15 @@ export function runPredictionFixture(f: BehaviorFixture): BehaviorObservation[] 
     const blockedBy = (node.blocked_by as string[] | undefined) ?? [];
     const name = `${label}@${cost}${node.target ? `>${node.target}` : ''}${node.authority_only ? '!' : ''}${flags.local ? '+local' : ''}${flags.late ? '+late' : ''}${blockedBy.length ? `#${JSON.stringify(blockedBy)}` : ''}${node.draws ? `*${node.draws as number}` : ''}`;
     if (!abilities.has(name)) {
-      effects.set(`Cost@${cost}`, { Name: `Cost@${cost}`, DurationPolicy: 'Instant', Modifiers: [{ Attribute: 'Mana', Operation: 'Add', Magnitude: -cost }] });
-      effects.set(cooldownTag(label), { Name: cooldownTag(label), DurationPolicy: 'Infinite', GrantedTags: [cooldownTag(label)] });
+      effects.set(`Cost@${cost}`, { name: `Cost@${cost}`, durationPolicy: 'Instant', modifiers: [{ attribute: 'Mana', operation: 'Add', magnitude: -cost }] });
+      effects.set(cooldownTag(label), { name: cooldownTag(label), durationPolicy: 'Infinite', grantedTags: [cooldownTag(label)] });
       abilities.set(name, {
-        Name: name, Cost: `Cost@${cost}`, Cooldown: cooldownTag(label), Tags: { ActivationOwnedTags: [ownedTag(label)], ...(blockedBy.length && { ActivationBlockedTags: blockersOf(blockedBy) }) },
-        Tasks: [
-          ...(node.target ? [{ Type: 'ApplyEffectToTarget', Params: { EffectClass: node.authority_only ? 'HitAuthorityOnly' : 'Hit' } }] : []),
-          ...(flags.local ? [{ Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Broken' } }] : []),
-          ...(flags.late ? [{ Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Late' } }] : []),
-          { Type: 'WaitGameplayEvent', Params: { EventTag: 'Event.Never' } },
+        name: name, cost: `Cost@${cost}`, cooldown: cooldownTag(label), activationOwnedTags: [ownedTag(label)], ...(blockedBy.length && { activationBlockedTags: blockersOf(blockedBy) }),
+        tasks: [
+          ...(node.target ? [{ type: 'ApplyEffectToTarget', params: { effectClass: node.authority_only ? 'HitAuthorityOnly' : 'Hit' } }] : []),
+          ...(flags.local ? [{ type: 'ApplyEffectToOwner', params: { effectClass: 'Broken' } }] : []),
+          ...(flags.late ? [{ type: 'ApplyEffectToOwner', params: { effectClass: 'Late' } }] : []),
+          { type: 'WaitGameplayEvent', params: { eventTag: 'Event.Never' } },
         ],
       });
       if (flags.late) hidden.add(name);
@@ -129,17 +129,17 @@ export function runPredictionFixture(f: BehaviorFixture): BehaviorObservation[] 
   for (const s of f.steps) if (s.op === 'submit') requestOf(s.args ?? {});
 
   // The enemy shares the group, so an attempt's target is named in a checkpoint by its group id.
-  // `Draws` draws `tick_draws` words from the instance's effect stream at each execution and writes nothing.
+  // `draws` draws `tick_draws` words from the instance's effect stream at each execution and writes nothing.
   const group = new ControllerGroup({ monotonicClock: 'host', calculations: {
     Secret: { predictable: false, execute: () => [] },
     Draws: { execute: (_s, _t, c) => { for (let i = 0; i < tickDraws; i++) c.rng.nextFloat(); return []; } },
   } });
   const gc = new GameplayController({
     group,
-    attributes: [{ Name: 'Mana', BaseValue: (init.mana as number | undefined) ?? 100 }],
+    attributes: [{ name: 'Mana', baseValue: (init.mana as number | undefined) ?? 100 }],
     resolveEffect: (n) => effects.get(n), resolveAbility: (n) => (hidden.has(n) ? undefined : abilities.get(n)),
   });
-  const enemy = new GameplayController({ group, attributes: [{ Name: 'Health', BaseValue: 100 }] });
+  const enemy = new GameplayController({ group, attributes: [{ name: 'Health', baseValue: 100 }] });
   const handles = new Map<string, number>();
   for (const [name, def] of abilities) handles.set(name, gc.grantAbility(hidden.has(name) ? normalizeAbility(def) : name)!);
   if (period) {
@@ -190,7 +190,7 @@ export function runPredictionFixture(f: BehaviorFixture): BehaviorObservation[] 
       inst(effects.has(cooldownTag(label)) ? cooldownTag(label) : marker(cooldownTag(label), [cooldownTag(label)]));
     for (const label of state.tags as string[]) {
       const ability = submitted.get(label);
-      const tasks = ability ? (abilities.get(ability)!.Tasks as Json[]).length : 0;
+      const tasks = ability ? (abilities.get(ability)!.tasks as Json[]).length : 0;
       const owned = inst(marker(ability ? activationOwnedTagsEffect(ability) : `<ActivationOwnedTags ${label}>`, [ownedTag(label)]));
       if (ability)
         cp.abilities.active.push({ id: attempt++, grant: handles.get(ability)!, cursor: tasks - 1, ownedTags: owned, wait: { began: 0, tagAdded: [], tagRemoved: [], events: ['Event.Never'], inputs: [] }, attemptId: label });
