@@ -1,5 +1,20 @@
 # @ugas/viewer
 
+## 0.10.0
+
+### Minor Changes
+
+- f473eb5: [Changed] The pin moves to `@ugas/spec` 1.0.0-draft.31. Game data can now use the short forms: a controller without `OwnerActor`, a number for a magnitude, and a string entry in a controller's `AttributeSets`, `GrantedAbilities` and `StartupEffects`, a placement's `StartupEffects` and a tag registry's `Tags`. A long form loads and plays as before.
+- 5de1902: [Added] A scene placement's `StartupEffects` entry may be a string, read as the entry with only `EffectClass` (§18.2, §4.6).
+- a06efb8: [Added] The runtime reads the short forms of §4.6 and §9.4.2 as their long forms: a string entry in a controller's `AttributeSets`, `GrantedAbilities` or `StartupEffects`, and a number magnitude.
+
+### Patch Changes
+
+- Updated dependencies [f473eb5]
+- Updated dependencies [5de1902]
+- Updated dependencies [a06efb8]
+  - @ugas/runtime@0.10.0
+
 ## 0.9.1
 
 ### Patch Changes
