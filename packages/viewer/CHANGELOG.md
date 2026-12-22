@@ -1,5 +1,15 @@
 # @ugas/viewer
 
+## 0.9.1
+
+### Patch Changes
+
+- 3d38da4: [Changed] The pin moves to `@ugas/spec` 1.0.0-draft.30, which changes the package's skills only. No spec text, schema or conformance scenario changed, and the runtime behaves the same.
+- 965a37a: [Changed] A load accepts an effect record whose `SourceAbility` names an ability the data defines and the runtime cannot read: the instance keeps the name (§14.3.2, §14.4.1). It was refused as `unknown-reference`. A name no data defines is still refused.
+- Updated dependencies [3d38da4]
+- Updated dependencies [965a37a]
+  - @ugas/runtime@0.9.1
+
 ## 0.9.0
 
 ### Minor Changes
