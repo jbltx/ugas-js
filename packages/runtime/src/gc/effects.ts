@@ -202,6 +202,9 @@ export function normalizeEffect(raw: unknown): EffectDefinition {
     return v as string[];
   };
 
+  // §9.2: a period does not infer a policy; with neither duration nor policy the effect is refused.
+  if (raw.period !== undefined && raw.duration === undefined && raw.durationPolicy === undefined)
+    fail('period', 'an effect with a period writes a duration or durationPolicy: Infinite (§9.2)');
   const durationPolicy = longDurationPolicy(raw) as DurationPolicy;
   if (!DURATION_POLICIES.has(durationPolicy)) fail('durationPolicy', `unknown value ${JSON.stringify(raw.durationPolicy)}`);
   const executionPolicy = (raw.executionPolicy ?? 'RunInParallel') as ExecutionPolicy;

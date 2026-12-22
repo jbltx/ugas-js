@@ -70,8 +70,21 @@ describe('§9.2: an effect without durationPolicy', () => {
   test('is HasDuration with a duration and Instant without, normalized as the one with the policy written', () => {
     expect(normalizeEffect({ name: 'E', duration: 2, modifiers: mod })).toEqual(normalizeEffect({ name: 'E', durationPolicy: 'HasDuration', duration: 2, modifiers: mod }));
     expect(normalizeEffect({ name: 'E', modifiers: mod })).toEqual(normalizeEffect({ name: 'E', durationPolicy: 'Instant', modifiers: mod }));
-    // A period and no duration: an Instant effect with a period, read as a written Instant one is.
-    expect(normalizeEffect({ name: 'E', period: { period: 1 } })).toEqual(normalizeEffect({ name: 'E', durationPolicy: 'Instant', period: { period: 1 } }));
+  });
+
+  test('a period with neither duration nor policy is refused; a written Instant or a duration beside it is not', () => {
+    const msg = 'effect "Bleed": period: an effect with a period writes a duration or durationPolicy: Infinite (§9.2)';
+    expect(refusal(() => normalizeEffect({ name: 'Bleed', period: { period: 1 } }))).toEqual(['data-refused', msg]);
+    expect(refusal(() => normalizeEffect({ name: 'Bleed', period: 1 }))).toEqual(['data-refused', msg]);
+    // A written Instant beside a period is accepted as before, the period unused.
+    const instant = normalizeEffect({ name: 'E', durationPolicy: 'Instant', period: { period: 1 } });
+    expect(instant.durationPolicy).toBe('Instant');
+    expect(instant.period).toBeUndefined();
+    // A period with a duration and no policy: HasDuration and periodic.
+    const timed = normalizeEffect({ name: 'E', duration: 3, period: 1 });
+    expect(timed.durationPolicy).toBe('HasDuration');
+    expect(timed.period).toEqual({ period: 1, executeOnApplication: false });
+    expect(timed).toEqual(normalizeEffect({ name: 'E', durationPolicy: 'HasDuration', duration: 3, period: 1 }));
   });
 
   test('expires by its duration, as the one with HasDuration written', () => {
