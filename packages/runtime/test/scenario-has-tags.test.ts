@@ -83,7 +83,7 @@ describe('state has_tags', () => {
   });
 
   // The grading API validates the scenario against @ugas/spec's format schema (grade.ts): the
-  // pinned schema lists has_tags on a state check since 1.0.0-draft.30.
+  // pinned schema lists has_tags on a state check since 1.0.0-draft.31.
   test('the grading API grades T08 to a pass', () => {
     const r = gradeScenario({} as never, T08);
     expect(r.error).toBeUndefined();

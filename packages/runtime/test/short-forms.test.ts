@@ -156,3 +156,50 @@ describe('§9.4.2: a number magnitude', () => {
     expect(p(2)).toEqual(p(sf(2)));
   });
 });
+
+describe('through a game directory: loadGame validates with the pinned schema', () => {
+  const V = 'https://ugas.jbltx.com/v1.0.0-draft.31/schemas';
+  const doc = (type: string, body: string) => `$schema: ${V}/${type}.json\n${body}`;
+  // The same additions to the arena game, written with every short form and with none.
+  const written = (shortForms: boolean): Game => {
+    const s = shortForms;
+    const text = [
+      doc('gameplay_tag', `Tags:\n${s ? '  - State.Slimy\n' : '  - Tag: State.Slimy\n'}`),
+      doc('gameplay_effect', `Name: GE_Regen\nDurationPolicy: HasDuration\nDuration: ${s ? '4' : '{ Type: ScalableFloat, Value: 4 }'}\nModifiers:\n  - Attribute: Health\n    Operation: Add\n    Magnitude: ${s ? '1' : '{ Type: ScalableFloat, Value: 1 }'}\n`),
+      doc('gameplay_effect', `Name: GE_Armor\nDurationPolicy: Infinite\nModifiers:\n  - Attribute: Armor\n    Operation: Add\n    Magnitude: ${s ? '2' : '{ Type: ScalableFloat, Value: 2 }'}\n`),
+      doc('gameplay_controller', [
+        'Name: Slime',
+        ...(s ? [] : ['OwnerActor: {}']),
+        'AttributeSets:', s ? '  - VitalStatsSet' : '  - Name: VitalStatsSet', '  - Name: CombatStatsSet\n    Attributes:\n      - Name: Armor\n        BaseValue: 3',
+        'GrantedAbilities:', s ? '  - FireballAbility' : '  - AbilityClass: FireballAbility', '  - AbilityClass: FireballAbility\n    Level: 2\n    InputID: Fire',
+        'StartupEffects:', s ? '  - GE_Regen' : '  - EffectClass: GE_Regen', '  - EffectClass: GE_Armor\n    Level: 1',
+        'OwnedTags:\n  - State.Slimy', '',
+      ].join('\n')),
+      doc('scene', `Name: Meadow\nPlacements:\n  - Controller: Slime\n    InstanceId: slime-1\n    StartupEffects:\n${s ? '      - GE_Regen' : '      - EffectClass: GE_Regen'}\n      - EffectClass: GE_Armor\n        Level: 2\n`),
+    ].join('---\n');
+    const { game, issues } = loadGame([...arenaFiles(), { path: 'slime.yaml', text }]);
+    expect(issues).toEqual([]);
+    return game;
+  };
+
+  test('a game written with the short forms loads with no issue and plays as its long form', () => {
+    const play = (game: Game) => {
+      const w = createWorld(game, 'Meadow');
+      const at0 = JSON.parse(JSON.stringify(w.getSnapshot()));
+      w.advance(5);
+      return JSON.parse(JSON.stringify({ at0, at5: w.getSnapshot(), save: w.save() }));
+    };
+    const a = play(written(true));
+    expect(a).toEqual(play(written(false)));
+    expect(a.at0.instances[0].tags).toContain('State.Slimy');
+    expect(a.at0.instances[0].attributes.Armor).toBe(3 + 2 + 2);
+  });
+
+  test('what has no short form is still an issue: a string in an effect\'s GrantedAbilities, a number Duration of 0', () => {
+    const bad = (body: string) => loadGame([...arenaFiles(), { path: 'bad.yaml', text: doc('gameplay_effect', body) }]).issues.length;
+    expect(bad('Name: GE_Bless\nDurationPolicy: Infinite\nGrantedAbilities:\n  - FireballAbility\n')).toBeGreaterThan(0);
+    expect(bad('Name: GE_Blink\nDurationPolicy: HasDuration\nDuration: 0\n')).toBeGreaterThan(0);
+    expect(bad('Name: GE_Blink\nDurationPolicy: HasDuration\nDuration: 2\n')).toBe(0);
+  });
+});
+
