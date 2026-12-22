@@ -1,4 +1,5 @@
-export { loadGame, type Entity, type Game, type Issue, type SourceFile } from './game.ts';
+export { loadGame, longEntry, longMagnitude, type Entity, type Game, type Issue, type SourceFile } from './game.ts';
+export { longForm } from './long-form.ts';
 export { validateEntity } from './validate.ts';
 export { checkYamlPortability, portabilityProblem } from './yaml-portability.ts';
 export { createWorld, DEFAULT_MOVE_SPEED, regionTagsEffect, STARTUP_TAGS_EFFECT, type RegionEvent, type World, type WorldOptions } from './world.ts';

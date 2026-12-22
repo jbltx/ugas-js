@@ -21,8 +21,13 @@ export type Entity = Record<string, any>;
  * (§4.6): a string is the entry with only `key` (`Name`, `AbilityClass` or `EffectClass`). Any
  * other value is returned as it is.
  */
-export function longEntry(entry: unknown, key: 'Name' | 'AbilityClass' | 'EffectClass'): unknown {
+export function longEntry(entry: unknown, key: 'Name' | 'AbilityClass' | 'EffectClass' | 'Tag'): unknown {
   return typeof entry === 'string' ? { [key]: entry } : entry;
+}
+
+/** §9.4.2: a number magnitude `n` is `{ Type: ScalableFloat, Value: n }`; anything else is as written. */
+export function longMagnitude(value: unknown): unknown {
+  return typeof value === 'number' ? { Type: 'ScalableFloat', Value: value } : value;
 }
 
 export interface Game {
