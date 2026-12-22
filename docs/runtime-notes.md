@@ -157,3 +157,12 @@ An effect with an `Area` (§17.3) is applied by `applyEffect` or `applyEffectInA
 - The scenario driver plays an `apply` entry of a pack effect with an `Area` from the entry's `target` (core README, "Several controllers"). The inline effect shape has no `Area`, and the format writes no `WorldOrigin` and no orientation, so it has no Cone.
 - `wouldAccept` throws `not-implemented` for an effect with an `Area`; an ability whose `Cost` or `Cooldown` has one is refused as an authoring error (§8.3).
 - Under a `PredictionClient`, an application to another controller (a task's overlay, an area application's overlay) draws its seed, then, unless the effect is `AuthoritativeOnly`, tests it for a calculation with `Predictable: false`, as the predicting controller's own applications do, and reaches the same late-find hook (§9.5 rule 4) before anything is shown.
+
+## Short forms
+
+A short form is the same document as its long form, and the runtime reads it so. `longEntry` in `src/game.ts` gives the long form of a controller list entry.
+
+- A `gameplay_controller`'s `AttributeSets`, `GrantedAbilities` and `StartupEffects` entry may be a string (§4.6): `GE_Regen` is `{ EffectClass: GE_Regen }`. `controllerFromConfig`, the core scenario pack reader and `attributeSetsOf` read it, and a refusal names it as the long form. A list may mix both forms. `OwnerActor` may be absent; nothing in the runtime reads it.
+- A magnitude may be a number (§9.4.2): a modifier `Magnitude`, a `Duration`, an `Area.Radius`. It is the `ScalableFloat` `Value`, with the same checks: a number `Duration` of 0 or below is refused. A number `Radius` of 0 is refused with the same code; the message names `Area.Radius`, not `Area.Radius.Value`. `Period` reads a number as before.
+- No short form: an effect's own `GrantedAbilities` entry (§9.8) and a scene placement's `StartupEffects` entry (§18.2). A string there is refused.
+- A game directory still goes through the pinned schema at load, which refuses the short forms until the pin moves.

@@ -2,7 +2,7 @@
 // controller built from real entity files, given as a loaded `Game`. The README's conversions live
 // here; the runtime itself (controllerFromConfig, normalizeEffect) never drops behaviour.
 import { UgasError } from '../errors.ts';
-import type { Entity, Game, Issue } from '../game.ts';
+import { longEntry, type Entity, type Game, type Issue } from '../game.ts';
 import type { ControllerOptions, GameplayController } from '../gc/controller.ts';
 import { controllerFromConfig } from '../gc/from-config.ts';
 import { ScenarioError, type CoreScenario } from './types.ts';
@@ -85,7 +85,8 @@ export function packController(s: CoreScenario, game: Game, spec: PackSpec = s.p
 
   const used = new Set<string>();
   if (startupEffects)
-    for (const entry of (config.StartupEffects ?? []) as Entity[]) {
+    for (const short of (config.StartupEffects ?? []) as unknown[]) {
+      const entry = longEntry(short, 'EffectClass') as Entity | null;
       if (typeof entry?.EffectClass !== 'string')
         throw new UgasError('data-refused', `${where}: startup effect entry ${JSON.stringify(entry)} names no EffectClass`);
       used.add(entry.EffectClass);
@@ -136,7 +137,7 @@ export function packController(s: CoreScenario, game: Game, spec: PackSpec = s.p
 
 /** The `Clamping` of an attribute, from the registered set that declares it. */
 function registeredClamping(game: Game, config: Entity, attribute: string): { Min?: unknown; Max?: unknown } | undefined {
-  for (const reg of (config.AttributeSets ?? []) as Entity[])
+  for (const reg of ((config.AttributeSets ?? []) as unknown[]).map((r) => longEntry(r, 'Name') as Entity))
     for (const a of (game.byType.attribute_set?.[reg.Name]?.Attributes ?? []) as Entity[])
       if (a.Name === attribute) return a.Clamping;
   return undefined;
