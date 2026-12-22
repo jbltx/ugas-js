@@ -1,6 +1,6 @@
 // A Gameplay Controller created from a `gameplay_controller` configuration (§4.3, §4.6, §6.2).
 import { errorCode, isDataErrorCode, rethrown, UgasError } from '../errors.ts';
-import { gameCurves, type Entity, type Game } from '../game.ts';
+import { gameCurves, longEntry, type Entity, type Game } from '../game.ts';
 import type { AttributeDefinition } from './attributes.ts';
 import { GameplayController, type ControllerOptions } from './controller.ts';
 
@@ -65,7 +65,9 @@ export function controllerFromConfig(game: Game, controllerName: string, options
   const attributes = new Map<string, AttributeDefinition>();
   const registrations: unknown = config.AttributeSets ?? [];
   if (!Array.isArray(registrations)) return fail('AttributeSets must be a list');
-  registrations.forEach((reg: unknown, i) => {
+  // §4.6: a string entry is its long form, so every check below is the long form's.
+  registrations.forEach((short: unknown, i) => {
+    const reg = longEntry(short, 'Name');
     if (!isObj(reg) || typeof reg.Name !== 'string') return fail(`AttributeSets[${i}] names no set`);
     const set = sets[reg.Name];
     if (!set) return fail(`AttributeSets[${i}]: no attribute_set named ${JSON.stringify(reg.Name)}`);
@@ -138,7 +140,8 @@ export function controllerFromConfig(game: Game, controllerName: string, options
   if (options.grantAbilities ?? true) {
     const granted: unknown = config.GrantedAbilities ?? [];
     if (!Array.isArray(granted)) return fail('GrantedAbilities must be a list');
-    granted.forEach((entry: unknown, i) => {
+    granted.forEach((short: unknown, i) => {
+      const entry = longEntry(short, 'AbilityClass');
       if (!isObj(entry) || typeof entry.AbilityClass !== 'string') return fail(`GrantedAbilities[${i}] names no AbilityClass`);
       const level = entry.Level ?? 1;
       if (typeof level !== 'number' || !Number.isFinite(level)) fail(`GrantedAbilities[${i}].Level must be a number`);
@@ -171,7 +174,8 @@ export function controllerFromConfig(game: Game, controllerName: string, options
   if (options.startupEffects ?? true) {
     const startup: unknown = config.StartupEffects ?? [];
     if (!Array.isArray(startup)) return fail('StartupEffects must be a list');
-    startup.forEach((entry: unknown, i) => {
+    startup.forEach((short: unknown, i) => {
+      const entry = longEntry(short, 'EffectClass');
       if (!isObj(entry) || typeof entry.EffectClass !== 'string') return fail(`StartupEffects[${i}] names no EffectClass`);
       const level = entry.Level ?? 1;
       if (typeof level !== 'number' || !Number.isInteger(level) || level < 1) fail(`StartupEffects[${i}].Level must be an integer >= 1 (§9.9)`);

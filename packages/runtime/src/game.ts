@@ -16,6 +16,15 @@ export interface Issue {
 /** An entity as parsed from YAML. Fields follow the UGAS schemas. */
 export type Entity = Record<string, any>;
 
+/**
+ * A controller's `AttributeSets`, `GrantedAbilities` or `StartupEffects` entry in its long form
+ * (§4.6): a string is the entry with only `key` (`Name`, `AbilityClass` or `EffectClass`). Any
+ * other value is returned as it is.
+ */
+export function longEntry(entry: unknown, key: 'Name' | 'AbilityClass' | 'EffectClass'): unknown {
+  return typeof entry === 'string' ? { [key]: entry } : entry;
+}
+
 export interface Game {
   /** Every entity, in file then document order. */
   entities: { path: string; entity: Entity }[];

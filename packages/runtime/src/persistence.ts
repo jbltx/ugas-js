@@ -2,7 +2,7 @@
 // records, grants, region memberships). Plain JSON data in and out. A load checks the whole
 // document before it changes anything, and a refused load leaves the target as it was (§14.4.1).
 import { InvalidSavedStateError, UgasError, errorCode, type SaveRefusalReason } from './errors.ts';
-import type { Game } from './game.ts';
+import { longEntry, type Game } from './game.ts';
 import type { ControllerCheckpoint, EffectInstanceState, ModifierState } from './gc/checkpoint.ts';
 import { type ControllerGroup, GameplayController, OWNED_TAGS_EFFECT, sameInstant } from './gc/controller.ts';
 import { evaluateAttributeBased, type EffectDefinition, type EffectModifier } from './gc/effects.ts';
@@ -75,7 +75,7 @@ export interface AttributeSetLayout { name: string; attributes: readonly string[
 export function attributeSetsOf(game: Game, controller: string): AttributeSetLayout[] {
   const config = game.byType.gameplay_controller?.[controller];
   const sets = game.byType.attribute_set ?? {};
-  return ((config?.AttributeSets ?? []) as { Name: string }[]).map((r) => ({
+  return ((config?.AttributeSets ?? []) as unknown[]).map((x) => longEntry(x, 'Name') as { Name: string }).map((r) => ({
     name: r.Name, attributes: ((sets[r.Name]?.Attributes ?? []) as { Name: string }[]).map((a) => a.Name),
   }));
 }

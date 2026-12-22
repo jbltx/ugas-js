@@ -2,7 +2,7 @@
 // entries ask about. Expectations are read only for what to observe (which moment, names, effect,
 // id), never for a value; comparing is compare.ts's job.
 import { InvalidSavedStateError, SceneRefusedError, UgasError, type SaveRefusalReason } from '../errors.ts';
-import { gameCurves, type Entity, type Game } from '../game.ts';
+import { gameCurves, longEntry, type Entity, type Game } from '../game.ts';
 import { createWorld, regionTagsEffect, STARTUP_TAGS_EFFECT, type World } from '../world.ts';
 import type { ActivationResult, AbilityHandle, GrantedAbility } from '../gc/abilities.ts';
 import type { AttributeDefinition } from '../gc/attributes.ts';
@@ -161,7 +161,7 @@ function packCanGrant(s: CoreScenario, game: Game): boolean {
   if (configs.some((c) => grants(game.byType.gameplay_controller?.[c]))) return true;
   const used = new Set<string>(s.timeline.flatMap((e) => (e.apply === undefined ? [] : [e.apply])));
   for (const c of configs)
-    for (const st of (game.byType.gameplay_controller?.[c]?.StartupEffects ?? []) as Entity[]) used.add(st?.EffectClass);
+    for (const st of (game.byType.gameplay_controller?.[c]?.StartupEffects ?? []) as unknown[]) used.add((longEntry(st, 'EffectClass') as Entity | null)?.EffectClass);
   // An effect an expiry applies is used too (§9.2), and so on down its own list.
   for (const n of used) for (const x of (game.byType.gameplay_effect?.[n]?.ExpirationEffects ?? []) as string[]) used.add(x);
   return [...used].some((n) => grants(game.byType.gameplay_effect?.[n]));
