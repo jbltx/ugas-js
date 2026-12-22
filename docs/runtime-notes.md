@@ -162,7 +162,7 @@ An effect with an `Area` (§17.3) is applied by `applyEffect` or `applyEffectInA
 
 A short form is the same document as its long form, and the runtime reads it so. `longEntry` in `src/game.ts` gives the long form of a controller list entry.
 
-- A `gameplay_controller`'s `AttributeSets`, `GrantedAbilities` and `StartupEffects` entry may be a string (§4.6): `GE_Regen` is `{ EffectClass: GE_Regen }`. `controllerFromConfig`, the core scenario pack reader and `attributeSetsOf` read it, and a refusal names it as the long form. A list may mix both forms. `OwnerActor` may be absent; nothing in the runtime reads it.
+- A `gameplay_controller`'s `AttributeSets`, `GrantedAbilities` and `StartupEffects` entry may be a string (§4.6): `GE_Regen` is `{ EffectClass: GE_Regen }`. A scene placement's `StartupEffects` entry has the same short form (§18.2). `controllerFromConfig`, the core scenario pack reader and `attributeSetsOf` read it, and a refusal names it as the long form. A list may mix both forms. `OwnerActor` may be absent; nothing in the runtime reads it.
 - A magnitude may be a number (§9.4.2): a modifier `Magnitude`, a `Duration`, an `Area.Radius`. It is the `ScalableFloat` `Value`, with the same checks: a number `Duration` of 0 or below is refused. A number `Radius` of 0 is refused with the same code; the message names `Area.Radius`, not `Area.Radius.Value`. `Period` reads a number as before.
-- No short form: an effect's own `GrantedAbilities` entry (§9.8) and a scene placement's `StartupEffects` entry (§18.2). A string there is refused.
+- No short form: an effect's own `GrantedAbilities` entry (§9.8). A string there is refused.
 - A game directory still goes through the pinned schema at load, which refuses the short forms until the pin moves.

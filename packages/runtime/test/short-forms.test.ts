@@ -94,9 +94,21 @@ describe('§4.6: string entries in a controller configuration', () => {
     expect(run('Short')).toEqual(run('Long'));
   });
 
-  test("a scene placement's StartupEffects has no short form (§18.2)", () => {
-    const load = () => createWorld(base, undefined, { scene: { Name: 'Bad', Placements: [{ Controller: 'Goblin', InstanceId: 'g', StartupEffects: ['LavaBurnEffect'] }] } });
-    expect(load).toThrow(/StartupEffects\[0\] is not an \{EffectClass, Level\} entry/);
+  test("a scene placement's StartupEffects entry has the same short form (§18.2)", () => {
+    const world = (entries: unknown[]) => createWorld(base, undefined, { scene: { Name: 'S', Placements: [{ Controller: 'Goblin', InstanceId: 'g', StartupEffects: entries }] } });
+    const seen = (entries: unknown[]) => {
+      const w = world(entries);
+      w.advance(1);
+      return JSON.parse(JSON.stringify({ snapshot: w.getSnapshot(), save: w.save() }));
+    };
+    expect(seen(['LavaBurnEffect', { EffectClass: 'LavaBurnEffect', Level: 2 }])).toEqual(seen([{ EffectClass: 'LavaBurnEffect' }, { EffectClass: 'LavaBurnEffect', Level: 2 }]));
+    expect(seen(['LavaBurnEffect'])).not.toEqual(seen([]));
+    // The same refusal in both spellings, and an entry that is neither is still refused.
+    const message = (entries: unknown[]) => { try { world(entries); } catch (e) { return (e as Error).message; } return 'accepted'; };
+    expect(message(['Nope'])).toBe(message([{ EffectClass: 'Nope' }]));
+    expect(message(['Nope'])).not.toBe('accepted');
+    expect(message([7])).toMatch(/StartupEffects\[0\] is not an \{EffectClass, Level\} entry/);
+    expect(message([null])).toMatch(/StartupEffects\[0\] is not an \{EffectClass, Level\} entry/);
   });
 });
 
