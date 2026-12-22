@@ -58,9 +58,10 @@ test("a placement's StartupEffects entry is applied at its Level, 1 when absent,
 
 test('a StartupEffects entry that is not an {EffectClass, Level} object refuses the scene (§18.2)', () => {
   // The schema refuses both; a scene given past it is refused as a whole at load (rule 11).
+  // A string is the short form of an entry (§4.6) and is tested in short-forms.test.ts.
   const load = (entry: unknown) => () => createWorld(game('Placements: []\n'), undefined,
     { scene: { Name: 'Bad', Placements: [{ Controller: 'Goblin', InstanceId: 'g', StartupEffects: [entry] }] } });
-  expect(load('Sting')).toThrow(/StartupEffects\[0\] is not an \{EffectClass, Level\} entry/);
+  expect(load(7)).toThrow(/StartupEffects\[0\] is not an \{EffectClass, Level\} entry/);
   expect(load({ EffectClass: 'Sting', Level: 0 })).toThrow(/StartupEffects\[0\]\.Level must be an integer >= 1/);
 });
 

@@ -1,4 +1,4 @@
-import { gameCurves, type Entity, type Game } from './game.ts';
+import { gameCurves, longEntry, type Entity, type Game } from './game.ts';
 import { AnchorStore } from './anchors.ts';
 import { rethrown, SceneRefusedError, UgasError } from './errors.ts';
 import {
@@ -293,10 +293,12 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
         refuse(`${where} ("${id}"): AttributeOverrides names attribute "${attr}", which controller "${p.Controller}" does not register`);
       }
     }
-    // §18.2: a StartupEffects entry is `{EffectClass, Level?}`, `Level` an integer of at least 1 (§9.9).
+    // §18.2: a StartupEffects entry is `{EffectClass, Level?}`, `Level` an integer of at least 1 (§9.9);
+    // a string is the entry with only `EffectClass`, as in a configuration (§4.6).
     const startup: unknown = p.StartupEffects ?? [];
     if (!Array.isArray(startup)) refuse(`${where} ("${id}"): StartupEffects must be a list`);
-    (startup as unknown[]).forEach((e, i) => {
+    (startup as unknown[]).forEach((short, i) => {
+      const e = longEntry(short, 'EffectClass');
       const entry = e as Entity;
       if (typeof e !== 'object' || e === null || Array.isArray(e) || typeof entry.EffectClass !== 'string')
         refuse(`${where} ("${id}"): StartupEffects[${i}] is not an {EffectClass, Level} entry`);
@@ -392,7 +394,8 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
     if (p.StartupTags?.length) gc.applyEffect(tagsEffect(STARTUP_TAGS_EFFECT, p.StartupTags));
     // StartupEffects, in listed order, each at its entry's Level (1 when absent, §18.2, §9.9).
     // Spec gap: one with an `Area` queries now (§17.3 rule 1), so it finds only the placements created before it.
-    (p.StartupEffects ?? []).forEach((entry: Entity, i: number) => {
+    (p.StartupEffects ?? []).forEach((short: unknown, i: number) => {
+      const entry = longEntry(short, 'EffectClass') as Entity;
       try {
         gc.applyEffect(entry.EffectClass, { level: entry.Level ?? 1 });
       } catch (e) {
