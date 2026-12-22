@@ -1,4 +1,4 @@
-$schema: https://ugas.jbltx.com/v1.0.0-draft.32/schemas/gameplay_tag.json
+$schema: https://ugas.jbltx.com/v1.0.0-draft.33/schemas/gameplay_tag.json
 tags:
   - tag: State.Alive
     description: Entity is alive and active

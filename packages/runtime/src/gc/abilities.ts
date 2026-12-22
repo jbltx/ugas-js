@@ -53,7 +53,7 @@ const isObj = (v: unknown): v is Raw => typeof v === 'object' && v !== null && !
 
 const TAG_FIELDS = ['abilityTags', 'blockAbilitiesWithTags', 'cancelAbilitiesWithTags',
   'activationRequiredTags', 'activationBlockedTags', 'activationOwnedTags'] as const;
-const KNOWN = new Set<string>(['name', ...TAG_FIELDS, 'cost', 'cooldown', 'instancing', 'maxRange', 'tasks', 'asyncValidation']);
+const KNOWN = new Set<string>(['name', ...TAG_FIELDS, 'cost', 'cooldown', 'instancing', 'maxRange', 'tasks', 'effects', 'asyncValidation']);
 const IGNORED = new Set(['$schema', 'kind', 'metadata']);
 
 /** The definitions `normalizeAbility` made: told apart from a raw document by identity, not by a key. */
@@ -113,11 +113,32 @@ export function normalizeAbility(raw: unknown): AbilityDefinition {
     if (!isObj(a)) return fail('asyncValidation', 'must be an object');
     if (a.required === true) fail('asyncValidation.required', 'asynchronous validation (§8.8) is not supported by this runtime', 'not-implemented');
   }
-  const tasks = raw.tasks ?? [];
-  if (!Array.isArray(tasks)) return fail('tasks', 'must be a list');
-  def.tasks = tasks.map((t: unknown, i) => normalizeTask(t, `tasks[${i}]`, fail));
+  if (raw.effects !== undefined) {
+    // §8.7, §10.8: `effects` is the short form of a `tasks` list, one apply task per entry.
+    if (raw.tasks !== undefined) fail('effects', 'an ability writes effects or tasks, not both (§8.7)');
+    if (!Array.isArray(raw.effects) || !raw.effects.length) return fail('effects', 'must be a non-empty list');
+    def.tasks = raw.effects.map((e: unknown, i) => normalizeTask(longEffectTask(e, `effects[${i}]`, fail), `effects[${i}]`, fail));
+  } else {
+    const tasks = raw.tasks ?? [];
+    if (!Array.isArray(tasks)) return fail('tasks', 'must be a list');
+    def.tasks = tasks.map((t: unknown, i) => normalizeTask(t, `tasks[${i}]`, fail));
+  }
   NORMALIZED.add(def);
   return def;
+}
+
+/**
+ * §10.8: an `effects` entry in its long form, the task it is short for: a name, or `{effect, target}`
+ * with `target` `Self` (the default, `ApplyEffectToOwner`) or `Target` (`ApplyEffectToTarget`).
+ */
+function longEffectTask(e: unknown, field: string, fail: (field: string, why: string) => never): Raw {
+  const entry = typeof e === 'string' ? { effect: e } : e;
+  if (!isObj(entry)) return fail(field, 'must be an effect name or an {effect, target} entry');
+  for (const k of Object.keys(entry)) if (k !== 'effect' && k !== 'target') fail(`${field}.${k}`, 'unknown field');
+  if (typeof entry.effect !== 'string' || !entry.effect) return fail(`${field}.effect`, 'must be an effect name');
+  const target = entry.target ?? 'Self';
+  if (target !== 'Self' && target !== 'Target') fail(`${field}.target`, `unknown value ${JSON.stringify(entry.target)}`);
+  return { type: target === 'Self' ? 'ApplyEffectToOwner' : 'ApplyEffectToTarget', params: { effectClass: entry.effect } };
 }
 
 function normalizeTask(t: unknown, field: string, fail: (field: string, why: string, code?: DataErrorCode) => never): TaskDefinition {

@@ -1,5 +1,5 @@
 import { parseAllDocuments } from 'yaml';
-import { KINDS } from '@ugas/spec/format';
+import { kindType } from './errors.ts';
 import { checkReferences, schemaType } from '@ugas/spec/references';
 import { validateEntity } from './validate.ts';
 import { checkYamlPortability } from './yaml-portability.ts';
@@ -31,6 +31,19 @@ export function longMagnitude(value: unknown): unknown {
   return typeof value === 'number' ? { type: 'ScalableFloat', value: value } : value;
 }
 
+/** §9.3: a number period `n` is `{ period: n }`; anything else is as written. */
+export function longPeriod(value: unknown): unknown {
+  return typeof value === 'number' ? { period: value } : value;
+}
+
+/**
+ * §9.2: an effect's `durationPolicy` in its long form: as written, else `HasDuration` when it has a
+ * `duration` and `Instant` when it has none.
+ */
+export function longDurationPolicy(effect: { durationPolicy?: unknown; duration?: unknown }): unknown {
+  return effect.durationPolicy ?? (effect.duration !== undefined ? 'HasDuration' : 'Instant');
+}
+
 export interface Game {
   /** Every entity, in file then document order. */
   entities: { path: string; entity: Entity }[];
@@ -52,8 +65,8 @@ const isOldFormat = (doc: unknown): boolean =>
  */
 function kindNote(doc: Entity): string | undefined {
   if (typeof doc.kind !== 'string' || !('$schema' in doc)) return undefined;
-  const type = Object.keys(KINDS).find((t) => KINDS[t] === doc.kind);
-  if (type === undefined) return undefined;
+  const type = kindType(doc.kind);
+  if (type === null) return undefined;
   const canonical = new RegExp(`^https://ugas\\.jbltx\\.com/[^/]+/schemas/${type}\\.json$`);
   if (typeof doc.$schema === 'string' && canonical.test(doc.$schema)) return undefined;
   return `$schema ${JSON.stringify(doc.$schema)} is not the schema of kind ${JSON.stringify(doc.kind)} (https://ugas.jbltx.com/<version>/schemas/${type}.json); the document is read as its kind`;

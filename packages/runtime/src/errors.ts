@@ -1,4 +1,4 @@
-import { KINDS } from '@ugas/spec/format';
+import { documentType, KINDS } from '@ugas/spec/format';
 
 // Typed markers on the runtime's throws, so a caller can tell a limit of this runtime from data the
 // specification refuses without reading messages. The messages themselves are unchanged.
@@ -106,7 +106,15 @@ export function wrongKind(doc: unknown, type: string, noun: string): string | un
   if (typeof doc !== 'object' || doc === null || !('kind' in doc)) return undefined;
   const kind = (doc as { kind: unknown }).kind;
   const want = KINDS[type]!;
-  if (kind === want) return undefined;
-  const known = typeof kind === 'string' && Object.values(KINDS).includes(kind);
+  // §1.3: a short kind (`Effect`, `Ability`, `Controller`) is its long one.
+  const is = kindType(kind);
+  if (is === type) return undefined;
+  const known = is !== null;
   return `is ${JSON.stringify(kind)}${known ? '' : ', no known type'}, ${noun} is ${JSON.stringify(want)}`;
+}
+
+/** The schema type a `kind` value names, a short kind (§1.3) included; null for none. */
+export function kindType(kind: unknown): string | null {
+  const t = documentType({ kind });
+  return t.by === 'kind' ? t.type : null;
 }

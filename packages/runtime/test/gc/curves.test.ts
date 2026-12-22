@@ -184,7 +184,7 @@ describe('levels from an ability grant (§9.9)', () => {
 });
 
 describe('levels of startup effects (§9.9)', () => {
-  const yaml = (level: string) => `$schema: https://ugas.jbltx.com/v1.0.0-draft.32/schemas/gameplay_controller.json
+  const yaml = (level: string) => `$schema: https://ugas.jbltx.com/v1.0.0-draft.33/schemas/gameplay_controller.json
 name: Hero
 ownerActor:
   actorType: Hero
@@ -193,13 +193,13 @@ attributeSets:
 startupEffects:
   - effectClass: Buff${level}
 ---
-$schema: https://ugas.jbltx.com/v1.0.0-draft.32/schemas/attribute_set.json
+$schema: https://ugas.jbltx.com/v1.0.0-draft.33/schemas/attribute_set.json
 name: Stats
 attributes:
   - name: Power
     defaultBaseValue: 100
 ---
-$schema: https://ugas.jbltx.com/v1.0.0-draft.32/schemas/gameplay_effect.json
+$schema: https://ugas.jbltx.com/v1.0.0-draft.33/schemas/gameplay_effect.json
 name: Buff
 durationPolicy: Infinite
 modifiers:
@@ -209,7 +209,7 @@ modifiers:
       type: ScalableFloat
       curve: Power
 ---
-$schema: https://ugas.jbltx.com/v1.0.0-draft.32/schemas/curve.json
+$schema: https://ugas.jbltx.com/v1.0.0-draft.33/schemas/curve.json
 name: Power
 points:
   - { in: 1, out: 10 }

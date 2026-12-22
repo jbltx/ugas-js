@@ -6,6 +6,7 @@ import { CurveTable, curveValue, type RefusedCurve } from './curves.ts';
 import { TagContainer } from './tags.ts';
 import { forwardOf, overlapCone, overlapSphere } from './spatial.ts';
 import type { Quat } from '../snapshot.ts';
+import { longDurationPolicy } from '../game.ts';
 import { DeterministicRng, isValidSeed, type RngState } from './rng.ts';
 import { captured, checkCalculation, checkResult, type ExecutionCalculation, type ModifierResult } from './executions.ts';
 import type { AsyncRequestState, ControllerCheckpoint, EffectInstanceState, RestoreOptions } from './checkpoint.ts';
@@ -1636,7 +1637,7 @@ export class GameplayController {
     if (isEffectDefinition(raw)) return { durationPolicy: raw.durationPolicy, grantedTags: raw.grantedTags, area: raw.area !== undefined, removes: raw.removeEffectsWithTags !== undefined };
     const r = raw as { durationPolicy?: unknown; grantedTags?: unknown; area?: unknown; removeEffectsWithTags?: unknown };
     const tags = Array.isArray(r.grantedTags) ? r.grantedTags.filter((t): t is string => typeof t === 'string') : [];
-    return { durationPolicy: r.durationPolicy, grantedTags: tags, area: r.area !== undefined,
+    return { durationPolicy: longDurationPolicy(r), grantedTags: tags, area: r.area !== undefined,
       removes: Array.isArray(r.removeEffectsWithTags) && r.removeEffectsWithTags.length > 0 };
   }
 

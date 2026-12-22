@@ -1,5 +1,6 @@
 // Gameplay Effect definitions (§9), normalised from the entity-schema field names.
 import { UgasError, wrongKind, type RuntimeErrorCode } from '../errors.ts';
+import { longDurationPolicy, longPeriod } from '../game.ts';
 import type { Operation } from './attributes.ts';
 
 export type DurationPolicy = 'Instant' | 'HasDuration' | 'Infinite';
@@ -201,7 +202,7 @@ export function normalizeEffect(raw: unknown): EffectDefinition {
     return v as string[];
   };
 
-  const durationPolicy = raw.durationPolicy as DurationPolicy;
+  const durationPolicy = longDurationPolicy(raw) as DurationPolicy;
   if (!DURATION_POLICIES.has(durationPolicy)) fail('durationPolicy', `unknown value ${JSON.stringify(raw.durationPolicy)}`);
   const executionPolicy = (raw.executionPolicy ?? 'RunInParallel') as ExecutionPolicy;
   if (!EXECUTION_POLICIES.has(executionPolicy)) fail('executionPolicy', `unknown value ${JSON.stringify(raw.executionPolicy)}`);
@@ -239,10 +240,12 @@ export function normalizeEffect(raw: unknown): EffectDefinition {
     def.duration = duration;
   }
   if (raw.period !== undefined && durationPolicy !== 'Instant') {
-    const p = raw.period;
-    if (!isObj(p)) return fail('period', 'must be an object');
-    const period = scalar(p.period, 'period.period');
-    if (period <= 0) fail('period.period', 'must be positive');
+    const p = longPeriod(raw.period);
+    if (!isObj(p)) return fail('period', 'must be a number or an object');
+    // A number period names the path as written (§9.3).
+    const at = typeof raw.period === 'number' ? 'period' : 'period.period';
+    const period = scalar(p.period, at);
+    if (period <= 0) fail(at, 'must be positive');
     const eoa = p.executeOnApplication ?? false;
     if (typeof eoa !== 'boolean') fail('period.executeOnApplication', 'must be a boolean');
     def.period = { period, executeOnApplication: eoa as boolean };
