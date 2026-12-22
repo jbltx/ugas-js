@@ -8,7 +8,7 @@ import { afterAll, describe, expect, test } from 'vitest';
 import type { ExecutionCalculation, GradeResult } from '../src/index.ts';
 import { gradeScenarioDir } from '../src/node/index.ts';
 
-const v = 'https://ugas.jbltx.com/v1.0.0-draft.29/schemas';
+const v = 'https://ugas.jbltx.com/v1.0.0-draft.30/schemas';
 const effect = (name: string, calc: string, extra = 'DurationPolicy: Instant') => `$schema: ${v}/gameplay_effect.json
 Name: ${name}
 ${extra}

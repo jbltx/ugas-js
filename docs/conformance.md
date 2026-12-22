@@ -17,7 +17,7 @@ It runs the four corpora shipped in `@ugas/spec` and prints a scoreboard per ser
 
 All scenarios run at four update step sizes, series S included.
 
-`baseline.json` lists the core, engine and behaviour scenarios expected to pass. The run fails on a regression or on a pass that is not listed, so the list only grows. Its `superseded` list names pinned scenarios that spec main has since edited, with the reason: each must fail in its pinned form, and the scoreboard counts it as superseded, not as a failure. Its new form is played by a test of its own until the pin ships it. The list is empty at `1.0.0-draft.29`. The last line reads `baseline: ok`.
+`baseline.json` lists the core, engine and behaviour scenarios expected to pass. The run fails on a regression or on a pass that is not listed, so the list only grows. Its `superseded` list names pinned scenarios that spec main has since edited, with the reason: each must fail in its pinned form, and the scoreboard counts it as superseded, not as a failure. Its new form is played by a test of its own until the pin ships it. The list is empty at `1.0.0-draft.30`. The last line reads `baseline: ok`.
 
 A `state` check can carry `has_tags`, a list of tags that must be held whatever their count. The observation's `all_tags` carries each listed tag's `AllTagCounts`, next to an `all_tags` check's own keys, and the check passes when each one is at least 1. A `has_tags` that is not a non-empty list of distinct strings is `scenario-invalid`. T08 pins it, and `test/scenario-has-tags.test.ts` holds the refusals.
 

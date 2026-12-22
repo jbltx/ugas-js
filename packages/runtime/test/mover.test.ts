@@ -37,7 +37,7 @@ test('MoveSpeed current value is used when present', () => {
       : f.path === 'arena_controllers.yaml' ? { ...f, text: f.text.replace('  - Name: VitalStatsSet', '  - Name: VitalStatsSet\n  - Name: MovementSet') }
       : f,
   );
-  files.push({ path: 'movement.yaml', text: '$schema: https://ugas.jbltx.com/v1.0.0-draft.29/schemas/attribute_set.json\nName: MovementSet\nAttributes:\n  - Name: MoveSpeed\n    DefaultBaseValue: 5\n' });
+  files.push({ path: 'movement.yaml', text: '$schema: https://ugas.jbltx.com/v1.0.0-draft.30/schemas/attribute_set.json\nName: MovementSet\nAttributes:\n  - Name: MoveSpeed\n    DefaultBaseValue: 5\n' });
   const w = createWorld(loadGame(files).game);
   w.setRawInput('Key.A', 1);
   expect(player(w).intent!.velocity[0]).toBe(-8);
