@@ -28,11 +28,11 @@ export interface ModifierState {
    * of an instance that reads that Attribute holds the same value.
    */
   read?: number;
-  /** A `Snapshot` magnitude: the backing attribute's value it was captured from (§14.3 `CapturedAttributes`). */
+  /** A `snapshot` magnitude: the backing attribute's value it was captured from (§14.3 `capturedAttributes`). */
   captured?: number;
   /**
-   * A late `Source` read (a live magnitude, or one evaluated at a periodic execution) whose
-   * instigator is gone: its Attribute's kept value (§9.4.2, §14.3.2 `SourceLastValues`).
+   * A late `source` read (a live magnitude, or one evaluated at a periodic execution) whose
+   * instigator is gone: its Attribute's kept value (§9.4.2, §14.3.2 `sourceLastValues`).
    */
   last?: number;
 }
@@ -40,10 +40,10 @@ export interface ModifierState {
 /** One active or queued effect instance with its timers. Times are on the controller's clock. */
 export interface EffectInstanceState {
   handle: number;
-  /** A registered effect's `Name`, or the whole definition (generated and inline effects). */
+  /** A registered effect's `name`, or the whole definition (generated and inline effects). */
   effect: string | EffectDefinition;
   state: 'active' | 'queued';
-  /** The `Level` of its application (§9.9). */
+  /** The `level` of its application (§9.9). */
   level: number;
   /** When it became active (a queued one: when it was applied). */
   start: number;
@@ -59,7 +59,7 @@ export interface EffectInstanceState {
    * instance has none. Restored after that controller was destroyed, the instance has none.
    */
   source?: number | null;
-  /** `SourceAbility` (§14.3.2): the ability whose Commit or task applied it, when one did. */
+  /** `sourceAbility` (§14.3.2): the ability whose Commit or task applied it, when one did. */
   ability?: string;
   modifiers: ModifierState[];
   /**
@@ -68,9 +68,9 @@ export interface EffectInstanceState {
    */
   stream?: RngState;
   /** What its calculations captured `OnApplication` (§9.5), by side and Attribute. */
-  captures?: { Source?: Record<string, number>; Target?: Record<string, number> };
+  captures?: { source?: Record<string, number>; target?: Record<string, number> };
   /**
-   * Each `OnExecution` `Source` capture of its calculations on an instigator that is another
+   * Each `OnExecution` `source` capture of its calculations on an instigator that is another
    * controller: that Attribute's Current Value at the checkpoint, or its kept value once the
    * instigator is gone (§9.4.2). Read at the restore only when the instigator no longer exists.
    */
@@ -82,7 +82,7 @@ export interface EffectInstanceState {
   grants?: number[];
 }
 
-/** One ability grant. Which instance holds it is on the instance (`EffectInstanceState.grants`). `ability` is a registered ability's `Name`, or the whole definition. */
+/** One ability grant. Which instance holds it is on the instance (`EffectInstanceState.grants`). `ability` is a registered ability's `name`, or the whole definition. */
 export interface GrantState { handle: number; ability: string | AbilityDefinition; level: number; inputId?: string }
 
 /** What a waiting task waits for; `began` is its ordering key, `due` a delay's due time. */

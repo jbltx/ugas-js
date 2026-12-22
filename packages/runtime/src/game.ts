@@ -1,4 +1,5 @@
 import { parseAllDocuments } from 'yaml';
+import { KINDS } from '@ugas/spec/format';
 import { checkReferences, schemaType } from '@ugas/spec/references';
 import { validateEntity } from './validate.ts';
 import { checkYamlPortability } from './yaml-portability.ts';
@@ -17,28 +18,54 @@ export interface Issue {
 export type Entity = Record<string, any>;
 
 /**
- * A controller's `AttributeSets`, `GrantedAbilities` or `StartupEffects` entry in its long form
- * (§4.6): a string is the entry with only `key` (`Name`, `AbilityClass` or `EffectClass`). Any
+ * A controller's `attributeSets`, `abilities` or `startupEffects` entry in its long form
+ * (§4.6): a string is the entry with only `key` (`name`, `abilityClass` or `effectClass`). Any
  * other value is returned as it is.
  */
-export function longEntry(entry: unknown, key: 'Name' | 'AbilityClass' | 'EffectClass' | 'Tag'): unknown {
+export function longEntry(entry: unknown, key: 'name' | 'abilityClass' | 'effectClass' | 'tag'): unknown {
   return typeof entry === 'string' ? { [key]: entry } : entry;
 }
 
-/** §9.4.2: a number magnitude `n` is `{ Type: ScalableFloat, Value: n }`; anything else is as written. */
+/** §9.4.2: a number magnitude `n` is `{ type: ScalableFloat, value: n }`; anything else is as written. */
 export function longMagnitude(value: unknown): unknown {
-  return typeof value === 'number' ? { Type: 'ScalableFloat', Value: value } : value;
+  return typeof value === 'number' ? { type: 'ScalableFloat', value: value } : value;
 }
 
 export interface Game {
   /** Every entity, in file then document order. */
   entities: { path: string; entity: Entity }[];
-  /** byType[schemaType][Name] -> entity. Entities without `Name` are only in `entities`. */
+  /** byType[schemaType][Name] -> entity. Entities without `name` are only in `entities`. */
   byType: Record<string, Record<string, Entity>>;
 }
 
-export function loadGame(files: SourceFile[]): { game: Game; issues: Issue[] } {
+/** The one issue for a document in the format before draft.32, which this runtime does not read. */
+export const OLD_FORMAT_ISSUE = 'document is in the format before @ugas/spec 1.0.0-draft.32 (PascalCase keys): convert it with "npx -p @ugas/spec ugas-migrate <folder>"';
+
+/** A root key that starts with an upper-case ASCII letter (`Name`, ...): the format before draft.32. */
+const isOldFormat = (doc: unknown): boolean =>
+  typeof doc === 'object' && doc !== null && !Array.isArray(doc) && Object.keys(doc).some((k) => /^[A-Z]/.test(k));
+
+/**
+ * §1.3: a note for a document with both `kind` and `$schema` whose `$schema` is not the canonical
+ * URL (`https://ugas.jbltx.com/<version>/schemas/<type>.json`, any version) of the kind's schema.
+ * The document is read as its `kind`; a note never refuses it.
+ */
+function kindNote(doc: Entity): string | undefined {
+  if (typeof doc.kind !== 'string' || !('$schema' in doc)) return undefined;
+  const type = Object.keys(KINDS).find((t) => KINDS[t] === doc.kind);
+  if (type === undefined) return undefined;
+  const canonical = new RegExp(`^https://ugas\\.jbltx\\.com/[^/]+/schemas/${type}\\.json$`);
+  if (typeof doc.$schema === 'string' && canonical.test(doc.$schema)) return undefined;
+  return `$schema ${JSON.stringify(doc.$schema)} is not the schema of kind ${JSON.stringify(doc.kind)} (https://ugas.jbltx.com/<version>/schemas/${type}.json); the document is read as its kind`;
+}
+
+/**
+ * Loads a game's files. `issues` refuse the load; `notes` (a `kind` whose `$schema` names another
+ * schema, §1.3) never do.
+ */
+export function loadGame(files: SourceFile[]): { game: Game; issues: Issue[]; notes: Issue[] } {
   const issues: Issue[] = [];
+  const notes: Issue[] = [];
   const entities: Game['entities'] = [];
   const byType: Game['byType'] = {};
 
@@ -51,24 +78,27 @@ export function loadGame(files: SourceFile[]): { game: Game; issues: Issue[] } {
       const entity = doc.toJS() as unknown;
       if (entity == null) continue; // empty document
       if (!validateEntity(entity)) {
+        if (isOldFormat(entity)) issues.push({ path: file.path, message: OLD_FORMAT_ISSUE });
         for (const err of validateEntity.errors ?? []) {
           issues.push({ path: file.path, message: `${err.instancePath || '/'} ${err.message ?? 'is invalid'}` });
         }
         continue;
       }
       const e = entity as Entity;
+      const note = kindNote(e);
+      if (note) notes.push({ path: file.path, message: note });
       entities.push({ path: file.path, entity: e });
       const type = schemaType(e);
-      if (type && typeof e.Name === 'string') (byType[type] ??= {})[e.Name] = e;
+      if (type && typeof e.name === 'string') (byType[type] ??= {})[e.name] = e;
     }
   }
 
   issues.push(...checkReferences(entities));
-  return { game: { entities, byType }, issues };
+  return { game: { entities, byType }, issues, notes };
 }
 
 /**
- * The game's `curve` entities, in file then document order (§9.4.2). Two of one `Name` are both
+ * The game's `curve` entities, in file then document order (§9.4.2). Two of one `name` are both
  * listed, so the curve table refuses the name instead of keeping the last.
  */
 export function gameCurves(game: Game): Entity[] {

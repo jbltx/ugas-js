@@ -101,8 +101,8 @@ export interface PlayOptions {
   /** Called once the controllers exist, before anything is checked or played, with them by id. */
   onControllers?: (controllers: ReadonlyMap<string, GameplayController>) => void;
   /**
-   * Execution Calculations the host registers on the scenario's group, by `CalculatorClass`
-   * (§9.5, §15.5), beside an inline world's `Roll` ones. A name an inline `Roll` already takes is
+   * Execution Calculations the host registers on the scenario's group, by `calculatorClass`
+   * (§9.5, §15.5), beside an inline world's `roll` ones. A name an inline `roll` already takes is
    * a `scenario-invalid` ScenarioError.
    */
   calculations?: Readonly<Record<string, ExecutionCalculation>>;
@@ -110,7 +110,7 @@ export interface PlayOptions {
 
 export interface Play { observations: CoreObservation[]; states: Frame[]; events: EventRecord[]; trace?: RunTrace }
 
-/** The `OwnerActorID` of a scenario's snapshot, and every record's `InstigatorGC` (README, "Saves and restores"). */
+/** The `ownerActorId` of a scenario's snapshot, and every record's `instigatorGC` (README, "Saves and restores"). */
 const SNAPSHOT_OWNER = 'controller';
 
 /** A save, a restore, a load or an advance: an entry processed at the end of its instant. */
@@ -132,43 +132,43 @@ export function snapshotSets(s: CoreScenario, game?: Game, kept?: readonly strin
     const keep = kept ?? (s.pack.attributes as string[] | undefined);
     return sets.map((x) => ({ name: x.name, attributes: keep ? x.attributes.filter((n) => keep.includes(n)) : [...x.attributes] }));
   }
-  return [{ name: 'attributes', attributes: kept ? [...kept] : (s.world?.attributes ?? []).map((a) => (a as { Name: string }).Name) }];
+  return [{ name: 'attributes', attributes: kept ? [...kept] : (s.world?.attributes ?? []).map((a) => (a as { name: string }).name) }];
 }
 
 /**
  * The abilities an inline world knows (README, "world"): the names its `grants`, its effects'
- * `GrantedAbilities` and its `grant` entries name, in first-seen order. A pack world's are read
+ * `grantedAbilities` and its `grant` entries name, in first-seen order. A pack world's are read
  * from its game (`packCanGrant`).
  */
 export function worldAbilities(s: CoreScenario): string[] {
   if (!s.world) return [];
   const names = new Set<string>();
-  for (const g of s.world.grants ?? []) names.add(g.AbilityClass);
+  for (const g of s.world.grants ?? []) names.add(g.abilityClass);
   for (const e of s.world.effects ?? [])
-    for (const g of ((e as { GrantedAbilities?: { AbilityClass: string }[] } | null)?.GrantedAbilities ?? [])) names.add(g.AbilityClass);
+    for (const g of ((e as { grantedAbilities?: { abilityClass: string }[] } | null)?.grantedAbilities ?? [])) names.add(g.abilityClass);
   for (const e of s.timeline) if (e.grant !== undefined) names.add(e.grant);
   return [...names];
 }
 
 /**
  * Whether a pack world can hold a grant (README, "Run traces"): a controller's configuration has
- * `GrantedAbilities`, an effect the scenario applies has them, or a `grant` entry.
+ * `abilities`, an effect the scenario applies has `grantedAbilities`, or a `grant` entry.
  */
 function packCanGrant(s: CoreScenario, game: Game): boolean {
   if (s.timeline.some((e) => e.grant !== undefined)) return true;
   const configs = s.pack!.controllers ? (s.pack!.controllers as unknown as PackEntry[]).map((c) => c.controller) : [s.pack!.controller as string];
-  const grants = (doc: Entity | undefined) => Array.isArray(doc?.GrantedAbilities) && doc.GrantedAbilities.length > 0;
-  if (configs.some((c) => grants(game.byType.gameplay_controller?.[c]))) return true;
+  const grants = (doc: Entity | undefined) => Array.isArray(doc?.grantedAbilities) && doc.grantedAbilities.length > 0;
+  if (configs.some((c) => { const a: unknown = game.byType.gameplay_controller?.[c]?.abilities; return Array.isArray(a) && a.length > 0; })) return true;
   const used = new Set<string>(s.timeline.flatMap((e) => (e.apply === undefined ? [] : [e.apply])));
   for (const c of configs)
-    for (const st of (game.byType.gameplay_controller?.[c]?.StartupEffects ?? []) as unknown[]) used.add((longEntry(st, 'EffectClass') as Entity | null)?.EffectClass);
+    for (const st of (game.byType.gameplay_controller?.[c]?.startupEffects ?? []) as unknown[]) used.add((longEntry(st, 'effectClass') as Entity | null)?.effectClass);
   // An effect an expiry applies is used too (§9.2), and so on down its own list.
-  for (const n of used) for (const x of (game.byType.gameplay_effect?.[n]?.ExpirationEffects ?? []) as string[]) used.add(x);
+  for (const n of used) for (const x of (game.byType.gameplay_effect?.[n]?.expirationEffects ?? []) as string[]) used.add(x);
   return [...used].some((n) => grants(game.byType.gameplay_effect?.[n]));
 }
 
 /** A stub ability for a name a core world uses: no cost, no cooldown, no task (README, "Adapter"). */
-const stubAbility = (name: string) => ({ Name: name });
+const stubAbility = (name: string) => ({ name: name });
 
 /**
  * The abilities an inline world writes (`world.abilities`, README "Ability activation"), as ability
@@ -186,21 +186,21 @@ interface PackEntry extends Omit<PackSpec, 'name'> { id: string; position?: [num
  * The part of the format this driver does not run, or undefined: an activation or an input trigger
  * in an inline world that writes no `abilities` (it has no ability entities).
  */
-/** The format's `Roll` (series D): its fields as written. */
-interface RollSpec { Attribute: string; Min: number; Max: number; Scale: number }
+/** The format's `roll` (series D): its fields as written. */
+interface RollSpec { attribute: string; min: number; max: number; scale: number }
 
 /**
  * The format's one calculation (series D), supplied as an Execution Calculation of the runtime:
  * at each execution it draws `NextInt(Min, Max)` from `context.rng` (the effect stream) and
- * returns one result, `Add` `Scale × roll` on `Attribute`.
+ * returns one result, `Add` `Scale × roll` on `attribute`.
  */
 export function rollCalculation(roll: RollSpec): ExecutionCalculation {
-  return { execute: (_source, _target, context) => [{ Attribute: roll.Attribute, Operation: 'Add', Magnitude: roll.Scale * context.rng.nextInt(roll.Min, roll.Max) }] };
+  return { execute: (_source, _target, context) => [{ attribute: roll.attribute, operation: 'Add', magnitude: roll.scale * context.rng.nextInt(roll.min, roll.max) }] };
 }
 
 /**
- * An inline world's effects with each `{ "Roll": {...} }` entry of `Executions` written as the
- * `CalculatorClass` of a calculation registered on the scenario's group, the same registry a host
+ * An inline world's effects with each `{ "roll": {...} }` entry of `executions` written as the
+ * `calculatorClass` of a calculation registered on the scenario's group, the same registry a host
  * uses (§15.5). Equal rolls share one name. Also checks `world.seed`.
  */
 function inlineCalculations(s: CoreScenario): { scenario: CoreScenario; calculations: Record<string, ExecutionCalculation> } {
@@ -210,20 +210,20 @@ function inlineCalculations(s: CoreScenario): { scenario: CoreScenario; calculat
   let rolls = false;
   const effects = (s.world.effects ?? []).map((e) => {
     const x = e as Entity;
-    if (!x || typeof x !== 'object' || !Array.isArray(x.Executions)) return e;
-    rolls = rolls || x.Executions.length > 0;
-    if (x.DurationPolicy !== 'Instant' && x.Period === undefined)
-      bad(`effect ${JSON.stringify(x.Name)}: Executions on an effect neither Instant nor periodic`);
-    return { ...x, Executions: x.Executions.map((entry: Entity, i: number) => {
-      const r = entry?.Roll as RollSpec | undefined;
-      if (!r || Object.keys(entry).length !== 1) return bad(`effect ${JSON.stringify(x.Name)}: Executions[${i}] is not a Roll`);
-      if (typeof r.Attribute !== 'string' || ![r.Min, r.Max, r.Scale].every((n) => typeof n === 'number' && Number.isFinite(n)))
-        bad(`effect ${JSON.stringify(x.Name)}: Executions[${i}].Roll needs Attribute, Min, Max and Scale`);
-      if (!Number.isInteger(r.Min) || !Number.isInteger(r.Max) || r.Min >= r.Max)
-        bad(`effect ${JSON.stringify(x.Name)}: Executions[${i}].Roll needs integer Min below Max`);
-      const name = `Roll ${JSON.stringify([r.Attribute, r.Min, r.Max, r.Scale])}`;
+    if (!x || typeof x !== 'object' || !Array.isArray(x.executions)) return e;
+    rolls = rolls || x.executions.length > 0;
+    if (x.durationPolicy !== 'Instant' && x.period === undefined)
+      bad(`effect ${JSON.stringify(x.name)}: executions on an effect neither Instant nor periodic`);
+    return { ...x, executions: x.executions.map((entry: Entity, i: number) => {
+      const r = entry?.roll as RollSpec | undefined;
+      if (!r || Object.keys(entry).length !== 1) return bad(`effect ${JSON.stringify(x.name)}: executions[${i}] is not a Roll`);
+      if (typeof r.attribute !== 'string' || ![r.min, r.max, r.scale].every((n) => typeof n === 'number' && Number.isFinite(n)))
+        bad(`effect ${JSON.stringify(x.name)}: executions[${i}].roll needs Attribute, Min, Max and Scale`);
+      if (!Number.isInteger(r.min) || !Number.isInteger(r.max) || r.min >= r.max)
+        bad(`effect ${JSON.stringify(x.name)}: executions[${i}].roll needs integer Min below Max`);
+      const name = `Roll ${JSON.stringify([r.attribute, r.min, r.max, r.scale])}`;
       calculations[name] ??= rollCalculation(r);
-      return { CalculatorClass: name };
+      return { calculatorClass: name };
     }) } as Json;
   });
   const w = s.world;
@@ -236,9 +236,9 @@ function inlineCalculations(s: CoreScenario): { scenario: CoreScenario; calculat
     : (w.controllers ?? []).map((c) => [`controller ${JSON.stringify(c.id)}`, c]);
   for (const [what, c] of holders) {
     if (c.seed !== undefined && !isValidSeed(c.seed as string)) bad(`${what}: seed must be an unsigned 64-bit decimal, got ${JSON.stringify(c.seed)}`);
-    if (rolls && c.seed === undefined) bad(`${what}: a seed is required when an effect of the world has Executions`);
+    if (rolls && c.seed === undefined) bad(`${what}: a seed is required when an effect of the world has executions`);
   }
-  if (rolls && !w.controllers && !w.scene && seed === undefined) bad('world.seed is required when an effect of the world has Executions');
+  if (rolls && !w.controllers && !w.scene && seed === undefined) bad('world.seed is required when an effect of the world has executions');
   return { scenario: { ...s, world: { ...s.world, effects } }, calculations };
 }
 
@@ -263,16 +263,16 @@ const isVec3 = (v: unknown): v is Position => Array.isArray(v) && v.length === 3
 
 /**
  * The area entries and the unload entry (README, "Engine parts"): an `origin` is a point given to
- * an `apply` of an effect that declares `Area`; an area entry has no `remove_at`; an `application`
+ * an `apply` of an effect that declares `area`; an area entry has no `remove_at`; an `application`
  * check is `made`, with its `targets`, only for an area entry, and `applied`, `merged` or `queued`
- * only for an entry whose effect has no `Area`. A placement's `Rotation` is a quaternion
- * `[x, y, z, w]` beside a `Position`, in a scenario with no `save`. An `unload` names the
+ * only for an entry whose effect has no `area`. A placement's `rotation` is a quaternion
+ * `[x, y, z, w]` beside a `position`, in a scenario with no `save`. An `unload` names the
  * scenario's scene and carries only `at`, `id` and `comment`; a second one does nothing. After one,
  * until the next `restore` or accepted `load`, no entry moves or triggers a placement's instance,
  * none saves and no `load` is expected `refused`. A `made` check lists each target once, and no
- * `handle` is `held_by` an area entry. A region, a Cost or a Cooldown naming an effect with `Area`
+ * `handle` is `held_by` an area entry. A region, a Cost or a Cooldown naming an effect with `area`
  * is written only to state the runtime's refusal. `areaEffects`: the names of the effects that
- * declare `Area`.
+ * declare `area`.
  */
 function checkAreaAndUnload(s: CoreScenario, scene: Entity | undefined, areaEffects: ReadonlySet<string>, abilities: readonly Entity[]): void {
   const bad = (why: string): never => { throw new ScenarioError('scenario-invalid', `${s.id}: ${why}`); };
@@ -281,9 +281,9 @@ function checkAreaAndUnload(s: CoreScenario, scene: Entity | undefined, areaEffe
     if (e.origin !== undefined) {
       if (e.apply === undefined) bad(`timeline[${i}]: an origin belongs to an apply entry`);
       if (!isVec3(e.origin)) bad(`timeline[${i}]: origin must be three finite numbers`);
-      if (!area) bad(`timeline[${i}]: an origin needs an effect that declares Area`);
+      if (!area) bad(`timeline[${i}]: an origin needs an effect that declares area`);
     }
-    if (area && e.remove_at !== undefined) bad(`timeline[${i}]: an apply of an effect with Area has no remove_at (there is no one instance to remove)`);
+    if (area && e.remove_at !== undefined) bad(`timeline[${i}]: an apply of an effect with area has no remove_at (there is no one instance to remove)`);
     const holder = (e.handle as { held_by?: unknown } | undefined)?.held_by;
     const held = typeof holder === 'string' ? s.timeline.find((x) => x.id === holder) : undefined;
     if (held?.apply !== undefined && areaEffects.has(held.apply))
@@ -294,7 +294,7 @@ function checkAreaAndUnload(s: CoreScenario, scene: Entity | undefined, areaEffe
     const entry = s.timeline.find((e) => e.id === x.id);
     const area = entry?.apply !== undefined && areaEffects.has(entry.apply);
     if (x.outcome === 'made') {
-      if (!area) bad(`application check ${JSON.stringify(x.id)}: made names an apply of an effect with Area`);
+      if (!area) bad(`application check ${JSON.stringify(x.id)}: made names an apply of an effect with area`);
       if (!Array.isArray(x.targets) || !x.targets.every((t) => typeof t?.controller === 'string' && OUTCOMES.has(t?.outcome)))
         bad(`application check ${JSON.stringify(x.id)}: made needs targets, each a controller and an outcome`);
       const names = x.targets!.map((t) => t.controller);
@@ -305,19 +305,19 @@ function checkAreaAndUnload(s: CoreScenario, scene: Entity | undefined, areaEffe
       if (area && x.outcome !== 'rejected') bad(`application check ${JSON.stringify(x.id)}: an area entry is made or rejected`);
     }
   }
-  const placements = (scene?.Placements ?? []) as Entity[];
+  const placements = (scene?.placements ?? []) as Entity[];
   for (const p of placements) {
-    if (p?.Rotation === undefined) continue;
-    const q: unknown = p.Rotation;
+    if (p?.rotation === undefined) continue;
+    const q: unknown = p.rotation;
     if (!Array.isArray(q) || q.length !== 4 || !q.every((n) => typeof n === 'number' && Number.isFinite(n)))
-      bad(`placement ${JSON.stringify(p.InstanceId)}: Rotation must be four finite numbers [x, y, z, w]`);
-    if (p.Position === undefined) bad(`placement ${JSON.stringify(p.InstanceId)}: a Rotation needs a Position`);
-    if (s.timeline.some((e) => e.save !== undefined)) bad('a scenario with a placement Rotation has no save');
+      bad(`placement ${JSON.stringify(p.instanceId)}: rotation must be four finite numbers [x, y, z, w]`);
+    if (p.position === undefined) bad(`placement ${JSON.stringify(p.instanceId)}: a rotation needs a position`);
+    if (s.timeline.some((e) => e.save !== undefined)) bad('a scenario with a placement rotation has no save');
   }
   for (const [i, e] of s.timeline.entries()) {
     if (e.unload === undefined) continue;
     if (!scene) bad(`timeline[${i}]: an unload entry needs a scene`);
-    if (e.unload !== scene!.Name) bad(`timeline[${i}]: unload names ${JSON.stringify(e.unload)}, not the scenario's scene`);
+    if (e.unload !== scene!.name) bad(`timeline[${i}]: unload names ${JSON.stringify(e.unload)}, not the scenario's scene`);
     const extra = Object.keys(e).filter((k) => !['at', 'id', 'comment', 'unload'].includes(k));
     if (extra.length) bad(`timeline[${i}]: an unload entry has only at, id and comment, got ${extra.join(', ')}`);
   }
@@ -335,9 +335,9 @@ function checkAreaAndUnload(s: CoreScenario, scene: Entity | undefined, areaEffe
   if (areaEffects.size === 0) return;
   const alone = s.expect.length === 1 && s.expect[0]!.check === 'scene' && (s.expect[0] as { loaded?: unknown }).loaded === false;
   if (alone) return;
-  for (const r of (scene?.Regions ?? []) as Entity[])
-    for (const n of (r?.AppliedEffects ?? []) as string[])
-      if (areaEffects.has(n)) bad(`region ${JSON.stringify(r.Name)} applies ${JSON.stringify(n)}, which declares Area: the scenario expects the scene refused`);
+  for (const r of (scene?.regions ?? []) as Entity[])
+    for (const n of (r?.appliedEffects ?? []) as string[])
+      if (areaEffects.has(n)) bad(`region ${JSON.stringify(r.name)} applies ${JSON.stringify(n)}, which declares area: the scenario expects the scene refused`);
   const outcomes = new Map<string, Set<string>>();
   for (const x of s.expect) {
     if (x.check !== 'activation') continue;
@@ -345,12 +345,12 @@ function checkAreaAndUnload(s: CoreScenario, scene: Entity | undefined, areaEffe
     if (ability !== undefined) outcomes.set(ability, (outcomes.get(ability) ?? new Set()).add(x.outcome as string));
   }
   const listed = s.expect.filter((x) => x.check === 'grants').map((x) => new Set(((x as { grants?: { ability?: string }[] }).grants ?? []).map((g) => g?.ability)));
-  for (const a of abilities) for (const key of ['Cost', 'Cooldown'] as const) {
+  for (const a of abilities) for (const key of ['cost', 'cooldown'] as const) {
     if (!areaEffects.has(a?.[key] as string)) continue;
-    const o = outcomes.get(a.Name) ?? new Set();
-    if (o.has('activated')) bad(`ability ${JSON.stringify(a.Name)}: its ${key} declares Area, so its grant is refused, and an activation of it is expected activated`);
-    if (!o.has('rejected') && !listed.some((l) => !l.has(a.Name)))
-      bad(`ability ${JSON.stringify(a.Name)}: its ${key} declares Area: the scenario states the refused grant (an activation expected rejected, or a grants check that does not list it)`);
+    const o = outcomes.get(a.name) ?? new Set();
+    if (o.has('activated')) bad(`ability ${JSON.stringify(a.name)}: its ${key} declares area, so its grant is refused, and an activation of it is expected activated`);
+    if (!o.has('rejected') && !listed.some((l) => !l.has(a.name)))
+      bad(`ability ${JSON.stringify(a.name)}: its ${key} declares area: the scenario states the refused grant (an activation expected rejected, or a grants check that does not list it)`);
   }
 }
 
@@ -362,14 +362,14 @@ const refusedLoads = (s: CoreScenario): Set<string> =>
  * Walks the timeline (README, "Unloading a scene"): for each entry, whether the scene is unloaded
  * when it comes (for an `unload`, before it) and the ids that name a placement's instance then. A
  * `restore` and an accepted `load` load the scene again; a `load` expected `refused` changes
- * nothing. An id a loaded document lists with `Controller` is the instance of no placement (§14.6
+ * nothing. An id a loaded document lists with `controller` is the instance of no placement (§14.6
  * rule 2); a restore brings back the placements of the save it restores.
  */
 function unloadWalk(s: CoreScenario, scene: Entity | undefined): { i: number; e: CoreScenario['timeline'][number]; unloaded: boolean; placed: ReadonlySet<string> }[] {
   const all = new Set(scene ? placementIds(scene) : []);
   const refused = refusedLoads(s);
-  const displaced = (doc: unknown): Set<string> => new Set(((doc as { Instances?: unknown } | null)?.Instances as Entity[] | undefined ?? [])
-    .flatMap((x) => (typeof x?.Controller === 'string' && typeof x?.InstanceId === 'string' ? [x.InstanceId] : [])));
+  const displaced = (doc: unknown): Set<string> => new Set(((doc as { instances?: unknown } | null)?.instances as Entity[] | undefined ?? [])
+    .flatMap((x) => (typeof x?.controller === 'string' && typeof x?.instanceId === 'string' ? [x.instanceId] : [])));
   const without = (doc: unknown) => { const d = displaced(doc); return new Set([...all].filter((id) => !d.has(id))); };
   let placed: ReadonlySet<string> = all;
   let unloaded = false;
@@ -436,7 +436,7 @@ const INLINE_SET = 'attributes';
 
 /**
  * The scene a scenario states, or undefined. An inline world's configurations and effects become
- * a game of their own; a pack scene is the pack's entity of that `Name` or a scene written inline
+ * a game of their own; a pack scene is the pack's entity of that `name` or a scene written inline
  * over the pack's entities. Every configuration of an inline world registers one set, `attributes`
  * (README, "World saves"). The game holds one set per name, so when the configurations register
  * different attributes each has its own set in the game, and a document crossing into or out of
@@ -448,21 +448,21 @@ function sceneOf(s: CoreScenario, game: Game | undefined): SceneSpec | undefined
     const sets: Record<string, Entity> = {};
     const configs: Record<string, Entity> = {};
     // One set in the game when every configuration declares the same attributes, values included.
-    const layout = (c: InlineConfiguration) => JSON.stringify([...(c.attributes as Entity[])].sort((x, y) => (x.Name < y.Name ? -1 : x.Name > y.Name ? 1 : 0)));
+    const layout = (c: InlineConfiguration) => JSON.stringify([...(c.attributes as Entity[])].sort((x, y) => (x.name < y.name ? -1 : x.name > y.name ? 1 : 0)));
     const all = w.configurations ?? [];
     const shared = all.every((c) => layout(c) === layout(all[0]!));
     const setNames = new Map<string, string>();
     for (const c of all) {
       const set = shared ? INLINE_SET : `${c.name} ${INLINE_SET}`;
       if (!shared) setNames.set(c.name, set);
-      sets[set] = { Name: set, Attributes: (c.attributes as Entity[]).map(({ BaseValue, ...a }) => ({ ...a, DefaultBaseValue: BaseValue })) };
+      sets[set] = { name: set, attributes: (c.attributes as Entity[]).map(({ baseValue, ...a }) => ({ ...a, defaultBaseValue: baseValue })) };
       configs[c.name] = {
-        Name: c.name, AttributeSets: [{ Name: set }], OwnedTags: c.owned_tags ?? [],
-        StartupEffects: (c.startup_effects ?? []).map((e) => ({ EffectClass: e })), ...(c.team !== undefined && { Team: c.team }),
+        name: c.name, attributeSets: [{ name: set }], ownedTags: c.owned_tags ?? [],
+        startupEffects: (c.startup_effects ?? []).map((e) => ({ effectClass: e })), ...(c.team !== undefined && { team: c.team }),
       };
     }
-    const effects = Object.fromEntries(((w.effects ?? []) as Entity[]).map((e) => [e.Name, e]));
-    const abilities = Object.fromEntries((inlineAbilities(s) ?? []).map((a) => [a.Name, a]));
+    const effects = Object.fromEntries(((w.effects ?? []) as Entity[]).map((e) => [e.name, e]));
+    const abilities = Object.fromEntries((inlineAbilities(s) ?? []).map((a) => [a.name, a]));
     return {
       game: { entities: [], byType: { attribute_set: sets, gameplay_controller: configs, gameplay_effect: effects,
         ...(inlineAbilities(s) && { gameplay_ability: abilities }) } },
@@ -476,8 +476,8 @@ function sceneOf(s: CoreScenario, game: Game | undefined): SceneSpec | undefined
     ? game.byType.scene?.[named] ?? (() => { throw new ScenarioError('scenario-missing', `${s.id}: no scene named ${JSON.stringify(named)}`); })()
     : named as Entity;
   // The README's runner refuses a pack scene that extends another or has a disabled placement.
-  if (scene.Extends !== undefined || (scene.Placements ?? []).some((p: Entity) => p.Enabled === false))
-    throw new ScenarioError('scenario-invalid', `${s.id}: scene ${JSON.stringify(scene.Name)} extends another or has a disabled placement`);
+  if (scene.extends !== undefined || (scene.placements ?? []).some((p: Entity) => p.enabled === false))
+    throw new ScenarioError('scenario-invalid', `${s.id}: scene ${JSON.stringify(scene.name)} extends another or has a disabled placement`);
   const curves = gameCurves(game);
   return { game, scene, ...(curves.length && { curves }) };
 }
@@ -485,23 +485,23 @@ function sceneOf(s: CoreScenario, game: Game | undefined): SceneSpec | undefined
 /**
  * A copy of a world save with each instance's set renamed: `in` from the format's `attributes` to
  * the configuration's set in the game, `out` back. The configuration is the placement's, or the
- * entry's `Controller` for an instance that is no placement. A document of another shape, or a
+ * entry's `controller` for an instance that is no placement. A document of another shape, or a
  * scene with one set name, is copied as it is.
  */
 function worldDocument(spec: SceneSpec, doc: unknown, to: 'in' | 'out'): unknown {
   const copy = JSON.parse(JSON.stringify(doc)) as unknown;
   const names = spec.setNames;
-  const list = (copy as { Instances?: unknown } | null)?.Instances;
+  const list = (copy as { instances?: unknown } | null)?.instances;
   if (!names || !Array.isArray(list)) return copy;
-  const placed = new Map(((spec.scene.Placements ?? []) as Entity[]).map((p) => [p.InstanceId as string, p.Controller as string]));
+  const placed = new Map(((spec.scene.placements ?? []) as Entity[]).map((p) => [p.instanceId as string, p.controller as string]));
   for (const i of list as Entity[]) {
-    const config = placed.get(i?.InstanceId) ?? i?.Controller;
+    const config = placed.get(i?.instanceId) ?? i?.controller;
     const inGame = names.get(config);
-    const sets = i?.Snapshot?.AttributeSets;
+    const sets = i?.snapshot?.attributeSets;
     if (inGame === undefined || !Array.isArray(sets)) continue;
     for (const set of sets as Entity[]) {
-      if (to === 'in' && set?.Name === INLINE_SET) set.Name = inGame;
-      else if (to === 'out' && set?.Name === inGame) set.Name = INLINE_SET;
+      if (to === 'in' && set?.name === INLINE_SET) set.name = inGame;
+      else if (to === 'out' && set?.name === inGame) set.name = INLINE_SET;
     }
   }
   return copy;
@@ -543,8 +543,8 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
   // A scene, and whether the scenario asserts that it is refused (a `scene` check stands alone).
   const sceneSpec = sceneOf(s, options.game);
   const refusalChecked = s.expect.some((e) => e.check === 'scene');
-  const areaEffects = new Set<string>(((s.world?.effects ?? []) as Entity[]).filter((x) => x?.Area !== undefined).map((x) => x.Name)
-    .concat(s.pack && options.game ? Object.values(options.game.byType.gameplay_effect ?? {}).filter((x) => x?.Area !== undefined).map((x) => x.Name) : []));
+  const areaEffects = new Set<string>(((s.world?.effects ?? []) as Entity[]).filter((x) => x?.area !== undefined).map((x) => x.name)
+    .concat(s.pack && options.game ? Object.values(options.game.byType.gameplay_effect ?? {}).filter((x) => x?.area !== undefined).map((x) => x.name) : []));
   checkAreaAndUnload(s, sceneSpec?.scene, areaEffects, [...(s.world?.abilities ?? []) as Entity[],
     ...(s.pack && options.game ? Object.values(options.game.byType.gameplay_ability ?? {}) as Entity[] : [])]);
   if (refusalChecked && !sceneSpec) throw new ScenarioError('scenario-invalid', `${s.id}: a scene check needs a scene`);
@@ -556,7 +556,7 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
   // Only a world that can hold a grant observes grants: its trace states carry them (README, "Run traces").
   const withGrants = s.pack && options.game ? packCanGrant(s, options.game) : worldAbilities(s).length > 0;
   // Scenario time never jumps (README, "World saves"): from a world restore or load at scenario time
-  // t of a document whose `Time` is T, the world's clock reads scenario time less `off` = t − T. The
+  // t of a document whose `time` is T, the world's clock reads scenario time less `off` = t − T. The
   // driver advances the group to scenario time less `off`, and adds `off` to every time the runtime
   // stamps, when it is stamped.
   let off = 0;
@@ -585,9 +585,9 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
     const ids = placementIds(sceneSpec.scene);
     // Each placement gets its configuration's Seed (README, "Random streams of several controllers
     // and of activations"); a pack scene's placements get none. So does an instance a load creates
-    // from `Controller` (README, "World saves").
-    const sceneSeeds = new Map(((sceneSpec.scene.Placements ?? []) as Entity[])
-      .map((p) => [p.InstanceId as string, seedOf.get(p.Controller as string)] as const)
+    // from `controller` (README, "World saves").
+    const sceneSeeds = new Map(((sceneSpec.scene.placements ?? []) as Entity[])
+      .map((p) => [p.instanceId as string, seedOf.get(p.controller as string)] as const)
       .filter((x): x is readonly [string, string] => x[1] !== undefined));
     const open = () => createWorld(sceneSpec.game, undefined, {
       scene: sceneSpec.scene, group, seeds: (id) => sceneSeeds.get(id) ?? createdSeeds.get(id),
@@ -612,7 +612,7 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
     // state the controller is created with.
     const gc = gcs.get(ONLY)!;
     for (const g of s.world.grants)
-      gc.grantAbility(g.AbilityClass, { ...(g.Level !== undefined && { level: g.Level }), ...(g.InputID !== undefined && { inputId: g.InputID }) });
+      gc.grantAbility(g.abilityClass, { ...(g.level !== undefined && { level: g.level }), ...(g.inputId !== undefined && { inputId: g.inputId }) });
     recorder?.created(gc);
   }
   options.onControllers?.(gcs);
@@ -683,11 +683,11 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
   };
 
   // Everything the scenario names, before anything is played.
-  const worldEffects = s.world ? new Set((s.world.effects ?? []).map((e) => (e as { Name?: unknown } | null)?.Name)) : undefined;
+  const worldEffects = s.world ? new Set((s.world.effects ?? []).map((e) => (e as { name?: unknown } | null)?.name)) : undefined;
   const written = inlineAbilities(s);
   /** With `world.abilities`, every ability the scenario names is one of them (README, "Ability activation"). */
   const knownAbility = (name: string) => {
-    if (written && !written.some((a) => a?.Name === name))
+    if (written && !written.some((a) => a?.name === name))
       throw new ScenarioError('scenario-missing', `${s.id}: no ability named ${JSON.stringify(name)}`);
   };
   for (const n of worldAbilities(s)) knownAbility(n);
@@ -696,8 +696,8 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
   // The ids a world save written in the scenario lists: an instance that is no placement is a
   // controller id from its load on (README, "World saves").
   const writtenIds = new Set(sceneSpec ? s.timeline.flatMap((e) => [e.load, e.advance])
-    .flatMap((d) => (Array.isArray((d as { Instances?: unknown } | null | undefined)?.Instances) ? (d as { Instances: { InstanceId?: unknown }[] }).Instances : []))
-    .flatMap((i) => (typeof i?.InstanceId === 'string' ? [i.InstanceId] : [])) : []);
+    .flatMap((d) => (Array.isArray((d as { instances?: unknown } | null | undefined)?.instances) ? (d as { instances: { instanceId?: unknown }[] }).instances : []))
+    .flatMap((i) => (typeof i?.instanceId === 'string' ? [i.instanceId] : [])) : []);
   /** Before the run: an id the scenario may name, whose GC exists now or only once a load created it (then undefined). */
   const named = (id: string | undefined): GameplayController | undefined => (gcs.has(id ?? ONLY) || !writtenIds.has(id!) ? gcOf(id) : undefined);
   // A destroyed controller's id stays usable afterwards, but not by a move or a trigger (README,
@@ -716,7 +716,7 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
     (at > d || sameInstant(at, d)) && !worldLoads.some((l) => (l > d || sameInstant(l, d)) && l < at && !sameInstant(l, at)));
   // An unload destroys every placement's instance (README, "Unloading a scene").
   // An unload of a scene that is not loaded does nothing; one that is destroys the instances of
-  // its placements, not an id a loaded document lists with `Controller` (§14.6 rule 2).
+  // its placements, not an id a loaded document lists with `controller` (§14.6 rule 2).
   const walk = sceneSpec ? unloadWalk(s, sceneSpec.scene) : [];
   const realUnloads = new Set(walk.filter((w) => w.e.unload !== undefined && !w.unloaded).map((w) => w.i));
   for (const w of walk) if (realUnloads.has(w.i))
@@ -785,7 +785,7 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
     if (several && (e.load !== undefined || e.advance !== undefined))
       invalid('with several controllers and no scene there is no world save: no load and no advance');
     for (const d of [e.load, e.advance])
-      if (sceneSpec && d !== undefined && typeof d !== 'string' && !Array.isArray((d as { Instances?: unknown } | null)?.Instances))
+      if (sceneSpec && d !== undefined && typeof d !== 'string' && !Array.isArray((d as { instances?: unknown } | null)?.instances))
         invalid('a load or an advance in a scene scenario takes a world save, a document with Instances');
     if (e.advance !== undefined) {
       if (typeof e.as !== 'string' || typeof e.by !== 'number' || saveAt.has(e.as))
@@ -900,13 +900,13 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
   /**
    * `advance` and `missed`: each advance by `as`. `written`: the document descends from one written in
    * the scenario, so its records were applied by no timeline entry. `issues`: the advanced document's
-   * `LastGrantHandle` is above its source's.
+   * `lastGrantHandle` is above its source's.
    */
   const advances = new Map<string, { outcome: 'advanced' | 'refused'; reason?: SaveRefusalReason; written: boolean;
     issues?: boolean; missed?: MissedExecutions[]; expirations?: MissedExpiration[] }>();
   const snapshotOptions = (): { ownerActorId: string; attributeSets: AttributeSetLayout[] } =>
     ({ ownerActorId: SNAPSHOT_OWNER, attributeSets: snapshotSets(s, options.game, gcOf(ONLY).attributeNames) });
-  /** The options of a snapshot of controller `id` among several (README, "World saves"): its id as identity, each other's for `InstigatorGC`. */
+  /** The options of a snapshot of controller `id` among several (README, "World saves"): its id as identity, each other's for `instigatorGC`. */
   const controllerSnapshotOptions = (id: string) => ({
     ownerActorId: id, attributeSets: snapshotSets(s, options.game, gcOf(id).attributeNames, id),
     actorId: (gc: GameplayController) => idOf.get(gc), actor: (other: string) => gcs.get(other),
@@ -920,7 +920,7 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
   /** The scene's game with the scene in it by name, for `advanceWorldSave` (§14.5 checks the save as a load of its scene). */
   const advanceGame = (): Game => {
     const g = sceneSpec!.game;
-    return { ...g, byType: { ...g.byType, scene: { ...g.byType.scene, [sceneSpec!.scene.Name as string]: sceneSpec!.scene } } };
+    return { ...g, byType: { ...g.byType, scene: { ...g.byType.scene, [sceneSpec!.scene.name as string]: sceneSpec!.scene } } };
   };
   /**
    * A world restore or load (§14.6) of a document in the format's form, at scenario time `t`: an
@@ -928,14 +928,14 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
    * names the GC the world now has for it, and an id the document does not list names none.
    */
   const loadWorld = (doc: unknown, t: number) => {
-    for (const i of ((doc as { Instances?: unknown } | null)?.Instances ?? []) as Entity[]) {
-      const seed = typeof i?.Controller === 'string' ? seedOf.get(i.Controller) : undefined;
-      if (typeof i?.InstanceId === 'string' && seed !== undefined) createdSeeds.set(i.InstanceId, seed);
+    for (const i of ((doc as { instances?: unknown } | null)?.instances ?? []) as Entity[]) {
+      const seed = typeof i?.controller === 'string' ? seedOf.get(i.controller) : undefined;
+      if (typeof i?.instanceId === 'string' && seed !== undefined) createdSeeds.set(i.instanceId, seed);
     }
     // After an unload this is an ordinary world load into the same world: it brings the scene back
     // inside the call (§18.3, §14.6 rule 5).
     world!.load(worldDocument(sceneSpec!, doc, 'in'));
-    off = t - (doc as WorldSave).Time;
+    off = t - (doc as WorldSave).time;
     logOffsets.push({ from: group.events.length, off });
     const w = world!;
     gcs = new Map(w.instanceIds.map((id) => [id, w.controller(id)]));
@@ -969,7 +969,7 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
         recorder?.call(undefined, t, 'restored', e.restore, i);
       } else {
         // One controller's snapshot replaces that controller's state in place (§14.4).
-        const owner = (doc as { OwnerActorID: string }).OwnerActorID;
+        const owner = (doc as { ownerActorId: string }).ownerActorId;
         const gc = gcOf(owner);
         restoreController(gc, doc, controllerSnapshotOptions(owner));
         recorder?.call(gc, t, 'restored', e.restore, i);
@@ -996,8 +996,8 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
         const out = worldDocument(sceneSpec!, r.save, 'out') as WorldSave;
         saved.set(e.as!, JSON.stringify(out));
         worldSaves.add(e.as!);
-        const before = new Map(source.Instances.map((x) => [x.InstanceId, lastGrantHandle(x.Snapshot)]));
-        const issues = out.Instances.some((x) => lastGrantHandle(x.Snapshot) > (before.get(x.InstanceId) ?? 0));
+        const before = new Map(source.instances.map((x) => [x.instanceId, lastGrantHandle(x.snapshot)]));
+        const issues = out.instances.some((x) => lastGrantHandle(x.snapshot) > (before.get(x.instanceId) ?? 0));
         advances.set(e.as!, { outcome: 'advanced', written, issues, missed: r.missed, expirations: r.expirations });
         recorder?.advanced(undefined, t, e.as!, i);
       } catch (err) {
@@ -1159,7 +1159,7 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
         recorder?.markArea(i, mark, e.apply, results.get(i)!.targets!.filter((x) => x.result?.replaced !== undefined || x.result?.removed !== undefined).map((x) => x.target));
       // A ReplaceOldest application and the removal it makes are one operation (§9.6): the removal,
       // and under RunInSequence the successor's start, carry the entry's index (README, "Run traces").
-      // So do the removals a RemoveEffectsWithTags application makes, with their cues (§9.1).
+      // So do the removals a removeEffectsWithTags application makes, with their cues (§9.1).
       else if (e.apply !== undefined && (results.get(i)!.replaced !== undefined || results.get(i)!.removed !== undefined)) recorder?.markAll(i, mark);
       else recorder?.markTimeline(i, mark, e.activate !== undefined ? 'ability' : 'effect');
       if (wantAfter.has(i)) after.set(i, snapAll());
@@ -1364,18 +1364,18 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
         // for a record of a written document or one no entry applied.
         // In a scene scenario each entry has its `owner`, and its handle is read on that controller:
         // handles repeat across controllers (README, "World saves").
-        const applyOf = (m: { Owner: string; Record: { Handle: string } }): string | null => {
-          const p = r.written ? undefined : holderOf(Number(m.Record.Handle), sceneSpec ? m.Owner : undefined);
+        const applyOf = (m: { Owner: string; Record: { handle: string } }): string | null => {
+          const p = r.written ? undefined : holderOf(Number(m.Record.handle), sceneSpec ? m.Owner : undefined);
           const id = p === undefined ? null : s.timeline[p]!.id;
           if (id === undefined) throw new ScenarioError('scenario-invalid', `${s.id}: timeline[${p}] made an instance a missed check lists, and has no id`);
           return id;
         };
         const list = (r.missed ?? []).map((m) =>
-          ({ ...(sceneSpec && { owner: m.Owner }), effect: m.Record.EffectClass, apply: applyOf(m), first_at: m.FirstAt, period: m.Period, count: m.Count, on_application: m.OnApplication }));
+          ({ ...(sceneSpec && { owner: m.Owner }), effect: m.Record.effectClass, apply: applyOf(m), first_at: m.FirstAt, period: m.Period, count: m.Count, on_application: m.OnApplication }));
         // The second list (MissedExpiration, §14.5), observed when the check asks for it (README, "missed").
         if ((e as { expirations?: unknown }).expirations === undefined) return { list };
         const expirations = (r.expirations ?? []).map((m) =>
-          ({ ...(sceneSpec && { owner: m.Owner }), effect: m.Record.EffectClass, apply: applyOf(m), at: m.At, effects: [...m.Effects] }));
+          ({ ...(sceneSpec && { owner: m.Owner }), effect: m.Record.effectClass, apply: applyOf(m), at: m.At, effects: [...m.Effects] }));
         return { list, expirations };
       }
       case 'load': {
@@ -1393,10 +1393,10 @@ export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = 
   return { observations, states: frames, events, ...(recorder && { trace: recorder.finish(s, idOf, holderOf) }) };
 }
 
-/** A document's grant handle sequence (§14.2 `LastGrantHandle`, or its default: the greatest grant handle, 0 for none). */
+/** A document's grant handle sequence (§14.2 `lastGrantHandle`, or its default: the greatest grant handle, 0 for none). */
 function lastGrantHandle(d: GCSnapshot): number {
-  if (d.LastGrantHandle !== undefined) return Number(d.LastGrantHandle);
-  return Math.max(0, ...d.GrantedAbilities.map((g) => Number(g.Handle)), ...d.ActiveEffects.flatMap((r) => r.GrantHandles ?? []).map(Number));
+  if (d.lastGrantHandle !== undefined) return Number(d.lastGrantHandle);
+  return Math.max(0, ...d.grantedAbilities.map((g) => Number(g.handle)), ...d.activeEffects.flatMap((r) => r.grantHandles ?? []).map(Number));
 }
 
 /** One grant as a `grants` check (`held_by` an id) or a trace (`held_by` a position) lists it. */
@@ -1408,15 +1408,15 @@ function listedGrant<H>(g: GrantedAbility, holder: (instance: number) => H | und
   };
 }
 
-/** The ids a scene's placements get (`InstanceId`, as `createWorld` names them), in order. */
+/** The ids a scene's placements get (`instanceId`, as `createWorld` names them), in order. */
 const placementIds = (scene: Entity): string[] =>
-  ((scene.Placements ?? []) as Entity[]).flatMap((p, i) => (p.Enabled === false ? [] : [p.InstanceId ?? `${p.Controller}#${i}`]));
+  ((scene.placements ?? []) as Entity[]).flatMap((p, i) => (p.enabled === false ? [] : [p.instanceId ?? `${p.controller}#${i}`]));
 
 const REGION_TAGS = regionTagsEffect('').slice(0, regionTagsEffect('').indexOf(' ') + 1);
 /** The prefix of an ability's generated owned-tags effect: `activationOwnedTagsEffect('')` without its closing `>`. */
 const ACTIVATION_OWNED_TAGS = activationOwnedTagsEffect('').slice(0, -1);
 
-/** The effects generated for owned tags (§9.7), a placement's `StartupTags` and a region's `GrantedTags`. */
+/** The effects generated for owned tags (§9.7), a placement's `startupTags` and a region's `grantedTags`. */
 const generated = (effect: string): boolean =>
   effect === OWNED_TAGS_EFFECT || effect === STARTUP_TAGS_EFFECT || effect.startsWith(REGION_TAGS) ||
   effect.startsWith(ACTIVATION_OWNED_TAGS);
@@ -1437,7 +1437,7 @@ function traceRecorder(group: ControllerGroup, scene: SceneSpec | undefined, wit
   /** The grants of each recorded state, kept as the runtime lists them until `finish` names their holders. */
   const held = new WeakMap<TraceState, GrantedAbility[]>();
   const events: Recorded[] = [];
-  const declared: string[] = ((scene?.scene.Regions ?? []) as Entity[]).map((r) => r.Name);
+  const declared: string[] = ((scene?.scene.regions ?? []) as Entity[]).map((r) => r.name);
   const members = new Map<GameplayController, Set<string>>();
   /** Every controller in creation order: a destroyed one leaves the group, and stays in the trace with its final state. */
   const everyone: GameplayController[] = [];

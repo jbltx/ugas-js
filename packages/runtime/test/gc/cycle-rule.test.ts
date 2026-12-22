@@ -3,15 +3,15 @@
 import { describe, expect, test } from 'vitest';
 import { ControllerGroup, GameplayController } from '../../src/index.ts';
 
-const ab = (backing: string, extra: Record<string, unknown> = {}) => ({ Type: 'AttributeBased', BackingAttribute: backing, Source: 'Target', ...extra });
-const mod = (attribute: string, operation: string, magnitude: unknown) => ({ Attribute: attribute, Operation: operation, Magnitude: magnitude });
+const ab = (backing: string, extra: Record<string, unknown> = {}) => ({ type: 'AttributeBased', backingAttribute: backing, source: 'Target', ...extra });
+const mod = (attribute: string, operation: string, magnitude: unknown) => ({ attribute: attribute, operation: operation, magnitude: magnitude });
 const rejected = { outcome: 'rejected', handle: null };
 
 describe('§9.1 test 4: an application that closes a dependency cycle fails', () => {
   test('a live magnitude backed by the attribute it modifies is a cycle of one', () => {
     const gc = new GameplayController({
-      attributes: [{ Name: 'A', BaseValue: 3 }],
-      effects: [{ Name: 'Self', DurationPolicy: 'Infinite', GrantedTags: ['T'], Modifiers: [mod('A', 'Add', ab('A'))] }],
+      attributes: [{ name: 'A', baseValue: 3 }],
+      effects: [{ name: 'Self', durationPolicy: 'Infinite', grantedTags: ['T'], modifiers: [mod('A', 'Add', ab('A'))] }],
     });
     expect(gc.applyEffect('Self')).toEqual(rejected);
     expect(gc.events.at(-1)).toMatchObject({ event: 'rejected', effect: 'Self' });
@@ -21,10 +21,10 @@ describe('§9.1 test 4: an application that closes a dependency cycle fails', ()
 
   test('two attributes on one controller', () => {
     const gc = new GameplayController({
-      attributes: [{ Name: 'A', BaseValue: 1 }, { Name: 'B', BaseValue: 1 }],
+      attributes: [{ name: 'A', baseValue: 1 }, { name: 'B', baseValue: 1 }],
       effects: [
-        { Name: 'AfromB', DurationPolicy: 'Infinite', Modifiers: [mod('A', 'Add', ab('B'))] },
-        { Name: 'BfromA', DurationPolicy: 'HasDuration', Duration: 5, Modifiers: [mod('B', 'Add', ab('A'))] },
+        { name: 'AfromB', durationPolicy: 'Infinite', modifiers: [mod('A', 'Add', ab('B'))] },
+        { name: 'BfromA', durationPolicy: 'HasDuration', duration: 5, modifiers: [mod('B', 'Add', ab('A'))] },
       ],
     });
     expect(gc.applyEffect('AfromB').outcome).toBe('applied');
@@ -34,9 +34,9 @@ describe('§9.1 test 4: an application that closes a dependency cycle fails', ()
   });
 
   test('across two controllers', () => {
-    const effects = [{ Name: 'Link', DurationPolicy: 'Infinite', Modifiers: [mod('X', 'Add', ab('X', { Source: 'Source' }))] }];
-    const a = new GameplayController({ attributes: [{ Name: 'X', BaseValue: 1 }], effects });
-    const b = new GameplayController({ attributes: [{ Name: 'X', BaseValue: 2 }], effects });
+    const effects = [{ name: 'Link', durationPolicy: 'Infinite', modifiers: [mod('X', 'Add', ab('X', { source: 'Source' }))] }];
+    const a = new GameplayController({ attributes: [{ name: 'X', baseValue: 1 }], effects });
+    const b = new GameplayController({ attributes: [{ name: 'X', baseValue: 2 }], effects });
     expect(b.applyEffect('Link', { source: a }).outcome).toBe('applied'); // b.X <- a.X
     expect(a.applyEffect('Link', { source: b })).toEqual(rejected); // a.X <- b.X
     expect([a.currentValue('X'), b.currentValue('X')]).toEqual([1, 3]);
@@ -44,8 +44,8 @@ describe('§9.1 test 4: an application that closes a dependency cycle fails', ()
 
   test('through an attribute-referenced bound', () => {
     const gc = new GameplayController({
-      attributes: [{ Name: 'Max', BaseValue: 100 }, { Name: 'Health', BaseValue: 50, Clamping: { Max: 'Max' } }],
-      effects: [{ Name: 'Grow', DurationPolicy: 'Infinite', Modifiers: [mod('Max', 'Add', ab('Health'))] }],
+      attributes: [{ name: 'Max', baseValue: 100 }, { name: 'Health', baseValue: 50, max: 'Max' }],
+      effects: [{ name: 'Grow', durationPolicy: 'Infinite', modifiers: [mod('Max', 'Add', ab('Health'))] }],
     });
     expect(gc.applyEffect('Grow')).toEqual(rejected); // Health -> Max (bound) -> Health (live)
     expect(gc.currentValue('Max')).toBe(100);
@@ -53,13 +53,13 @@ describe('§9.1 test 4: an application that closes a dependency cycle fails', ()
 
   test('Snapshot magnitudes, Instant effects and periodic executions create no dependency', () => {
     const gc = new GameplayController({
-      attributes: [{ Name: 'A', BaseValue: 1 }, { Name: 'B', BaseValue: 1 }],
+      attributes: [{ name: 'A', baseValue: 1 }, { name: 'B', baseValue: 1 }],
       effects: [
-        { Name: 'AfromB', DurationPolicy: 'Infinite', Modifiers: [mod('A', 'Add', ab('B'))] },
-        { Name: 'Snap', DurationPolicy: 'Infinite', Modifiers: [mod('B', 'Add', ab('A', { Snapshot: true }))] },
-        { Name: 'Once', DurationPolicy: 'Instant', Modifiers: [mod('B', 'Add', ab('A'))] },
-        { Name: 'Tick', DurationPolicy: 'Infinite', Period: { Period: 1 }, Modifiers: [mod('B', 'Add', ab('A'))] },
-        { Name: 'Self', DurationPolicy: 'Instant', Modifiers: [mod('A', 'Add', ab('A'))] },
+        { name: 'AfromB', durationPolicy: 'Infinite', modifiers: [mod('A', 'Add', ab('B'))] },
+        { name: 'Snap', durationPolicy: 'Infinite', modifiers: [mod('B', 'Add', ab('A', { snapshot: true }))] },
+        { name: 'Once', durationPolicy: 'Instant', modifiers: [mod('B', 'Add', ab('A'))] },
+        { name: 'Tick', durationPolicy: 'Infinite', period: { period: 1 }, modifiers: [mod('B', 'Add', ab('A'))] },
+        { name: 'Self', durationPolicy: 'Instant', modifiers: [mod('A', 'Add', ab('A'))] },
       ],
     });
     gc.applyEffect('AfromB'); // A = 1 + B
@@ -71,18 +71,18 @@ describe('§9.1 test 4: an application that closes a dependency cycle fails', ()
 
   test('a periodic Multiply stays a Current-Value modifier and does count', () => {
     const gc = new GameplayController({
-      attributes: [{ Name: 'A', BaseValue: 1 }],
-      effects: [{ Name: 'Tick', DurationPolicy: 'Infinite', Period: { Period: 1 }, Modifiers: [mod('A', 'Multiply', ab('A'))] }],
+      attributes: [{ name: 'A', baseValue: 1 }],
+      effects: [{ name: 'Tick', durationPolicy: 'Infinite', period: { period: 1 }, modifiers: [mod('A', 'Multiply', ab('A'))] }],
     });
     expect(gc.applyEffect('Tick')).toEqual(rejected);
   });
 
   test('a queued instance holds its live dependencies from the moment it is queued until it leaves the queue', () => {
     const effects = [
-      { Name: 'Seq', DurationPolicy: 'HasDuration', Duration: 5, ExecutionPolicy: 'RunInSequence', Modifiers: [mod('Armor', 'Add', ab('Power', { Source: 'Source' }))] },
-      { Name: 'Attune', DurationPolicy: 'Infinite', Modifiers: [mod('Power', 'Add', ab('Armor', { Source: 'Source' }))] },
+      { name: 'Seq', durationPolicy: 'HasDuration', duration: 5, executionPolicy: 'RunInSequence', modifiers: [mod('Armor', 'Add', ab('Power', { source: 'Source' }))] },
+      { name: 'Attune', durationPolicy: 'Infinite', modifiers: [mod('Power', 'Add', ab('Armor', { source: 'Source' }))] },
     ];
-    const attributes = () => [{ Name: 'Power', BaseValue: 1 }, { Name: 'Armor', BaseValue: 0 }];
+    const attributes = () => [{ name: 'Power', baseValue: 1 }, { name: 'Armor', baseValue: 0 }];
     const group = new ControllerGroup();
     const [knight, mage, sage] = [0, 1, 2].map(() => new GameplayController({ group, attributes: attributes(), effects }));
     expect(knight!.applyEffect('Seq', { source: mage }).outcome).toBe('applied'); // knight.Armor <- mage.Power
@@ -97,11 +97,11 @@ describe('§9.1 test 4: an application that closes a dependency cycle fails', ()
 
   test('a checkpoint restore holds a queued instance\'s dependencies again', () => {
     const effects = [
-      { Name: 'Seq', DurationPolicy: 'HasDuration', Duration: 5, ExecutionPolicy: 'RunInSequence', Modifiers: [mod('Armor', 'Add', ab('Power', { Source: 'Source' }))] },
-      { Name: 'Attune', DurationPolicy: 'Infinite', Modifiers: [mod('Power', 'Add', ab('Armor', { Source: 'Source' }))] },
+      { name: 'Seq', durationPolicy: 'HasDuration', duration: 5, executionPolicy: 'RunInSequence', modifiers: [mod('Armor', 'Add', ab('Power', { source: 'Source' }))] },
+      { name: 'Attune', durationPolicy: 'Infinite', modifiers: [mod('Power', 'Add', ab('Armor', { source: 'Source' }))] },
     ];
     const group = new ControllerGroup();
-    const [knight, mage, sage] = [0, 1, 2].map(() => new GameplayController({ group, attributes: [{ Name: 'Power', BaseValue: 1 }, { Name: 'Armor', BaseValue: 0 }], effects }));
+    const [knight, mage, sage] = [0, 1, 2].map(() => new GameplayController({ group, attributes: [{ name: 'Power', baseValue: 1 }, { name: 'Armor', baseValue: 0 }], effects }));
     knight!.applyEffect('Seq', { source: mage });
     const queued = knight!.applyEffect('Seq', { source: sage });
     const cp = knight!.captureState();
@@ -114,15 +114,15 @@ describe('§9.1 test 4: an application that closes a dependency cycle fails', ()
 describe('§9.6: a RunInMerge re-application that closes a cycle fails and leaves the instance as it was', () => {
   const world = () => {
     const effects = [
-      { Name: 'Ward', DurationPolicy: 'HasDuration', Duration: 10, ExecutionPolicy: 'RunInMerge', GrantedTags: ['Warded'],
-        Modifiers: [mod('Armor', 'Add', ab('Power', { Source: 'Source' })), mod('Armor', 'AddPost', ab('Power', { Source: 'Source', Snapshot: true }))] },
-      { Name: 'Attune', DurationPolicy: 'Infinite', Modifiers: [mod('Power', 'Add', ab('Armor', { Source: 'Source' }))] },
+      { name: 'Ward', durationPolicy: 'HasDuration', duration: 10, executionPolicy: 'RunInMerge', grantedTags: ['Warded'],
+        modifiers: [mod('Armor', 'Add', ab('Power', { source: 'Source' })), mod('Armor', 'AddPost', ab('Power', { source: 'Source', snapshot: true }))] },
+      { name: 'Attune', durationPolicy: 'Infinite', modifiers: [mod('Power', 'Add', ab('Armor', { source: 'Source' }))] },
     ];
-    const attributes = [{ Name: 'Power', BaseValue: 0 }, { Name: 'Armor', BaseValue: 0 }];
+    const attributes = [{ name: 'Power', baseValue: 0 }, { name: 'Armor', baseValue: 0 }];
     const group = new ControllerGroup();
     const knight = new GameplayController({ group, attributes: attributes.map((a) => ({ ...a })), effects });
-    const mage = new GameplayController({ group, attributes: [{ Name: 'Power', BaseValue: 10 }, { Name: 'Armor', BaseValue: 0 }], effects });
-    const sage = new GameplayController({ group, attributes: [{ Name: 'Power', BaseValue: 20 }, { Name: 'Armor', BaseValue: 0 }], effects });
+    const mage = new GameplayController({ group, attributes: [{ name: 'Power', baseValue: 10 }, { name: 'Armor', baseValue: 0 }], effects });
+    const sage = new GameplayController({ group, attributes: [{ name: 'Power', baseValue: 20 }, { name: 'Armor', baseValue: 0 }], effects });
     return { knight, mage, sage };
   };
 

@@ -19,7 +19,7 @@
 // Each applied node's attempt holds its activation stream, the stream of (the request's `seed`,
 // its Sub), given at Commit and started again each time the node is applied (its first prediction
 // and every replay), so a replay run from the start draws the same words. The attempt keeps it in
-// the controller's checkpoints while it is active; an effect with `Executions` that the Commit or a
+// the controller's checkpoints while it is active; an effect with `executions` that the Commit or a
 // task applies takes its seed from it, and the instance keeps its effect stream the same way.
 // Installing an update's State
 // installs the positions it carries, on the attempts and instances it lists: a stream State leaves
@@ -93,8 +93,8 @@ export interface RequestNode { sub: number; parent: number | null; ability: stri
 /**
  * An activation request (§13.4): one per independent input, sent once with all its nodes. `base`
  * is its identity, allocated 1, 2, 3, … per epoch with no gaps; a node's attempt ID on the wire is
- * `(base, sub)` (§8.8.1). Every ability this runtime accepts may be predicted: `AsyncValidation`
- * with `Required: true`, the only kind `Predicted` gates (§8.8), is refused at grant. `seed` is the request's RNG seed, the server-assigned
+ * `(base, sub)` (§8.8.1). Every ability this runtime accepts may be predicted: `asyncValidation`
+ * with `Required: true`, the only kind `predicted` gates (§8.8), is refused at grant. `seed` is the request's RNG seed, the server-assigned
  * `PredictionKey.Seed` of its Base as unsigned decimal text: without one (or with another
  * `rngProfile`) the request is not predicted and waits for the authority. Each node draws from the
  * stream of (`seed`, its `sub`), see `PredictionOptions.onApply`.
@@ -147,7 +147,7 @@ export interface PredictionOptions {
    * (§9.5 rule 3): the stream of the request's `seed` and the node's `sub`, started again at every
    * application and held by the node's attempt while it is active. It is not an effect stream:
    * a calculation draws from the stream of the instance it belongs to, whose seed the applier has
-   * already taken from this one (two raw words per application of an effect with `Executions`,
+   * already taken from this one (two raw words per application of an effect with `executions`,
    * §9.5.1), in the order the activation applied them. Draws belong to the speculation: nothing here may leave the client (no
    * cue, no message). After an update, an unwind or a discard, read `client.stream` again: a restore rebuilds it.
    */

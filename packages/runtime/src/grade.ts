@@ -26,9 +26,9 @@ export interface GradeOptions {
    */
   trace?: boolean;
   /**
-   * Execution Calculations by `CalculatorClass` (§9.5, §15.5), registered on the scenario's group.
+   * Execution Calculations by `calculatorClass` (§9.5, §15.5), registered on the scenario's group.
    * An effect naming one not given grades as `unsupported`. Only the names are recorded
-   * (`replay.options.calculations`). A name an inline `Roll` takes is `scenario-invalid`.
+   * (`replay.options.calculations`). A name an inline `roll` takes is `scenario-invalid`.
    */
   calculations?: Readonly<Record<string, ExecutionCalculation>>;
 }

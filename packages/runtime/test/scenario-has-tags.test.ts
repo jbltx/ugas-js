@@ -13,10 +13,10 @@ const T08 = {
   spec: ['7.2', '7.3'],
   comment: 'Torch runs from 0 to 5, Lava from 2 to 8, both granting State.Burning. has_tags asserts the tag is held without fixing its count (1, then 2, then 1); the parent State is held through its descendant. Both expired, AllTagCounts is 0.',
   world: {
-    attributes: [{ Name: 'Health', BaseValue: 100 }],
+    attributes: [{ name: 'Health', baseValue: 100 }],
     effects: [
-      { Name: 'Torch', DurationPolicy: 'HasDuration', Duration: 5, GrantedTags: ['State.Burning'] },
-      { Name: 'Lava', DurationPolicy: 'HasDuration', Duration: 6, GrantedTags: ['State.Burning'] },
+      { name: 'Torch', durationPolicy: 'HasDuration', duration: 5, grantedTags: ['State.Burning'] },
+      { name: 'Lava', durationPolicy: 'HasDuration', duration: 6, grantedTags: ['State.Burning'] },
     ],
   },
   timeline: [{ at: 0, apply: 'Torch' }, { at: 2, apply: 'Lava' }],
@@ -83,7 +83,7 @@ describe('state has_tags', () => {
   });
 
   // The grading API validates the scenario against @ugas/spec's format schema (grade.ts): the
-  // pinned schema lists has_tags on a state check since 1.0.0-draft.31.
+  // pinned schema lists has_tags on a state check since 1.0.0-draft.32.
   test('the grading API grades T08 to a pass', () => {
     const r = gradeScenario({} as never, T08);
     expect(r.error).toBeUndefined();

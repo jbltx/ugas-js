@@ -10,9 +10,9 @@
 //   -c to Mana: a cost is part of an ability's data, not of a request. All `X@*` share the Cooldown
 //   effect `Cooldown.X`, Infinite (cooldowns do not expire in this model), and the owned tag `Active.X`.
 //   Their task waits for an event nobody sends, so an accepted activation stays active until ended.
-// - `blocked`: an Infinite effect granting `State.Blocked`, in every ability's ActivationBlockedTags.
+// - `blocked`: an Infinite effect granting `State.Blocked`, in every ability's activationBlockedTags.
 // - `commit_fails`: an Infinite effect granting `State.CommitFails`, in every Cost effect's
-//   ApplicationBlockedTags, so the §8.4 transaction fails for real while it is held.
+//   applicationBlockedTags, so the §8.4 transaction fails for real while it is held.
 // - `granted: false` ungrants every grant at once; later grants wait for `granted: true`.
 import { errorCode, type RuntimeErrorCode } from '../src/errors.ts';
 import { ControllerGroup, GameplayController, type EffectHandle } from '../src/gc/controller.ts';
@@ -30,7 +30,7 @@ const ERRORS: Partial<Record<RuntimeErrorCode, string>> = {
 
 const BLOCKED = 'State.Blocked';
 const COMMIT_FAILS = 'State.CommitFails';
-const marker = (tag: string) => normalizeEffect({ Name: tag, DurationPolicy: 'Infinite', GrantedTags: [tag] });
+const marker = (tag: string) => normalizeEffect({ name: tag, durationPolicy: 'Infinite', grantedTags: [tag] });
 
 export function runAsyncFixture(f: BehaviorFixture): BehaviorObservation[] {
   const init = f.initial ?? {};
@@ -39,7 +39,7 @@ export function runAsyncFixture(f: BehaviorFixture): BehaviorObservation[] {
   const group = new ControllerGroup({ monotonicClock: 'host' });
   const gc = new GameplayController({
     group,
-    attributes: [{ Name: 'Mana', BaseValue: (init.mana as number | undefined) ?? 100 }],
+    attributes: [{ name: 'Mana', baseValue: (init.mana as number | undefined) ?? 100 }],
     resolveEffect: (name) => effects.get(name),
     resolveAbility: (name) => abilities.get(name),
     asyncValidation: { defaultTimeoutMs: (init.default_timeout as number | undefined) ?? 5000, maxAttemptIds: (init.max_requests as number | undefined) ?? 64 },
@@ -59,12 +59,12 @@ export function runAsyncFixture(f: BehaviorFixture): BehaviorObservation[] {
     const id = `${name}@${cost}`;
     if (!abilities.has(id)) {
       names.add(name);
-      effects.set(`Cost.${id}`, { Name: `Cost.${id}`, DurationPolicy: 'Instant', ApplicationBlockedTags: [COMMIT_FAILS],
-        Modifiers: [{ Attribute: 'Mana', Operation: 'Add', Magnitude: -cost }] });
-      effects.set(`Cooldown.${name}`, { Name: `Cooldown.${name}`, DurationPolicy: 'Infinite', GrantedTags: [`Cooldown.${name}`] });
-      abilities.set(id, { Name: id, Cost: `Cost.${id}`, Cooldown: `Cooldown.${name}`,
-        Tags: { ActivationBlockedTags: [BLOCKED], ActivationOwnedTags: [`Active.${name}`] },
-        Tasks: [{ Type: 'WaitGameplayEvent', Params: { EventTag: 'Event.Never' } }] });
+      effects.set(`Cost.${id}`, { name: `Cost.${id}`, durationPolicy: 'Instant', applicationBlockedTags: [COMMIT_FAILS],
+        modifiers: [{ attribute: 'Mana', operation: 'Add', magnitude: -cost }] });
+      effects.set(`Cooldown.${name}`, { name: `Cooldown.${name}`, durationPolicy: 'Infinite', grantedTags: [`Cooldown.${name}`] });
+      abilities.set(id, { name: id, cost: `Cost.${id}`, cooldown: `Cooldown.${name}`,
+        activationBlockedTags: [BLOCKED], activationOwnedTags: [`Active.${name}`],
+        tasks: [{ type: 'WaitGameplayEvent', params: { eventTag: 'Event.Never' } }] });
     }
     if (granted && !handles.has(id)) handles.set(id, gc.grantAbility(id)!);
     return id;
@@ -81,7 +81,7 @@ export function runAsyncFixture(f: BehaviorFixture): BehaviorObservation[] {
     advance: (a) => group.advanceMonotonic(a.milliseconds as number, { deliver: (a.fire_timers as boolean | undefined) ?? true }),
     change: (a) => {
       if (a.mana !== undefined)
-        gc.applyEffect(normalizeEffect({ Name: 'SetMana', DurationPolicy: 'Instant', Modifiers: [{ Attribute: 'Mana', Operation: 'Override', Magnitude: a.mana }] }));
+        gc.applyEffect(normalizeEffect({ name: 'SetMana', durationPolicy: 'Instant', modifiers: [{ attribute: 'Mana', operation: 'Override', magnitude: a.mana }] }));
       if (a.blocked !== undefined) setMarker(BLOCKED, a.blocked as boolean);
       if (a.commit_fails !== undefined) setMarker(COMMIT_FAILS, a.commit_fails as boolean);
       if (a.granted === false && granted) {

@@ -13,12 +13,12 @@ const play = (s: CoreScenario): Play => {
 const scenario = (x: Record<string, unknown>) => ({ series: 'E', title: '', spec: ['4.3'], duration: 4, ...x }) as unknown as CoreScenario;
 const world = {
   controllers: [
-    { id: 'hero', attributes: [{ Name: 'Health', BaseValue: 100 }] },
-    { id: 'goblin', attributes: [{ Name: 'Health', BaseValue: 100 }] },
+    { id: 'hero', attributes: [{ name: 'Health', baseValue: 100 }] },
+    { id: 'goblin', attributes: [{ name: 'Health', baseValue: 100 }] },
   ],
   effects: [
-    { Name: 'Ward', DurationPolicy: 'Infinite', GrantedTags: ['State.Warded'], Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: 10 }] },
-    { Name: 'Hit', DurationPolicy: 'Instant', Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -10 }] },
+    { name: 'Ward', durationPolicy: 'Infinite', grantedTags: ['State.Warded'], modifiers: [{ attribute: 'Health', operation: 'Add', magnitude: 10 }] },
+    { name: 'Hit', durationPolicy: 'Instant', modifiers: [{ attribute: 'Health', operation: 'Add', magnitude: -10 }] },
   ],
 };
 
@@ -72,7 +72,7 @@ describe('scenario destroy entry', () => {
 
   test('needs several controllers, and refuses a later move of the destroyed controller', () => {
     const one = scenario({
-      id: 'D03', world: { attributes: [{ Name: 'Health', BaseValue: 1 }], effects: [] },
+      id: 'D03', world: { attributes: [{ name: 'Health', baseValue: 1 }], effects: [] },
       timeline: [{ at: 1, destroy: '' }], expect: [],
     });
     expect(() => playCoreScenario(one)).toThrow(ScenarioError);
@@ -84,8 +84,8 @@ describe('scenario destroy entry', () => {
 });
 
 describe('a failed entry has one rejected event', () => {
-  const abilities = [{ Name: 'Taunt', Tasks: [] }];
-  const w = { ...world, effects: [...world.effects, { Name: 'Kit', DurationPolicy: 'Infinite', GrantedAbilities: [{ AbilityClass: 'Taunt' }] }], abilities };
+  const abilities = [{ name: 'Taunt', tasks: [] }];
+  const w = { ...world, effects: [...world.effects, { name: 'Kit', durationPolicy: 'Infinite', grantedAbilities: [{ abilityClass: 'Taunt' }] }], abilities };
   const run = () => play(scenario({
     id: 'D05', world: w,
     timeline: [

@@ -6,7 +6,7 @@ export type Quat = readonly [number, number, number, number];
 export interface InstanceSnapshot {
   readonly id: string;
   readonly controller: string;
-  /** The instance's `Team` (§17.2): its placement's, else its configuration's; null with none. */
+  /** The instance's `team` (§17.2): its placement's, else its configuration's; null with none. */
   readonly team: string | null;
   /** Last pose the host reported through setAnchorPose, else the placement Position; null if neither. */
   readonly position: Vec3 | null;
@@ -84,7 +84,7 @@ export interface CueSnapshot {
   readonly source: string | null;
   /** The effect that triggered it. */
   readonly effect: string;
-  /** The `Level` of that effect instance (§9.9). */
+  /** The `level` of that effect instance (§9.9). */
   readonly level: number;
   /** Gameplay time, in seconds since load. */
   readonly at: number;
@@ -92,7 +92,7 @@ export interface CueSnapshot {
 
 /** One local player's input view (§11.9). */
 export interface PlayerSnapshot {
-  /** Its `PlayerIndex`. */
+  /** Its `playerIndex`. */
   readonly index: number;
   /** The instance it controls, or null. */
   readonly instance: string | null;

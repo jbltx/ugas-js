@@ -7,7 +7,7 @@ import { compareCore } from '../src/scenario/compare.ts';
 import { playCoreScenario, type Play } from '../src/scenario/driver.ts';
 import { ScenarioError, UNSUPPORTED, type CoreScenario } from '../src/scenario/types.ts';
 
-const attributes = [{ Name: 'Mana', BaseValue: 100 }, { Name: 'Health', BaseValue: 100 }];
+const attributes = [{ name: 'Mana', baseValue: 100 }, { name: 'Health', baseValue: 100 }];
 const play = (s: CoreScenario): Play => {
   const p = playCoreScenario(s, { trace: true });
   if (typeof p === 'symbol') throw new Error('unsupported');
@@ -15,8 +15,8 @@ const play = (s: CoreScenario): Play => {
 };
 const passes = (s: CoreScenario) => expect(compareCore(s, play(s).observations)).toEqual([]);
 const base = { series: 'E', title: '', spec: ['8.3'] };
-const cost = (name: string, n: number) => ({ Name: name, DurationPolicy: 'Instant', Modifiers: [{ Attribute: 'Mana', Operation: 'Add', Magnitude: -n }] });
-const owned = (name: string, tag: string) => ({ Name: name, DurationPolicy: 'Infinite', GrantedTags: [tag] });
+const cost = (name: string, n: number) => ({ name: name, durationPolicy: 'Instant', modifiers: [{ attribute: 'Mana', operation: 'Add', magnitude: -n }] });
+const owned = (name: string, tag: string) => ({ name: name, durationPolicy: 'Infinite', grantedTags: [tag] });
 const scenario = (x: Record<string, unknown>) => ({ ...base, duration: 5, ...x }) as unknown as CoreScenario;
 
 describe('scenario abilities written inline', () => {
@@ -24,12 +24,12 @@ describe('scenario abilities written inline', () => {
     passes(scenario({
       id: 'A01',
       world: {
-        attributes, curves: [{ Name: 'Tier', Points: [{ In: 1, Out: 10 }, { In: 2, Out: 20 }, { In: 3, Out: 30 }] }],
+        attributes, curves: [{ name: 'Tier', points: [{ in: 1, out: 10 }, { in: 2, out: 20 }, { in: 3, out: 30 }] }],
         effects: [
-          { Name: 'Sword', DurationPolicy: 'Infinite', GrantedAbilities: [{ AbilityClass: 'Strike', Level: 3 }] },
-          { Name: 'StrikeCost', DurationPolicy: 'Instant', Modifiers: [{ Attribute: 'Mana', Operation: 'Add', Magnitude: { Type: 'ScalableFloat', Value: -1, Curve: 'Tier' } }] },
+          { name: 'Sword', durationPolicy: 'Infinite', grantedAbilities: [{ abilityClass: 'Strike', level: 3 }] },
+          { name: 'StrikeCost', durationPolicy: 'Instant', modifiers: [{ attribute: 'Mana', operation: 'Add', magnitude: { type: 'ScalableFloat', value: -1, curve: 'Tier' } }] },
         ],
-        abilities: [{ Name: 'Strike', Cost: 'StrikeCost', Tasks: [{ Type: 'ApplyEffectToOwner', Params: { EffectClass: 'StrikeCost' } }] }],
+        abilities: [{ name: 'Strike', cost: 'StrikeCost', tasks: [{ type: 'ApplyEffectToOwner', params: { effectClass: 'StrikeCost' } }] }],
       },
       timeline: [{ id: 's', at: 1, apply: 'Sword', level: 2 }, { id: 'a', at: 2, activate: 'Strike' }],
       expect: [
@@ -46,7 +46,7 @@ describe('scenario abilities written inline', () => {
   });
 
   test('an ability the scenario names must be written', () => {
-    const s = scenario({ id: 'A03', world: { attributes, effects: [], abilities: [{ Name: 'Strike' }] }, timeline: [{ at: 1, activate: 'Kick' }], expect: [] });
+    const s = scenario({ id: 'A03', world: { attributes, effects: [], abilities: [{ name: 'Strike' }] }, timeline: [{ at: 1, activate: 'Kick' }], expect: [] });
     expect(() => playCoreScenario(s)).toThrow(ScenarioError);
   });
 
@@ -56,10 +56,10 @@ describe('scenario abilities written inline', () => {
       world: {
         attributes,
         effects: [
-          { Name: 'Kit', DurationPolicy: 'Infinite', GrantedTags: ['Item.Kit'], GrantedAbilities: [{ AbilityClass: 'Bad' }, { AbilityClass: 'Good' }] },
+          { name: 'Kit', durationPolicy: 'Infinite', grantedTags: ['Item.Kit'], grantedAbilities: [{ abilityClass: 'Bad' }, { abilityClass: 'Good' }] },
           owned('Slow', 'State.Slow'),
         ],
-        abilities: [{ Name: 'Bad', Cost: 'Slow' }, { Name: 'Good' }],
+        abilities: [{ name: 'Bad', cost: 'Slow' }, { name: 'Good' }],
       },
       timeline: [{ id: 'k', at: 1, apply: 'Kit' }, { id: 'bad', at: 2, activate: 'Bad' }],
       expect: [
@@ -75,7 +75,7 @@ describe('scenario abilities written inline', () => {
   test('activate without a grant now is a rejected attempt, and active is false', () => {
     passes(scenario({
       id: 'A05',
-      world: { attributes, effects: [{ Name: 'Sword', DurationPolicy: 'HasDuration', Duration: 1, GrantedAbilities: [{ AbilityClass: 'Strike' }] }], abilities: [{ Name: 'Strike' }] },
+      world: { attributes, effects: [{ name: 'Sword', durationPolicy: 'HasDuration', duration: 1, grantedAbilities: [{ abilityClass: 'Strike' }] }], abilities: [{ name: 'Strike' }] },
       timeline: [{ id: 's', at: 0, apply: 'Sword' }, { id: 'late', at: 2, activate: 'Strike' }],
       expect: [
         { check: 'activation', id: 'late', outcome: 'rejected' },
@@ -89,9 +89,9 @@ describe('scenario abilities written inline', () => {
       id: 'A06',
       world: {
         attributes,
-        grants: [{ AbilityClass: 'Strike' }],
-        effects: [{ Name: 'Sword', DurationPolicy: 'Infinite', GrantedAbilities: [{ AbilityClass: 'Strike', Level: 2 }] }, owned('Mark', 'Ran')],
-        abilities: [{ Name: 'Strike', Tags: { ActivationOwnedTags: ['State.Striking'] }, Tasks: [{ Type: 'WaitDelay', Params: { Duration: 1 } }] }],
+        grants: [{ abilityClass: 'Strike' }],
+        effects: [{ name: 'Sword', durationPolicy: 'Infinite', grantedAbilities: [{ abilityClass: 'Strike', level: 2 }] }, owned('Mark', 'Ran')],
+        abilities: [{ name: 'Strike', activationOwnedTags: ['State.Striking'], tasks: [{ type: 'WaitDelay', params: { duration: 1 } }] }],
       },
       timeline: [{ id: 's', at: 0, apply: 'Sword' }, { id: 'a', at: 1, activate: 'Strike', handle: { held_by: 's' } }],
       expect: [
@@ -108,12 +108,12 @@ describe('scenario abilities written inline', () => {
 describe('scenario trigger and ungrant entries', () => {
   const zap = {
     attributes,
-    grants: [{ AbilityClass: 'Zap', InputID: 'Fire' }],
+    grants: [{ abilityClass: 'Zap', inputId: 'Fire' }],
     effects: [
-      { Name: 'Wand', DurationPolicy: 'Infinite', GrantedAbilities: [{ AbilityClass: 'Zap', InputID: 'Fire' }] },
+      { name: 'Wand', durationPolicy: 'Infinite', grantedAbilities: [{ abilityClass: 'Zap', inputId: 'Fire' }] },
       cost('ZapCost', 30),
     ],
-    abilities: [{ Name: 'Zap', Cost: 'ZapCost' }],
+    abilities: [{ name: 'Zap', cost: 'ZapCost' }],
   };
 
   test('a trigger attempts every bound grant in grant order, each event marked with the trigger', () => {
@@ -132,7 +132,7 @@ describe('scenario trigger and ungrant entries', () => {
 
   test('a trigger goes on after an attempt that fails', () => {
     passes(scenario({
-      id: 'A08', world: { ...zap, attributes: [{ Name: 'Mana', BaseValue: 50 }] },
+      id: 'A08', world: { ...zap, attributes: [{ name: 'Mana', baseValue: 50 }] },
       timeline: [{ id: 'w', at: 0, apply: 'Wand' }, { id: 'fire', at: 1, trigger: 'Fire' }],
       expect: [{ check: 'state', after: 'fire', current: { Mana: 20 } }],
     }));
@@ -167,21 +167,21 @@ describe('§10.7 rule 9: an event made while another is processed', () => {
       id: 'A11', duration: 4,
       world: {
         attributes,
-        grants: [{ AbilityClass: 'Watch' }],
+        grants: [{ abilityClass: 'Watch' }],
         effects: [
-          { Name: 'Sword', DurationPolicy: 'Infinite', GrantedTags: ['Item.Sword'], GrantedAbilities: [{ AbilityClass: 'Strike' }] },
+          { name: 'Sword', durationPolicy: 'Infinite', grantedTags: ['Item.Sword'], grantedAbilities: [{ abilityClass: 'Strike' }] },
           owned('Guard', 'State.Guard'),
-          { Name: 'Probe', DurationPolicy: 'Infinite', ApplicationRequiredTags: ['Item.Sword'], GrantedTags: ['Seen.Sword'] },
+          { name: 'Probe', durationPolicy: 'Infinite', applicationRequiredTags: ['Item.Sword'], grantedTags: ['Seen.Sword'] },
         ],
         abilities: [
-          { Name: 'Strike', Tasks: [
-            { Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Guard' } },
-            { Type: 'WaitDelay', Params: { Duration: 5 } },
-            { Type: 'RemoveEffectFromOwner', Params: { EffectClass: 'Guard' } },
+          { name: 'Strike', tasks: [
+            { type: 'ApplyEffectToOwner', params: { effectClass: 'Guard' } },
+            { type: 'WaitDelay', params: { duration: 5 } },
+            { type: 'RemoveEffectFromOwner', params: { effectClass: 'Guard' } },
           ] },
-          { Name: 'Watch', Tasks: [
-            { Type: 'WaitTagRemoved', Params: { Tag: 'State.Guard' } },
-            { Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Probe' } },
+          { name: 'Watch', tasks: [
+            { type: 'WaitTagRemoved', params: { tag: 'State.Guard' } },
+            { type: 'ApplyEffectToOwner', params: { effectClass: 'Probe' } },
           ] },
         ],
       },

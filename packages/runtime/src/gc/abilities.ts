@@ -1,5 +1,5 @@
 // Gameplay Abilities (§8) and their data-authored task sequences (§10.7, §10.8).
-import { errorCode, rethrown, UgasError, type DataErrorCode } from '../errors.ts';
+import { errorCode, rethrown, UgasError, wrongKind, type DataErrorCode } from '../errors.ts';
 import { sameInstant, type EffectHandle, type GameplayController } from './controller.ts';
 import type { EffectDefinition } from './effects.ts';
 import type { AsyncRequestState, ControllerCheckpoint } from './checkpoint.ts';
@@ -51,31 +51,38 @@ export interface AbilityDefinition {
 type Raw = Record<string, unknown>;
 const isObj = (v: unknown): v is Raw => typeof v === 'object' && v !== null && !Array.isArray(v);
 
-const TAG_FIELDS = {
-  AbilityTags: 'abilityTags', BlockAbilitiesWithTags: 'blockAbilitiesWithTags',
-  CancelAbilitiesWithTags: 'cancelAbilitiesWithTags', ActivationRequiredTags: 'activationRequiredTags',
-  ActivationBlockedTags: 'activationBlockedTags', ActivationOwnedTags: 'activationOwnedTags',
-} as const;
-const KNOWN = new Set(['Name', 'Tags', 'Cost', 'Cooldown', 'Instancing', 'MaxRange', 'Tasks', 'AsyncValidation']);
-const IGNORED = new Set(['$schema', 'Metadata']);
+const TAG_FIELDS = ['abilityTags', 'blockAbilitiesWithTags', 'cancelAbilitiesWithTags',
+  'activationRequiredTags', 'activationBlockedTags', 'activationOwnedTags'] as const;
+const KNOWN = new Set<string>(['name', ...TAG_FIELDS, 'cost', 'cooldown', 'instancing', 'maxRange', 'tasks', 'asyncValidation']);
+const IGNORED = new Set(['$schema', 'kind', 'metadata']);
+
+/** The definitions `normalizeAbility` made: told apart from a raw document by identity, not by a key. */
+const NORMALIZED = new WeakSet<AbilityDefinition>();
+
+/** True when `v` is an `AbilityDefinition` that `normalizeAbility` returned (a raw document never is). */
+export function isAbilityDefinition(v: unknown): v is AbilityDefinition {
+  return typeof v === 'object' && v !== null && NORMALIZED.has(v as AbilityDefinition);
+}
 const AFFILIATIONS = new Set<string>(['Any', 'Allied', 'Hostile', 'Neutral', 'SelfOnly', 'ExcludeSelf']);
 /** Conventional task-entry fields (§10.6); they only matter for ticking tasks, of which the core vocabulary has none. */
-const TASK_FIELDS = new Set(['Type', 'Params', 'TickInterval', 'Priority']);
+const TASK_FIELDS = new Set(['type', 'params', 'tickInterval', 'priority']);
 
 /**
  * Converts an ability in entity-schema form (§8.7, `gameplay_ability`) to an `AbilityDefinition`.
  * Every core and presentation task type is accepted; an extension type is refused, as §10.7
- * requires of a runtime that does not implement it. `AsyncValidation` with `Required: true` (§8.8)
+ * requires of a runtime that does not implement it. `asyncValidation` with `required: true` (§8.8)
  * is refused: activation here is synchronous. Anything else this runtime cannot express throws,
  * naming the ability and the field. Effects are referred to by name and resolved when used.
  */
 export function normalizeAbility(raw: unknown): AbilityDefinition {
   if (!isObj(raw)) throw new UgasError('data-refused', `ability must be an object, got ${JSON.stringify(raw)}`);
-  const name = raw.Name;
-  if (typeof name !== 'string' || !name) throw new UgasError('data-refused', `ability has no Name: ${JSON.stringify(raw)}`);
+  const name = raw.name;
+  if (typeof name !== 'string' || !name) throw new UgasError('data-refused', `ability has no name: ${JSON.stringify(raw)}`);
   const fail = (field: string, why: string, code: DataErrorCode = 'data-refused'): never => {
     throw new UgasError(code, `ability ${JSON.stringify(name)}: ${field}: ${why}`);
   };
+  const wrong = wrongKind(raw, 'gameplay_ability', 'an ability');
+  if (wrong) fail('kind', wrong);
   for (const key of Object.keys(raw)) if (!KNOWN.has(key) && !IGNORED.has(key)) fail(key, 'unknown field');
 
   const tagList = (v: unknown, field: string): string[] => {
@@ -84,53 +91,47 @@ export function normalizeAbility(raw: unknown): AbilityDefinition {
     return [...v] as string[];
   };
   const effectName = (v: unknown, field: string): string =>
-    typeof v === 'string' && v ? v : fail(field, 'must be an effect Name');
+    typeof v === 'string' && v ? v : fail(field, 'must be an effect name');
 
   const def: AbilityDefinition = {
     name, abilityTags: [], blockAbilitiesWithTags: [], cancelAbilitiesWithTags: [], activationRequiredTags: [],
     activationBlockedTags: [], activationOwnedTags: [], instancing: 'Single', maxRange: 0, tasks: [],
   };
-  if (raw.Tags !== undefined) {
-    if (!isObj(raw.Tags)) fail('Tags', 'must be an object');
-    const tags = raw.Tags as Raw;
-    for (const key of Object.keys(tags)) {
-      if (!(key in TAG_FIELDS)) fail(`Tags.${key}`, 'unknown field');
-      def[TAG_FIELDS[key as keyof typeof TAG_FIELDS]] = tagList(tags[key], `Tags.${key}`);
-    }
+  for (const key of TAG_FIELDS) def[key] = tagList(raw[key], key);
+  if (raw.cost !== undefined) def.cost = effectName(raw.cost, 'cost');
+  if (raw.cooldown !== undefined) def.cooldown = effectName(raw.cooldown, 'cooldown');
+  if (raw.instancing !== undefined) {
+    if (raw.instancing !== 'Single' && raw.instancing !== 'Multiple') fail('instancing', `unknown value ${JSON.stringify(raw.instancing)}`);
+    def.instancing = raw.instancing as 'Single' | 'Multiple';
   }
-  if (raw.Cost !== undefined) def.cost = effectName(raw.Cost, 'Cost');
-  if (raw.Cooldown !== undefined) def.cooldown = effectName(raw.Cooldown, 'Cooldown');
-  if (raw.Instancing !== undefined) {
-    if (raw.Instancing !== 'Single' && raw.Instancing !== 'Multiple') fail('Instancing', `unknown value ${JSON.stringify(raw.Instancing)}`);
-    def.instancing = raw.Instancing as 'Single' | 'Multiple';
+  if (raw.maxRange !== undefined) {
+    if (typeof raw.maxRange !== 'number' || !Number.isFinite(raw.maxRange) || raw.maxRange < 0) fail('maxRange', 'must be a number >= 0');
+    def.maxRange = raw.maxRange as number;
   }
-  if (raw.MaxRange !== undefined) {
-    if (typeof raw.MaxRange !== 'number' || !Number.isFinite(raw.MaxRange) || raw.MaxRange < 0) fail('MaxRange', 'must be a number >= 0');
-    def.maxRange = raw.MaxRange as number;
+  if (raw.asyncValidation !== undefined) {
+    const a = raw.asyncValidation;
+    if (!isObj(a)) return fail('asyncValidation', 'must be an object');
+    if (a.required === true) fail('asyncValidation.required', 'asynchronous validation (§8.8) is not supported by this runtime', 'not-implemented');
   }
-  if (raw.AsyncValidation !== undefined) {
-    const a = raw.AsyncValidation;
-    if (!isObj(a)) return fail('AsyncValidation', 'must be an object');
-    if (a.Required === true) fail('AsyncValidation.Required', 'asynchronous validation (§8.8) is not supported by this runtime', 'not-implemented');
-  }
-  const tasks = raw.Tasks ?? [];
-  if (!Array.isArray(tasks)) return fail('Tasks', 'must be a list');
-  def.tasks = tasks.map((t: unknown, i) => normalizeTask(t, `Tasks[${i}]`, fail));
+  const tasks = raw.tasks ?? [];
+  if (!Array.isArray(tasks)) return fail('tasks', 'must be a list');
+  def.tasks = tasks.map((t: unknown, i) => normalizeTask(t, `tasks[${i}]`, fail));
+  NORMALIZED.add(def);
   return def;
 }
 
 function normalizeTask(t: unknown, field: string, fail: (field: string, why: string, code?: DataErrorCode) => never): TaskDefinition {
   if (!isObj(t)) return fail(field, 'must be an object');
   for (const k of Object.keys(t)) if (!TASK_FIELDS.has(k)) fail(`${field}.${k}`, 'unknown field');
-  const type = t.Type;
-  if (typeof type !== 'string') return fail(`${field}.Type`, 'must be a string');
-  if (t.TickInterval !== undefined && (typeof t.TickInterval !== 'number' || !(t.TickInterval >= 0))) fail(`${field}.TickInterval`, 'must be a number >= 0');
-  if (t.Priority !== undefined && !Number.isInteger(t.Priority)) fail(`${field}.Priority`, 'must be an integer');
+  const type = t.type;
+  if (typeof type !== 'string') return fail(`${field}.type`, 'must be a string');
+  if (t.tickInterval !== undefined && (typeof t.tickInterval !== 'number' || !(t.tickInterval >= 0))) fail(`${field}.tickInterval`, 'must be a number >= 0');
+  if (t.priority !== undefined && !Number.isInteger(t.priority)) fail(`${field}.priority`, 'must be an integer');
   if (PRESENTATION.has(type)) return { type: 'Presentation', name: type as PresentationType };
 
-  const params = t.Params ?? {};
-  if (!isObj(params)) return fail(`${field}.Params`, 'must be an object');
-  const at = `${field}.Params`;
+  const params = t.params ?? {};
+  if (!isObj(params)) return fail(`${field}.params`, 'must be an object');
+  const at = `${field}.params`;
   const allow = (required: string[], optional: string[] = []): void => {
     for (const k of required) if (params[k] === undefined) fail(`${at}.${k}`, `required by ${type}`);
     for (const k of Object.keys(params)) if (!required.includes(k) && !optional.includes(k)) fail(`${at}.${k}`, `not a parameter of ${type} (§10.8)`);
@@ -141,9 +142,9 @@ function normalizeTask(t: unknown, field: string, fail: (field: string, why: str
     return Array.isArray(v) && v.every((x) => typeof x === 'string') ? [...v] as string[] : fail(`${at}.${k}`, 'must be a list of tags');
   };
   const filter = (): TargetFilter => {
-    const affiliation = params.Affiliation ?? 'ExcludeSelf';
-    if (typeof affiliation !== 'string' || !AFFILIATIONS.has(affiliation)) fail(`${at}.Affiliation`, `unknown value ${JSON.stringify(affiliation)}`);
-    return { affiliation: affiliation as Affiliation, requireTags: tags('RequireTags'), excludeTags: tags('ExcludeTags') };
+    const affiliation = params.affiliation ?? 'ExcludeSelf';
+    if (typeof affiliation !== 'string' || !AFFILIATIONS.has(affiliation)) fail(`${at}.affiliation`, `unknown value ${JSON.stringify(affiliation)}`);
+    return { affiliation: affiliation as Affiliation, requireTags: tags('requireTags'), excludeTags: tags('excludeTags') };
   };
   const nonNegative = (k: string): number => {
     const v = params[k];
@@ -151,40 +152,40 @@ function normalizeTask(t: unknown, field: string, fail: (field: string, why: str
   };
 
   switch (type) {
-    case 'WaitDelay': allow(['Duration']); return { type, duration: nonNegative('Duration') };
-    case 'WaitInputRelease': allow(['InputID']); return { type, inputId: str('InputID') };
-    case 'WaitGameplayEvent': allow(['EventTag']); return { type, eventTag: str('EventTag') };
-    case 'WaitTagAdded': allow(['Tag']); return { type, tag: str('Tag') };
-    case 'WaitTagRemoved': allow(['Tag']); return { type, tag: str('Tag') };
-    case 'ApplyEffectToOwner': allow(['EffectClass']); return { type, effect: str('EffectClass') };
-    case 'RemoveEffectFromOwner': allow(['EffectClass']); return { type, effect: str('EffectClass') };
+    case 'WaitDelay': allow(['duration']); return { type, duration: nonNegative('duration') };
+    case 'WaitInputRelease': allow(['inputId']); return { type, inputId: str('inputId') };
+    case 'WaitGameplayEvent': allow(['eventTag']); return { type, eventTag: str('eventTag') };
+    case 'WaitTagAdded': allow(['tag']); return { type, tag: str('tag') };
+    case 'WaitTagRemoved': allow(['tag']); return { type, tag: str('tag') };
+    case 'ApplyEffectToOwner': allow(['effectClass']); return { type, effect: str('effectClass') };
+    case 'RemoveEffectFromOwner': allow(['effectClass']); return { type, effect: str('effectClass') };
     case 'ApplyEffectToTarget': {
-      allow(['EffectClass'], ['MaxRange', 'Affiliation', 'RequireTags', 'ExcludeTags']);
-      const task: TaskDefinition = { type, effect: str('EffectClass'), filter: filter() };
-      if (params.MaxRange !== undefined) task.maxRange = nonNegative('MaxRange');
+      allow(['effectClass'], ['maxRange', 'affiliation', 'requireTags', 'excludeTags']);
+      const task: TaskDefinition = { type, effect: str('effectClass'), filter: filter() };
+      if (params.maxRange !== undefined) task.maxRange = nonNegative('maxRange');
       return task;
     }
     case 'ApplyEffectToActorsInRadius': {
-      allow(['EffectClass', 'Radius'], ['Affiliation', 'RequireTags', 'ExcludeTags', 'MaxTargets']);
-      const radius = nonNegative('Radius');
-      if (radius <= 0) fail(`${at}.Radius`, 'must be > 0');
-      const maxTargets = params.MaxTargets ?? 0;
-      if (!Number.isInteger(maxTargets) || (maxTargets as number) < 0) fail(`${at}.MaxTargets`, 'must be an integer >= 0');
-      return { type, effect: str('EffectClass'), radius, maxTargets: maxTargets as number, filter: filter() };
+      allow(['effectClass', 'radius'], ['affiliation', 'requireTags', 'excludeTags', 'maxTargets']);
+      const radius = nonNegative('radius');
+      if (radius <= 0) fail(`${at}.radius`, 'must be > 0');
+      const maxTargets = params.maxTargets ?? 0;
+      if (!Number.isInteger(maxTargets) || (maxTargets as number) < 0) fail(`${at}.maxTargets`, 'must be an integer >= 0');
+      return { type, effect: str('effectClass'), radius, maxTargets: maxTargets as number, filter: filter() };
     }
     case 'WaitAny': {
-      allow(['Tasks']);
-      const children = params.Tasks;
-      if (!Array.isArray(children) || !children.length) return fail(`${at}.Tasks`, 'must be a non-empty list of tasks');
-      const tasks = children.map((c: unknown, i) => normalizeTask(c, `${at}.Tasks[${i}]`, fail));
+      allow(['tasks']);
+      const children = params.tasks;
+      if (!Array.isArray(children) || !children.length) return fail(`${at}.tasks`, 'must be a non-empty list of tasks');
+      const tasks = children.map((c: unknown, i) => normalizeTask(c, `${at}.tasks[${i}]`, fail));
       tasks.forEach((c, i) => {
         if (!WAITS.has(c.type) && c.type !== 'Presentation')
-          fail(`${at}.Tasks[${i}].Type`, `${c.type} is an instantaneous task, not a valid WaitAny child; the ability cannot be granted (§10.7)`);
+          fail(`${at}.tasks[${i}].type`, `${c.type} is an instantaneous task, not a valid WaitAny child; the ability cannot be granted (§10.7)`);
       });
       return { type, tasks };
     }
     default:
-      return fail(`${field}.Type`, `extension task type ${JSON.stringify(type)} is not implemented by this runtime; the ability cannot be granted (§10.7)`, 'not-implemented');
+      return fail(`${field}.type`, `extension task type ${JSON.stringify(type)} is not implemented by this runtime; the ability cannot be granted (§10.7)`, 'not-implemented');
   }
 }
 
@@ -208,7 +209,7 @@ export interface ActivationResult {
 
 export interface GrantOptions { level?: number; inputId?: string }
 
-/** The effect instance that holds a grant (§9.8, `AbilitySpec.SourceEffect`): its handle and its effect's `Name`. */
+/** The effect instance that holds a grant (§9.8, `AbilitySpec.SourceEffect`): its handle and its effect's `name`. */
 export interface GrantHolder { handle: number; effect: string }
 
 /** One grant, as `GetGrantedAbilities` lists it (§4.5). `sourceEffect`: the instance that holds it; absent when none does. */
@@ -220,7 +221,7 @@ export interface GrantedAbility { handle: AbilityHandle; ability: string; level:
  */
 export interface RefusedGrant {
   ability: string; code: DataErrorCode; reason: string;
-  /** The effect whose `GrantedAbilities` entry names the ability (§9.8 "A refused grant"); absent for any other grant. */
+  /** The effect whose `grantedAbilities` entry names the ability (§9.8 "A refused grant"); absent for any other grant. */
   effect?: string;
 }
 
@@ -277,7 +278,7 @@ export interface AsyncActivationRequest {
    * of the ability it fails the Granted check.
    */
   grant?: AbilityHandle;
-  /** `TimeoutMs`: real time in milliseconds on the group's monotonic clock; finite and above zero. Default: the controller's `defaultTimeoutMs`. */
+  /** `timeoutMs`: real time in milliseconds on the group's monotonic clock; finite and above zero. Default: the controller's `defaultTimeoutMs`. */
   timeoutMs?: number;
 }
 
@@ -297,7 +298,7 @@ export interface AttemptStatus {
   rejected?: RejectionReason;
   /** The deadline on the group's monotonic clock, in milliseconds: the monotonic time at start + `timeoutMs`. */
   deadline: number;
-  /** Whether its `ActivationOwnedTags` effect is held. */
+  /** Whether its `activationOwnedTags` effect is held. */
   holdsOwnedTags: boolean;
 }
 
@@ -315,7 +316,7 @@ export interface AttemptEvent {
 }
 
 export interface AsyncValidationOptions {
-  /** The `TimeoutMs` of a request that gives none, in milliseconds of real time. Default 5000. */
+  /** The `timeoutMs` of a request that gives none, in milliseconds of real time. Default 5000. */
   defaultTimeoutMs?: number;
   /** How many attempt IDs the controller knows at most; a request with a new ID beyond it throws. Default 64. */
   maxAttemptIds?: number;
@@ -357,7 +358,7 @@ const tagMatches = (held: string, query: string): boolean => held === query || h
 
 const isCooldownTag = (t: string): boolean => tagAndParents(t)[0] === 'Cooldown';
 
-/** Name of the generated effect granting an ability's `ActivationOwnedTags`; not a legal entity name. */
+/** Name of the generated effect granting an ability's `activationOwnedTags`; not a legal entity name. */
 export const activationOwnedTagsEffect = (ability: string): string => `<ActivationOwnedTags ${ability}>`;
 
 /**
@@ -394,8 +395,8 @@ export class AbilitySystem {
   }
 
   /**
-   * Grants an ability. A `Cooldown` effect that is not durational or grants no `Cooldown.*` tag, or a
-   * `Cost` effect that is not `Instant`, is an authoring error: the grant is refused with the reason (§8.3).
+   * Grants an ability. A `cooldown` effect that is not durational or grants no `Cooldown.*` tag, or a
+   * `cost` effect that is not `Instant`, is an authoring error: the grant is refused with the reason (§8.3).
    */
   grant(def: AbilityDefinition, options: GrantOptions = {}, holder?: GrantHolder): AbilityHandle {
     this.checkGrant(def, options);
@@ -436,15 +437,15 @@ export class AbilitySystem {
       if (cost.durationPolicy !== 'Instant')
         refuse(`Cost ${JSON.stringify(def.cost)} must be Instant, not ${JSON.stringify(cost.durationPolicy)}`);
     }
-    // A Cost and a Cooldown effect are applied to the owner, so one that declares an `Area` is an
+    // A Cost and a Cooldown effect are applied to the owner, so one that declares an `area` is an
     // authoring error of the same kind: the ability is not granted (§8.3, §17.3).
     for (const [role, name] of [['Cost', def.cost], ['Cooldown', def.cooldown]] as const)
       if (name !== undefined && shape(role, name).area)
-        refuse(`${role} ${JSON.stringify(name)} must not declare an Area: it is applied to the owner (§17.3)`);
-    // One that lists RemoveEffectsWithTags too: a Commit cannot stage the removals it would make (§8.3, §8.4, §9.1).
+        refuse(`${role} ${JSON.stringify(name)} must not declare an area: it is applied to the owner (§17.3)`);
+    // One that lists removeEffectsWithTags too: a Commit cannot stage the removals it would make (§8.3, §8.4, §9.1).
     for (const [role, name] of [['Cost', def.cost], ['Cooldown', def.cooldown]] as const)
       if (name !== undefined && shape(role, name).removes)
-        refuse(`${role} ${JSON.stringify(name)} must not list RemoveEffectsWithTags: a Commit cannot stage its removals (§8.3)`);
+        refuse(`${role} ${JSON.stringify(name)} must not list removeEffectsWithTags: a Commit cannot stage its removals (§8.3)`);
   }
 
   /**
@@ -1084,7 +1085,7 @@ export class AbilitySystem {
       case 'ApplyEffectToOwner': gc.applyEffect(task.effect, { level, sourceAbility: a.grant.def.name, activation: { stream: a.stream, attempt: a.id } }); return; // a rejection does not stop the sequence
       case 'RemoveEffectFromOwner': gc.removeEffectsNamed(task.effect); return;
       case 'ApplyEffectToTarget': {
-        // Range: the task's MaxRange, else the ability's; 0 is unbounded (§10.8).
+        // Range: the task's maxRange, else the ability's; 0 is unbounded (§10.8).
         const range = task.maxRange ?? a.grant.def.maxRange;
         const inRange = (t: GameplayController) => range <= 0 || withinRange(gc, t, range);
         let target = a.target;
@@ -1109,7 +1110,7 @@ export class AbilitySystem {
         const at = gc.anchor;
         if (!at) return;
         const def = gc.effectDefinition(task.effect);
-        // Spec gap: an effect with an `Area` is then one area application per actor, each from
+        // Spec gap: an effect with an `area` is then one area application per actor, each from
         // that actor's anchor (§17.3 rule 3).
         for (const t of overlapSphere(gc, at, task.radius, { ...task.filter, maxResults: task.maxTargets })) {
           gc.applyToOther(t, def, level, a.id, a.grant.def.name, a.stream);

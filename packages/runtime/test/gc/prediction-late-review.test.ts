@@ -8,52 +8,52 @@ import type { ControllerCheckpoint } from '../../src/gc/checkpoint.ts';
 import { normalizeAbility } from '../../src/gc/abilities.ts';
 import { DeterministicRng } from '../../src/gc/rng.ts';
 
-const wait = { Type: 'WaitGameplayEvent', Params: { EventTag: 'Event.Never' } };
-const task = (effect: string) => ({ Type: 'ApplyEffectToOwner', Params: { EffectClass: effect } });
-const delay = (d: number) => ({ Type: 'WaitDelay', Params: { Duration: d } });
-const removeBuff = { Type: 'RemoveEffectFromOwner', Params: { EffectClass: 'Buff' } };
+const wait = { type: 'WaitGameplayEvent', params: { eventTag: 'Event.Never' } };
+const task = (effect: string) => ({ type: 'ApplyEffectToOwner', params: { effectClass: effect } });
+const delay = (d: number) => ({ type: 'WaitDelay', params: { duration: d } });
+const removeBuff = { type: 'RemoveEffectFromOwner', params: { effectClass: 'Buff' } };
 const effects: Record<string, unknown> = {
-  Cost10: { Name: 'Cost10', DurationPolicy: 'Instant', Modifiers: [{ Attribute: 'Mana', Operation: 'Add', Magnitude: -10 }] },
-  Secret: { Name: 'Secret', DurationPolicy: 'Instant', Executions: [{ CalculatorClass: 'Secret' }] },
-  SecretCd: { Name: 'SecretCd', DurationPolicy: 'HasDuration', Duration: 5, GrantedTags: ['Cooldown.X'], Executions: [{ CalculatorClass: 'Secret' }] },
-  BlastSecret: { Name: 'BlastSecret', DurationPolicy: 'Instant', Executions: [{ CalculatorClass: 'Secret' }], Area: { Shape: 'Sphere', Radius: 10, Affiliation: 'Any' } },
-  Pulse: { Name: 'Pulse', DurationPolicy: 'Infinite', Period: { Period: 1, ExecuteOnApplication: false }, GameplayCues: ['GameplayCue.Pulse'] },
-  Mark: { Name: 'Mark', DurationPolicy: 'Infinite', GrantedTags: ['State.Marked'], GameplayCues: ['GameplayCue.Mark'] },
-  Ping: { Name: 'Ping', DurationPolicy: 'Instant', GameplayCues: ['GameplayCue.Ping'] },
-  Buff: { Name: 'Buff', DurationPolicy: 'Infinite', GrantedTags: ['State.Buffed'] },
-  Gate: { Name: 'Gate', DurationPolicy: 'Infinite', GrantedTags: ['State.Gate'] },
+  Cost10: { name: 'Cost10', durationPolicy: 'Instant', modifiers: [{ attribute: 'Mana', operation: 'Add', magnitude: -10 }] },
+  Secret: { name: 'Secret', durationPolicy: 'Instant', executions: [{ calculatorClass: 'Secret' }] },
+  SecretCd: { name: 'SecretCd', durationPolicy: 'HasDuration', duration: 5, grantedTags: ['Cooldown.X'], executions: [{ calculatorClass: 'Secret' }] },
+  BlastSecret: { name: 'BlastSecret', durationPolicy: 'Instant', executions: [{ calculatorClass: 'Secret' }], area: { shape: 'Sphere', radius: 10, affiliation: 'Any' } },
+  Pulse: { name: 'Pulse', durationPolicy: 'Infinite', period: { period: 1, executeOnApplication: false }, gameplayCues: ['GameplayCue.Pulse'] },
+  Mark: { name: 'Mark', durationPolicy: 'Infinite', grantedTags: ['State.Marked'], gameplayCues: ['GameplayCue.Mark'] },
+  Ping: { name: 'Ping', durationPolicy: 'Instant', gameplayCues: ['GameplayCue.Ping'] },
+  Buff: { name: 'Buff', durationPolicy: 'Infinite', grantedTags: ['State.Buffed'] },
+  Gate: { name: 'Gate', durationPolicy: 'Infinite', grantedTags: ['State.Gate'] },
 };
 const abilities: Record<string, unknown> = {
-  Fire: { Name: 'Fire', Cost: 'Cost10', Tasks: [wait] },
-  Hold: { Name: 'Hold', Tags: { ActivationOwnedTags: ['State.Holding'] }, Tasks: [wait] },
-  Interrupt: { Name: 'Interrupt', Tags: { CancelAbilitiesWithTags: ['Ability.Channel'] }, Tasks: [wait] },
+  Fire: { name: 'Fire', cost: 'Cost10', tasks: [wait] },
+  Hold: { name: 'Hold', activationOwnedTags: ['State.Holding'], tasks: [wait] },
+  Interrupt: { name: 'Interrupt', cancelAbilitiesWithTags: ['Ability.Channel'], tasks: [wait] },
 };
 // Granted from definitions: the check before commit cannot read them.
 const defs = [
-  { Name: 'WatchAdd', Tasks: [{ Type: 'WaitTagAdded', Params: { Tag: 'State.Holding' } }, task('Secret'), wait] },
-  { Name: 'Watcher', Tasks: [{ Type: 'WaitTagRemoved', Params: { Tag: 'State.Holding' } }, task('Secret'), task('Mark'), wait] },
-  { Name: 'Pinger', Tasks: [{ Type: 'WaitTagRemoved', Params: { Tag: 'State.Holding' } }, task('Ping'), wait] },
+  { name: 'WatchAdd', tasks: [{ type: 'WaitTagAdded', params: { tag: 'State.Holding' } }, task('Secret'), wait] },
+  { name: 'Watcher', tasks: [{ type: 'WaitTagRemoved', params: { tag: 'State.Holding' } }, task('Secret'), task('Mark'), wait] },
+  { name: 'Pinger', tasks: [{ type: 'WaitTagRemoved', params: { tag: 'State.Holding' } }, task('Ping'), wait] },
   // Buff, wait 1, the find, then a cleanup task that removes Buff.
-  { Name: 'Delayed', Tags: { AbilityTags: ['Ability.Channel'], ActivationOwnedTags: ['State.Channeling'] }, Tasks: [task('Buff'), delay(1), task('Secret'), removeBuff, wait] },
-  { Name: 'Late', Tasks: [task('Mark'), delay(1), task('Secret'), wait] },
-  { Name: 'Late2', Tasks: [delay(1), task('Secret'), wait] },
-  { Name: 'Now', Tasks: [task('Secret'), wait] },
-  { Name: 'W', Tasks: [{ Type: 'WaitTagAdded', Params: { Tag: 'State.Holding' } }, { Type: 'WaitTagRemoved', Params: { Tag: 'State.Gate' } }, task('Secret'), wait] },
-  { Name: 'GateWatch', Tasks: [task('Mark'), { Type: 'WaitTagRemoved', Params: { Tag: 'State.Gate' } }, task('Secret'), wait] },
-  { Name: 'Other', Tasks: [delay(0.5), task('Ping'), wait] },
-  { Name: 'CostLate', Cost: 'Secret', Tasks: [wait] },
-  { Name: 'CdLate', Cost: 'Cost10', Cooldown: 'SecretCd', Tasks: [wait] },
-  { Name: 'HitLate', Tasks: [task('Mark'), { Type: 'ApplyEffectToTarget', Params: { EffectClass: 'Secret' } }, wait] },
-  { Name: 'AreaLate', Tasks: [task('Mark'), task('BlastSecret'), wait] },
+  { name: 'Delayed', abilityTags: ['Ability.Channel'], activationOwnedTags: ['State.Channeling'], tasks: [task('Buff'), delay(1), task('Secret'), removeBuff, wait] },
+  { name: 'Late', tasks: [task('Mark'), delay(1), task('Secret'), wait] },
+  { name: 'Late2', tasks: [delay(1), task('Secret'), wait] },
+  { name: 'Now', tasks: [task('Secret'), wait] },
+  { name: 'W', tasks: [{ type: 'WaitTagAdded', params: { tag: 'State.Holding' } }, { type: 'WaitTagRemoved', params: { tag: 'State.Gate' } }, task('Secret'), wait] },
+  { name: 'GateWatch', tasks: [task('Mark'), { type: 'WaitTagRemoved', params: { tag: 'State.Gate' } }, task('Secret'), wait] },
+  { name: 'Other', tasks: [delay(0.5), task('Ping'), wait] },
+  { name: 'CostLate', cost: 'Secret', tasks: [wait] },
+  { name: 'CdLate', cost: 'Cost10', cooldown: 'SecretCd', tasks: [wait] },
+  { name: 'HitLate', tasks: [task('Mark'), { type: 'ApplyEffectToTarget', params: { effectClass: 'Secret' } }, wait] },
+  { name: 'AreaLate', tasks: [task('Mark'), task('BlastSecret'), wait] },
 ];
 
 let calls = 0;
-const secret = { predictable: false, execute: (_s: unknown, _t: unknown, c: { rng: { nextInt(a: number, b: number): number } }) => { calls++; return [{ Attribute: 'Mana', Operation: 'Add', Magnitude: -c.rng.nextInt(1, 7) }]; } };
+const secret = { predictable: false, execute: (_s: unknown, _t: unknown, c: { rng: { nextInt(a: number, b: number): number } }) => { calls++; return [{ attribute: 'Mana', operation: 'Add', magnitude: -c.rng.nextInt(1, 7) }]; } };
 
 function world(pre?: (gc: GameplayController) => void, options: Partial<PredictionOptions> = {}) {
   const group = new ControllerGroup({ monotonicClock: 'host', calculations: { Secret: secret as never } });
   const mk = (x: number) => new GameplayController({
-    group, seed: String(7 + x), anchor: [x, 0, 0], attributes: [{ Name: 'Mana', BaseValue: 100 }],
+    group, seed: String(7 + x), anchor: [x, 0, 0], attributes: [{ name: 'Mana', baseValue: 100 }],
     resolveEffect: (n) => effects[n], resolveAbility: (n) => abilities[n],
   });
   const gc = mk(0);
@@ -133,7 +133,7 @@ describe('finds at Commit and on other controllers, through a PredictionClient',
 
 describe('rule 5: an attempt that is not in the journal stops', () => {
   test('a first prediction that sets off a State attempt: it stops, no further task, the request is journaled', () => {
-    const watch = normalizeAbility({ Name: 'WatchAddMark', Tasks: [{ Type: 'WaitTagAdded', Params: { Tag: 'State.Holding' } }, task('Secret'), task('Mark'), wait] });
+    const watch = normalizeAbility({ name: 'WatchAddMark', tasks: [{ type: 'WaitTagAdded', params: { tag: 'State.Holding' } }, task('Secret'), task('Mark'), wait] });
     const w = world((gc) => { gc.grantAbility(watch); gc.tryActivateAbility(handle(gc, 'WatchAddMark')); });
     calls = 0;
     w.client.submit(node(1, 'Hold'));
@@ -146,8 +146,8 @@ describe('rule 5: an attempt that is not in the journal stops', () => {
 
   test('an area application stopped on the instigator itself makes no application to its remaining targets', () => {
     const group = new ControllerGroup({ calculations: { Secret: { predictable: false, execute: () => [] } } });
-    const blast = [{ Name: 'Blast', DurationPolicy: 'Instant', Executions: [{ CalculatorClass: 'Secret' }], Area: { Shape: 'Sphere', Radius: 10, Affiliation: 'Any' } }];
-    const mk = (x: number) => new GameplayController({ group, effects: blast, anchor: [x, 0, 0], attributes: [{ Name: 'Health', BaseValue: 100 }] });
+    const blast = [{ name: 'Blast', durationPolicy: 'Instant', executions: [{ calculatorClass: 'Secret' }], area: { shape: 'Sphere', radius: 10, affiliation: 'Any' } }];
+    const mk = (x: number) => new GameplayController({ group, effects: blast, anchor: [x, 0, 0], attributes: [{ name: 'Health', baseValue: 100 }] });
     const me = mk(0);
     mk(1);
     mk(2);

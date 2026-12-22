@@ -1,16 +1,16 @@
 import { describe, expect, test } from 'vitest';
 import { GameplayController, normalizeEffect } from '../../src/index.ts';
 
-const hp = [{ Name: 'Health', BaseValue: 100, Clamping: { Min: 0, Max: 100 } }];
+const hp = [{ name: 'Health', baseValue: 100, min: 0, max: 100 }];
 const seq = (gc: GameplayController, effect: string) =>
   gc.events.filter((e) => e.effect === effect).map((e) => `${e.event}@${e.at}`);
 
 describe('normalizeEffect', () => {
   test('accepts a ScalableFloat with a static Value and ignores cosmetic fields', () => {
     const def = normalizeEffect({
-      Name: 'Lava', DurationPolicy: 'HasDuration', Duration: { Type: 'ScalableFloat', Value: 3 },
-      Period: { Period: 1, ExecuteOnApplication: true }, EffectTags: ['DamageType.Fire'], Metadata: { DisplayName: 'x' },
-      Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: { Type: 'ScalableFloat', Value: -5 } }],
+      name: 'Lava', durationPolicy: 'HasDuration', duration: { type: 'ScalableFloat', value: 3 },
+      period: { period: 1, executeOnApplication: true }, effectTags: ['DamageType.Fire'], metadata: { displayName: 'x' },
+      modifiers: [{ attribute: 'Health', operation: 'Add', magnitude: { type: 'ScalableFloat', value: -5 } }],
     });
     expect(def.duration).toBe(3);
     expect(def.modifiers[0]!.magnitude).toBe(-5);
@@ -19,25 +19,25 @@ describe('normalizeEffect', () => {
   });
 
   test.each([
-    [{ Executions: [{ CalculatorClass: '' }] }, /"E": Executions\[0\]\.CalculatorClass/],
-    [{ Executions: [{ Calc: 'C' }] }, /"E": Executions\[0\]\.Calc/],
-    [{ Area: {} }, /"E": Area/],
-    [{ GrantedAbilities: [] }, /"E": GrantedAbilities/],
-    [{ Modifiers: [{ Attribute: 'H', Operation: 'Add', Magnitude: { Type: 'ScalableFloat', Value: 1, Curve: 'c', CurveInput: 'Time' } }] }, /Modifiers\[0\]\.Magnitude\.CurveInput/],
-    [{ DurationPolicy: 'Infinite', Period: { Period: { Type: 'AttributeBased', BackingAttribute: 'H' } } }, /"E": Period\.Period: magnitude type "AttributeBased"/],
-    [{ Modifiers: [{ Attribute: 'H', Operation: 'Add', Magnitude: { Type: 'AttributeBased', BackingAttribute: 'H', Curve: 'c' } }] }, /Modifiers\[0\]\.Magnitude\.Curve/],
-    [{ Modifiers: [{ Attribute: 'H', Operation: 'Add', Magnitude: { Type: 'SetByCaller', DataTag: 'D' } }] }, /SetByCaller/],
-    [{ Modifiers: [{ Attribute: 'H', Operation: 'Add', Magnitude: { Type: 'CustomCalculation', CalculatorClass: 'C' } }] }, /CustomCalculation/],
+    [{ executions: [{ calculatorClass: '' }] }, /"E": executions\[0\]\.calculatorClass/],
+    [{ executions: [{ Calc: 'C' }] }, /"E": executions\[0\]\.Calc/],
+    [{ area: {} }, /"E": area/],
+    [{ grantedAbilities: [] }, /"E": grantedAbilities/],
+    [{ modifiers: [{ attribute: 'H', operation: 'Add', magnitude: { type: 'ScalableFloat', value: 1, curve: 'c', curveInput: 'Time' } }] }, /modifiers\[0\]\.magnitude\.curveInput/],
+    [{ durationPolicy: 'Infinite', period: { period: { type: 'AttributeBased', backingAttribute: 'H' } } }, /"E": period\.period: magnitude type "AttributeBased"/],
+    [{ modifiers: [{ attribute: 'H', operation: 'Add', magnitude: { type: 'AttributeBased', backingAttribute: 'H', curve: 'c' } }] }, /modifiers\[0\]\.magnitude\.curve/],
+    [{ modifiers: [{ attribute: 'H', operation: 'Add', magnitude: { type: 'SetByCaller', dataTag: 'D' } }] }, /SetByCaller/],
+    [{ modifiers: [{ attribute: 'H', operation: 'Add', magnitude: { type: 'CustomCalculation', calculatorClass: 'C' } }] }, /CustomCalculation/],
   ])('refuses what it cannot express: %j', (extra, error) => {
-    expect(() => normalizeEffect({ Name: 'E', DurationPolicy: 'Instant', ...extra })).toThrow(error);
+    expect(() => normalizeEffect({ name: 'E', durationPolicy: 'Instant', ...extra })).toThrow(error);
   });
 });
 
 describe('GameplayController', () => {
   test('instant writes the base; duration reverts', () => {
     const gc = new GameplayController({ attributes: hp, effects: [
-      { Name: 'Hit', DurationPolicy: 'Instant', Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -30 }] },
-      { Name: 'Weak', DurationPolicy: 'HasDuration', Duration: 2, Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -10 }] },
+      { name: 'Hit', durationPolicy: 'Instant', modifiers: [{ attribute: 'Health', operation: 'Add', magnitude: -30 }] },
+      { name: 'Weak', durationPolicy: 'HasDuration', duration: 2, modifiers: [{ attribute: 'Health', operation: 'Add', magnitude: -10 }] },
     ] });
     expect(gc.applyEffect('Hit')).toEqual({ outcome: 'applied', handle: 1 }); // an Instant takes a number (§9.9)
     expect(gc.applyEffect('Weak')).toEqual({ outcome: 'applied', handle: 2 });
@@ -48,8 +48,8 @@ describe('GameplayController', () => {
   });
 
   test('periodic: floor(D/P) executions plus one on application, independent of the step', () => {
-    const effects = [{ Name: 'Poison', DurationPolicy: 'HasDuration', Duration: 0.3, Period: { Period: 0.1, ExecuteOnApplication: true },
-      Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -5 }] }];
+    const effects = [{ name: 'Poison', durationPolicy: 'HasDuration', duration: 0.3, period: { period: 0.1, executeOnApplication: true },
+      modifiers: [{ attribute: 'Health', operation: 'Add', magnitude: -5 }] }];
     for (const steps of [[1], Array(10).fill(0.1), Array(60).fill(1 / 60)]) {
       const gc = new GameplayController({ attributes: hp, effects });
       gc.applyEffect('Poison');
@@ -62,7 +62,7 @@ describe('GameplayController', () => {
 
   test('RunInSequence queues, MaxInstances counts the queue, removing a queued instance', () => {
     const gc = new GameplayController({ attributes: hp, effects: [
-      { Name: 'Stun', DurationPolicy: 'HasDuration', Duration: 4, ExecutionPolicy: 'RunInSequence', MaxInstances: 3, GrantedTags: ['State.Stunned'] },
+      { name: 'Stun', durationPolicy: 'HasDuration', duration: 4, executionPolicy: 'RunInSequence', maxInstances: 3, grantedTags: ['State.Stunned'] },
     ] });
     gc.applyEffect('Stun');
     const b = gc.applyEffect('Stun');
@@ -77,7 +77,7 @@ describe('GameplayController', () => {
 
   test('RunInMerge extends to the later end and returns the existing handle; MaxInstances does not apply', () => {
     const gc = new GameplayController({ attributes: hp, effects: [
-      { Name: 'Haste', DurationPolicy: 'HasDuration', Duration: 5, ExecutionPolicy: 'RunInMerge', MaxInstances: 1 },
+      { name: 'Haste', durationPolicy: 'HasDuration', duration: 5, executionPolicy: 'RunInMerge', maxInstances: 1 },
     ] });
     const a = gc.applyEffect('Haste');
     gc.advance(3);
@@ -88,7 +88,7 @@ describe('GameplayController', () => {
 
   test('RunInParallel stacks modifiers and tags', () => {
     const gc = new GameplayController({ attributes: hp, effects: [
-      { Name: 'Slow', DurationPolicy: 'Infinite', Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -10 }], GrantedTags: ['A.B'] },
+      { name: 'Slow', durationPolicy: 'Infinite', modifiers: [{ attribute: 'Health', operation: 'Add', magnitude: -10 }], grantedTags: ['A.B'] },
     ] });
     const a = gc.applyEffect('Slow');
     gc.applyEffect('Slow');
@@ -99,8 +99,8 @@ describe('GameplayController', () => {
 
   test('required and blocked tags, owned tags', () => {
     const gc = new GameplayController({ attributes: hp, ownedTags: ['State.Alive'], effects: [
-      { Name: 'Heal', DurationPolicy: 'Instant', ApplicationRequiredTags: ['State'], ApplicationBlockedTags: ['State.Dead'] },
-      { Name: 'Die', DurationPolicy: 'Infinite', GrantedTags: ['State.Dead'] },
+      { name: 'Heal', durationPolicy: 'Instant', applicationRequiredTags: ['State'], applicationBlockedTags: ['State.Dead'] },
+      { name: 'Die', durationPolicy: 'Infinite', grantedTags: ['State.Dead'] },
     ] });
     expect(gc.applyEffect('Heal').outcome).toBe('applied');
     gc.applyEffect('Die');
@@ -109,19 +109,19 @@ describe('GameplayController', () => {
   });
 
   test('canAfford: unclamped, against the resolved Min (0 by default)', () => {
-    const gc = new GameplayController({ attributes: [{ Name: 'Mana', BaseValue: 20 }, { Name: 'Floor', BaseValue: 5 },
-      { Name: 'Rage', BaseValue: 20, Clamping: { Min: 'Floor' } }], effects: [
-      { Name: 'Spell', DurationPolicy: 'Instant', Modifiers: [{ Attribute: 'Mana', Operation: 'Add', Magnitude: -20 }] },
-      { Name: 'Big', DurationPolicy: 'Instant', Modifiers: [{ Attribute: 'Mana', Operation: 'Add', Magnitude: -21 }] },
-      { Name: 'Fury', DurationPolicy: 'Instant', Modifiers: [{ Attribute: 'Rage', Operation: 'Add', Magnitude: -16 }] },
+    const gc = new GameplayController({ attributes: [{ name: 'Mana', baseValue: 20 }, { name: 'Floor', baseValue: 5 },
+      { name: 'Rage', baseValue: 20, min: 'Floor' }], effects: [
+      { name: 'Spell', durationPolicy: 'Instant', modifiers: [{ attribute: 'Mana', operation: 'Add', magnitude: -20 }] },
+      { name: 'Big', durationPolicy: 'Instant', modifiers: [{ attribute: 'Mana', operation: 'Add', magnitude: -21 }] },
+      { name: 'Fury', durationPolicy: 'Instant', modifiers: [{ attribute: 'Rage', operation: 'Add', magnitude: -16 }] },
     ] });
     expect([gc.canAfford('Spell'), gc.canAfford('Big'), gc.canAfford('Fury')]).toEqual([true, false, false]);
   });
 
   test('advanceUntil leaves events due at t for flush, so applications at t come first', () => {
-    const gc = new GameplayController({ attributes: [{ Name: 'MaxHealth', BaseValue: 100 }, { Name: 'Health', BaseValue: 100, Clamping: { Max: 'MaxHealth' } }], effects: [
-      { Name: 'Vigor', DurationPolicy: 'HasDuration', Duration: 1, Modifiers: [{ Attribute: 'MaxHealth', Operation: 'Add', Magnitude: 50 }] },
-      { Name: 'Heal', DurationPolicy: 'Instant', Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: 50 }] },
+    const gc = new GameplayController({ attributes: [{ name: 'MaxHealth', baseValue: 100 }, { name: 'Health', baseValue: 100, max: 'MaxHealth' }], effects: [
+      { name: 'Vigor', durationPolicy: 'HasDuration', duration: 1, modifiers: [{ attribute: 'MaxHealth', operation: 'Add', magnitude: 50 }] },
+      { name: 'Heal', durationPolicy: 'Instant', modifiers: [{ attribute: 'Health', operation: 'Add', magnitude: 50 }] },
     ] });
     gc.applyEffect('Vigor');
     gc.advanceUntil(1);
@@ -139,20 +139,20 @@ describe('GameplayController', () => {
 
 describe('a modifier on an attribute the controller does not register is skipped (§9.1)', () => {
   const mods = [
-    { Attribute: 'Mana', Operation: 'Add', Magnitude: { Type: 'AttributeBased', BackingAttribute: 'Nope' } },
-    { Attribute: 'Health', Operation: 'Add', Magnitude: -5 },
+    { attribute: 'Mana', operation: 'Add', magnitude: { type: 'AttributeBased', backingAttribute: 'Nope' } },
+    { attribute: 'Health', operation: 'Add', magnitude: -5 },
   ];
 
   test('Instant: the other modifiers apply, nothing throws', () => {
-    const gc = new GameplayController({ attributes: hp, effects: [{ Name: 'Burn', DurationPolicy: 'Instant', Modifiers: mods }] });
+    const gc = new GameplayController({ attributes: hp, effects: [{ name: 'Burn', durationPolicy: 'Instant', modifiers: mods }] });
     expect(gc.applyEffect('Burn')).toEqual({ outcome: 'applied', handle: 1 });
     expect(gc.baseValue('Health')).toBe(95);
   });
 
   test('periodic HasDuration: tags, duration and every execution apply as usual', () => {
     const gc = new GameplayController({ attributes: hp, effects: [{
-      Name: 'Lava', DurationPolicy: 'HasDuration', Duration: 3, Period: { Period: 1, ExecuteOnApplication: true },
-      GrantedTags: ['State.Debuff.Burning'], Modifiers: mods,
+      name: 'Lava', durationPolicy: 'HasDuration', duration: 3, period: { period: 1, executeOnApplication: true },
+      grantedTags: ['State.Debuff.Burning'], modifiers: mods,
     }] });
     expect(gc.applyEffect('Lava').outcome).toBe('applied');
     expect(gc.tagCount('State.Debuff.Burning')).toBe(1);
@@ -165,7 +165,7 @@ describe('a modifier on an attribute the controller does not register is skipped
   });
 
   test('a durational modifier is skipped and the others stay until removal', () => {
-    const gc = new GameplayController({ attributes: hp, effects: [{ Name: 'Aura', DurationPolicy: 'Infinite', GrantedTags: ['A'], Modifiers: mods }] });
+    const gc = new GameplayController({ attributes: hp, effects: [{ name: 'Aura', durationPolicy: 'Infinite', grantedTags: ['A'], modifiers: mods }] });
     const h = gc.applyEffect('Aura').handle!;
     expect([gc.currentValue('Health'), gc.tagCount('A')]).toEqual([95, 1]);
     gc.removeEffect(h);
@@ -174,10 +174,10 @@ describe('a modifier on an attribute the controller does not register is skipped
 
   test('canAfford: a cost on an unregistered attribute is not affordable, though applying it skips the modifier (§8.3)', () => {
     const gc = new GameplayController({ attributes: hp, effects: [
-      { Name: 'NoMana', DurationPolicy: 'Instant', Modifiers: [{ Attribute: 'Mana', Operation: 'Add', Magnitude: -1 }, { Attribute: 'Health', Operation: 'Add', Magnitude: -10 }] },
-      { Name: 'Fine', DurationPolicy: 'Instant', Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -10 }] },
-      { Name: 'NoBacking', DurationPolicy: 'Instant', Modifiers: [{ Attribute: 'Health', Operation: 'Add',
-        Magnitude: { Type: 'AttributeBased', BackingAttribute: 'Spirit', Coefficient: -1 } }] },
+      { name: 'NoMana', durationPolicy: 'Instant', modifiers: [{ attribute: 'Mana', operation: 'Add', magnitude: -1 }, { attribute: 'Health', operation: 'Add', magnitude: -10 }] },
+      { name: 'Fine', durationPolicy: 'Instant', modifiers: [{ attribute: 'Health', operation: 'Add', magnitude: -10 }] },
+      { name: 'NoBacking', durationPolicy: 'Instant', modifiers: [{ attribute: 'Health', operation: 'Add',
+        magnitude: { type: 'AttributeBased', backingAttribute: 'Spirit', coefficient: -1 } }] },
     ] });
     expect(gc.canAfford('Fine')).toBe(true);
     expect(gc.canAfford('NoMana')).toBe(false);
@@ -190,11 +190,11 @@ describe('a modifier on an attribute the controller does not register is skipped
 
 test('RunInSequence: a Snapshot magnitude is captured when the application is queued (§9.4.2)', () => {
   const gc = new GameplayController({
-    attributes: [{ Name: 'Strength', BaseValue: 10 }, { Name: 'Damage', BaseValue: 0 }],
+    attributes: [{ name: 'Strength', baseValue: 10 }, { name: 'Damage', baseValue: 0 }],
     effects: [
-      { Name: 'Snap', DurationPolicy: 'HasDuration', Duration: 2, ExecutionPolicy: 'RunInSequence',
-        Modifiers: [{ Attribute: 'Damage', Operation: 'Add', Magnitude: { Type: 'AttributeBased', BackingAttribute: 'Strength', Snapshot: true } }] },
-      { Name: 'Str+50', DurationPolicy: 'Instant', Modifiers: [{ Attribute: 'Strength', Operation: 'Add', Magnitude: 50 }] },
+      { name: 'Snap', durationPolicy: 'HasDuration', duration: 2, executionPolicy: 'RunInSequence',
+        modifiers: [{ attribute: 'Damage', operation: 'Add', magnitude: { type: 'AttributeBased', backingAttribute: 'Strength', snapshot: true } }] },
+      { name: 'Str+50', durationPolicy: 'Instant', modifiers: [{ attribute: 'Strength', operation: 'Add', magnitude: 50 }] },
     ],
   });
   gc.applyEffect('Snap'); // 10, runs 0 → 2
@@ -212,10 +212,10 @@ test('RunInSequence: a Snapshot magnitude is captured when the application is qu
 
 describe('effect handles: one sequence, Instant included (§9.1, §9.9)', () => {
   const make = () => new GameplayController({ attributes: hp, effects: [
-    { Name: 'Hit', DurationPolicy: 'Instant', Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -1 }] },
-    { Name: 'Gated', DurationPolicy: 'Instant', ApplicationRequiredTags: ['State.Never'], Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -1 }] },
-    { Name: 'Buff', DurationPolicy: 'Infinite', ExecutionPolicy: 'RunInMerge', Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -1 }] },
-    { Name: 'Weak', DurationPolicy: 'Infinite', Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -1 }] },
+    { name: 'Hit', durationPolicy: 'Instant', modifiers: [{ attribute: 'Health', operation: 'Add', magnitude: -1 }] },
+    { name: 'Gated', durationPolicy: 'Instant', applicationRequiredTags: ['State.Never'], modifiers: [{ attribute: 'Health', operation: 'Add', magnitude: -1 }] },
+    { name: 'Buff', durationPolicy: 'Infinite', executionPolicy: 'RunInMerge', modifiers: [{ attribute: 'Health', operation: 'Add', magnitude: -1 }] },
+    { name: 'Weak', durationPolicy: 'Infinite', modifiers: [{ attribute: 'Health', operation: 'Add', magnitude: -1 }] },
   ] });
 
   test('an Instant takes the next number, between other applications; its event carries it', () => {

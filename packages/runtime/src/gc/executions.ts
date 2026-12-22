@@ -1,4 +1,4 @@
-// Execution Calculations (§9.5): code the host supplies, named by an effect's `CalculatorClass`
+// Execution Calculations (§9.5): code the host supplies, named by an effect's `calculatorClass`
 // (§15.5). The runtime calls it at each execution of an effect that lists it, with the effect
 // stream of the application as `context.rng` (§9.5 rule 3), and writes what it returns to Base
 // Values (§5.2).
@@ -14,7 +14,7 @@ export interface AttributeCapture {
   captureTime: CaptureTime;
 }
 
-/** The captured values of one side (§9.5 `CapturedAttributes`). `get` throws for an Attribute the calculation did not capture. */
+/** The captured values of one side (§9.5 `capturedAttributes`). `get` throws for an Attribute the calculation did not capture. */
 export interface CapturedAttributes {
   get(attribute: string): number;
   has(attribute: string): boolean;
@@ -31,9 +31,9 @@ export interface ExecutionRng {
 /** What `execute` is given besides the captures (§9.5, §9.9 `EffectContext`). */
 export interface ExecutionContext {
   readonly rng: ExecutionRng;
-  /** The effect's `Name`. */
+  /** The effect's `name`. */
   readonly effect: string;
-  /** The application's `Level` (§9.9). */
+  /** The application's `level` (§9.9). */
   readonly level: number;
   /** The tick time of the execution. */
   readonly at: number;
@@ -41,9 +41,9 @@ export interface ExecutionContext {
 
 /** One write a calculation returns (§9.5 `ModifierResult`), made on the target's Base Value as an Instant modifier is (§5.2). */
 export interface ModifierResult {
-  Attribute: string;
-  Operation: Operation;
-  Magnitude: number;
+  attribute: string;
+  operation: Operation;
+  magnitude: number;
 }
 
 /** An Execution Calculation (§9.5). */
@@ -81,9 +81,9 @@ export function checkCalculation(name: string, calc: ExecutionCalculation): Exec
 
 /** Checks one result `execute` returned. */
 export function checkResult(name: string, r: ModifierResult): ModifierResult {
-  if (typeof r !== 'object' || r === null || typeof r.Attribute !== 'string' || !OPERATIONS.has(r.Operation) ||
-    typeof r.Magnitude !== 'number' || !Number.isFinite(r.Magnitude))
-    throw new UgasError('data-refused', `calculation ${JSON.stringify(name)} returned ${JSON.stringify(r)}: a result is { Attribute, Operation, Magnitude } with a finite Magnitude`);
+  if (typeof r !== 'object' || r === null || typeof r.attribute !== 'string' || !OPERATIONS.has(r.operation) ||
+    typeof r.magnitude !== 'number' || !Number.isFinite(r.magnitude))
+    throw new UgasError('data-refused', `calculation ${JSON.stringify(name)} returned ${JSON.stringify(r)}: a result is { attribute, operation, magnitude } with a finite magnitude`);
   return r;
 }
 

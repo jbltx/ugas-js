@@ -7,39 +7,39 @@ import type { ControllerCheckpoint } from '../../src/gc/checkpoint.ts';
 import { normalizeAbility } from '../../src/gc/abilities.ts';
 
 const effects: Record<string, unknown> = {
-  Cost10: { Name: 'Cost10', DurationPolicy: 'Instant', Modifiers: [{ Attribute: 'Mana', Operation: 'Add', Magnitude: -10 }] },
-  Hit: { Name: 'Hit', DurationPolicy: 'Instant', Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -1 }] },
-  CostCast: { Name: 'CostCast', DurationPolicy: 'Instant', GameplayCues: ['GameplayCue.Cast'], Modifiers: [{ Attribute: 'Mana', Operation: 'Add', Magnitude: -10 }] },
-  CooldownGuard: { Name: 'CooldownGuard', DurationPolicy: 'Infinite', GrantedTags: ['Cooldown.Guard'] },
-  Shield: { Name: 'Shield', DurationPolicy: 'Infinite', GameplayCues: ['GameplayCue.Shield'] },
-  Aura: { Name: 'Aura', DurationPolicy: 'Infinite', GameplayCues: ['GameplayCue.Aura'] },
-  Tick: { Name: 'Tick', DurationPolicy: 'Infinite', Period: { Period: 10, ExecuteOnApplication: false }, GameplayCues: ['GameplayCue.Tick'] },
-  Broken: { Name: 'Broken', DurationPolicy: 'Instant', Executions: [{ Calculation: 'X' }] },
-  HitAO: { Name: 'HitAO', DurationPolicy: 'Instant', EffectTags: ['Gameplay.Effect.AuthoritativeOnly'], Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -1 }] },
+  Cost10: { name: 'Cost10', durationPolicy: 'Instant', modifiers: [{ attribute: 'Mana', operation: 'Add', magnitude: -10 }] },
+  Hit: { name: 'Hit', durationPolicy: 'Instant', modifiers: [{ attribute: 'Health', operation: 'Add', magnitude: -1 }] },
+  CostCast: { name: 'CostCast', durationPolicy: 'Instant', gameplayCues: ['GameplayCue.Cast'], modifiers: [{ attribute: 'Mana', operation: 'Add', magnitude: -10 }] },
+  CooldownGuard: { name: 'CooldownGuard', durationPolicy: 'Infinite', grantedTags: ['Cooldown.Guard'] },
+  Shield: { name: 'Shield', durationPolicy: 'Infinite', gameplayCues: ['GameplayCue.Shield'] },
+  Aura: { name: 'Aura', durationPolicy: 'Infinite', gameplayCues: ['GameplayCue.Aura'] },
+  Tick: { name: 'Tick', durationPolicy: 'Infinite', period: { period: 10, executeOnApplication: false }, gameplayCues: ['GameplayCue.Tick'] },
+  Broken: { name: 'Broken', durationPolicy: 'Instant', executions: [{ Calculation: 'X' }] },
+  HitAO: { name: 'HitAO', durationPolicy: 'Instant', effectTags: ['Gameplay.Effect.AuthoritativeOnly'], modifiers: [{ attribute: 'Health', operation: 'Add', magnitude: -1 }] },
 };
-const wait = { Type: 'WaitGameplayEvent', Params: { EventTag: 'Event.Never' } };
+const wait = { type: 'WaitGameplayEvent', params: { eventTag: 'Event.Never' } };
 const abilities: Record<string, unknown> = {
-  Fire: { Name: 'Fire', Cost: 'Cost10', Tasks: [wait] },
-  Bolt: { Name: 'Bolt', Cost: 'Cost10', Tasks: [wait] },
-  Strike: { Name: 'Strike', Tasks: [{ Type: 'ApplyEffectToTarget', Params: { EffectClass: 'Hit' } }, wait] },
+  Fire: { name: 'Fire', cost: 'Cost10', tasks: [wait] },
+  Bolt: { name: 'Bolt', cost: 'Cost10', tasks: [wait] },
+  Strike: { name: 'Strike', tasks: [{ type: 'ApplyEffectToTarget', params: { effectClass: 'Hit' } }, wait] },
   // Cue on its cost, a cued effect while active, removed by its cleanup task when cancelled (§8.6).
   Guard: {
-    Name: 'Guard', Cost: 'CostCast', Cooldown: 'CooldownGuard', Tags: { ActivationOwnedTags: ['State.Guarding'] },
-    Tasks: [{ Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Shield' } }, wait, { Type: 'RemoveEffectFromOwner', Params: { EffectClass: 'Shield' } }],
+    name: 'Guard', cost: 'CostCast', cooldown: 'CooldownGuard', activationOwnedTags: ['State.Guarding'],
+    tasks: [{ type: 'ApplyEffectToOwner', params: { effectClass: 'Shield' } }, wait, { type: 'RemoveEffectFromOwner', params: { effectClass: 'Shield' } }],
   },
-  AuraUp: { Name: 'AuraUp', Tasks: [{ Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Aura' } }, wait] },
-  TickUp: { Name: 'TickUp', Tasks: [{ Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Tick' } }, wait] },
-  Break: { Name: 'Break', Tasks: [{ Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Broken' } }, wait] },
-  StrikeAO: { Name: 'StrikeAO', Tasks: [{ Type: 'ApplyEffectToTarget', Params: { EffectClass: 'HitAO' } }, wait] },
+  AuraUp: { name: 'AuraUp', tasks: [{ type: 'ApplyEffectToOwner', params: { effectClass: 'Aura' } }, wait] },
+  TickUp: { name: 'TickUp', tasks: [{ type: 'ApplyEffectToOwner', params: { effectClass: 'Tick' } }, wait] },
+  Break: { name: 'Break', tasks: [{ type: 'ApplyEffectToOwner', params: { effectClass: 'Broken' } }, wait] },
+  StrikeAO: { name: 'StrikeAO', tasks: [{ type: 'ApplyEffectToTarget', params: { effectClass: 'HitAO' } }, wait] },
 };
 
 function setup(options: Partial<PredictionOptions> = {}) {
   const group = new ControllerGroup({ monotonicClock: 'host' });
   const gc = new GameplayController({
-    group, attributes: [{ Name: 'Mana', BaseValue: 100 }],
+    group, attributes: [{ name: 'Mana', baseValue: 100 }],
     resolveEffect: (n) => effects[n], resolveAbility: (n) => abilities[n],
   });
-  const enemy = new GameplayController({ group, attributes: [{ Name: 'Health', BaseValue: 100 }] });
+  const enemy = new GameplayController({ group, attributes: [{ name: 'Health', baseValue: 100 }] });
   for (const a of Object.keys(abilities)) gc.grantAbility(a);
   const client = new PredictionClient(gc, { epoch: 1, owner: 'p', resolveTarget: () => enemy, ...options });
   const fire = (base: number, ability = 'Fire', seed: string | null = '42') => client.submit({ base, ...(seed !== null && { seed }), nodes: [{ sub: 0, parent: null, ability }] });
@@ -543,19 +543,19 @@ describe('PredictionClient: looping cues follow the net result of a rollback', (
 describe('PredictionClient: grants made and removed by effects (§9.8, §13.7, §13.8)', () => {
   const grantEffects: Record<string, unknown> = {
     ...effects,
-    Kit: { Name: 'Kit', DurationPolicy: 'Infinite', GrantedAbilities: [{ AbilityClass: 'Held' }] },
+    Kit: { name: 'Kit', durationPolicy: 'Infinite', grantedAbilities: [{ abilityClass: 'Held' }] },
   };
   const grantAbilities: Record<string, unknown> = {
     ...abilities,
     // Its cleanup task removes Aura when it is cancelled (§8.6).
-    Held: { Name: 'Held', Tasks: [wait, { Type: 'RemoveEffectFromOwner', Params: { EffectClass: 'Aura' } }] },
-    Arm: { Name: 'Arm', Tasks: [{ Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Kit' } }, wait] },
-    Disarm: { Name: 'Disarm', Tasks: [{ Type: 'RemoveEffectFromOwner', Params: { EffectClass: 'Kit' } }, wait] },
+    Held: { name: 'Held', tasks: [wait, { type: 'RemoveEffectFromOwner', params: { effectClass: 'Aura' } }] },
+    Arm: { name: 'Arm', tasks: [{ type: 'ApplyEffectToOwner', params: { effectClass: 'Kit' } }, wait] },
+    Disarm: { name: 'Disarm', tasks: [{ type: 'RemoveEffectFromOwner', params: { effectClass: 'Kit' } }, wait] },
   };
   function grantSetup() {
     const group = new ControllerGroup({ monotonicClock: 'host' });
     const gc = new GameplayController({
-      group, attributes: [{ Name: 'Mana', BaseValue: 100 }],
+      group, attributes: [{ name: 'Mana', baseValue: 100 }],
       resolveEffect: (n) => grantEffects[n], resolveAbility: (n) => grantAbilities[n],
     });
     for (const a of ['Fire', 'Arm', 'Disarm']) gc.grantAbility(a);
@@ -720,7 +720,7 @@ describe('PredictionClient: grants made and removed by effects (§9.8, §13.7, �
 
 test('a predicted dependent with no grant adds no node and no event; the root goes and its outcome is by position', () => {
   const group = new ControllerGroup({ monotonicClock: 'host' });
-  const gc = new GameplayController({ group, attributes: [{ Name: 'Mana', BaseValue: 100 }], resolveEffect: (n) => effects[n], resolveAbility: (n) => abilities[n] });
+  const gc = new GameplayController({ group, attributes: [{ name: 'Mana', baseValue: 100 }], resolveEffect: (n) => effects[n], resolveAbility: (n) => abilities[n] });
   gc.grantAbility('Fire');
   gc.grantAbility('Bolt');
   const client = new PredictionClient(gc, { epoch: 1, owner: 'p' });
@@ -741,28 +741,28 @@ test('a predicted dependent with no grant adds no node and no event; the root go
 describe('PredictionClient: a non-predictable calculation found late (§9.5 rule 4)', () => {
   const lateEffects: Record<string, unknown> = {
     ...effects,
-    Secret: { Name: 'Secret', DurationPolicy: 'Instant', Executions: [{ CalculatorClass: 'Secret' }] },
+    Secret: { name: 'Secret', durationPolicy: 'Instant', executions: [{ calculatorClass: 'Secret' }] },
   };
   // Not resolvable by name: granted from its definition, so the check cannot read it.
   const hidden = normalizeAbility({
-    Name: 'Hidden', Cost: 'CostCast',
-    Tasks: [{ Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Shield' } }, { Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Secret' } }, wait],
+    name: 'Hidden', cost: 'CostCast',
+    tasks: [{ type: 'ApplyEffectToOwner', params: { effectClass: 'Shield' } }, { type: 'ApplyEffectToOwner', params: { effectClass: 'Secret' } }, wait],
   });
   // Its non-predictable effect comes after a wait: found in a step.
   const delayed = normalizeAbility({
-    Name: 'Delayed', Tasks: [{ Type: 'WaitDelay', Params: { Duration: 1 } }, { Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Secret' } }, wait],
+    name: 'Delayed', tasks: [{ type: 'WaitDelay', params: { duration: 1 } }, { type: 'ApplyEffectToOwner', params: { effectClass: 'Secret' } }, wait],
   });
   // Waits for Hold's owned tag to go: found when Hold is cancelled.
   const watcher = normalizeAbility({
-    Name: 'Watcher', Tasks: [{ Type: 'WaitTagRemoved', Params: { Tag: 'State.Holding' } }, { Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Secret' } }, wait],
+    name: 'Watcher', tasks: [{ type: 'WaitTagRemoved', params: { tag: 'State.Holding' } }, { type: 'ApplyEffectToOwner', params: { effectClass: 'Secret' } }, wait],
   });
-  const lateAbilities: Record<string, unknown> = { ...abilities, Hold: { Name: 'Hold', Tags: { ActivationOwnedTags: ['State.Holding'] }, Tasks: [wait] } };
-  const secret = { predictable: false, execute: (_s: unknown, _t: unknown, c: { rng: { nextInt(a: number, b: number): number } }) => [{ Attribute: 'Mana', Operation: 'Add', Magnitude: -c.rng.nextInt(1, 7) }] };
+  const lateAbilities: Record<string, unknown> = { ...abilities, Hold: { name: 'Hold', activationOwnedTags: ['State.Holding'], tasks: [wait] } };
+  const secret = { predictable: false, execute: (_s: unknown, _t: unknown, c: { rng: { nextInt(a: number, b: number): number } }) => [{ attribute: 'Mana', operation: 'Add', magnitude: -c.rng.nextInt(1, 7) }] };
 
   function world(options: Partial<PredictionOptions> = {}, late?: { onReplay: boolean }) {
     const group = new ControllerGroup({ monotonicClock: 'host', calculations: { Secret: secret as never } });
     const gc = new GameplayController({
-      group, seed: '7', attributes: [{ Name: 'Mana', BaseValue: 100 }],
+      group, seed: '7', attributes: [{ name: 'Mana', baseValue: 100 }],
       resolveEffect: (n) => lateEffects[n], resolveAbility: (n) => lateAbilities[n],
     });
     gc.grantAbility('Fire');

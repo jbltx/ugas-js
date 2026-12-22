@@ -24,7 +24,7 @@ describe('world.destroy', () => {
     expect(() => w.setAnchorPose('goblin-1', [0, 0, 0])).toThrow(/unknown instance/);
     expect(() => w.destroy('goblin-1')).toThrow(/destroy: unknown instance "goblin-1"/);
     w.advance(0.1);
-    expect(w.save().Instances.map((i) => i.InstanceId)).toEqual(['player-1', 'goblin-2']);
+    expect(w.save().instances.map((i) => i.instanceId)).toEqual(['player-1', 'goblin-2']);
   });
 
   test('requested inside an operation, it is carried out when that operation completes', () => {
@@ -51,7 +51,7 @@ describe('world.destroy', () => {
   test('the world\'s listeners hear of it outside any operation: a listener can save', () => {
     const w = createWorld(game(), 'Arena');
     const saved: string[][] = [];
-    w.subscribe(() => saved.push(w.save().Instances.map((i) => i.InstanceId)));
+    w.subscribe(() => saved.push(w.save().instances.map((i) => i.instanceId)));
     w.destroy('goblin-1');
     expect(saved).toEqual([['player-1', 'goblin-2']]);
   });
@@ -65,7 +65,7 @@ describe('world.destroy', () => {
     w.destroy('goblin-2');
     w.advance(0.1);
     expect(events).toEqual(['entered goblin-2']);
-    expect(w.save().Instances.every((i) => i.InstanceId !== 'goblin-2')).toBe(true);
+    expect(w.save().instances.every((i) => i.instanceId !== 'goblin-2')).toBe(true);
   });
 
   test('its player controls nothing; a pending change of GC to it is dropped', () => {
@@ -105,11 +105,11 @@ describe('world.destroy', () => {
 
 describe('§10 rule 1: a target replaced by a world load', () => {
   const poke = normalizeAbility({
-    Name: 'Poke',
-    Tasks: [
-      { Type: 'WaitDelay', Params: { Duration: 1 } },
-      { Type: 'ApplyEffectToTarget', Params: { EffectClass: 'SimpleDamageEffect' } },
-      { Type: 'ApplyEffectToOwner', Params: { EffectClass: 'SimpleDamageEffect' } },
+    name: 'Poke',
+    tasks: [
+      { type: 'WaitDelay', params: { duration: 1 } },
+      { type: 'ApplyEffectToTarget', params: { effectClass: 'SimpleDamageEffect' } },
+      { type: 'ApplyEffectToOwner', params: { effectClass: 'SimpleDamageEffect' } },
     ],
   });
   const setup = () => {

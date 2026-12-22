@@ -1,6 +1,6 @@
 import { gameCurves, longEntry, type Entity, type Game } from './game.ts';
 import { AnchorStore } from './anchors.ts';
-import { rethrown, SceneRefusedError, UgasError } from './errors.ts';
+import { rethrown, SceneRefusedError, UgasError, wrongKind } from './errors.ts';
 import {
   checkPlayer, checkRawValue, InputRouter, moveKeys, RawInput, type RawValue,
   type ActionEdge, type BindingInfo, type BindingOverride, type DeviceInput, type MoveKeys, type RemapOptions, type RemapResult,
@@ -29,13 +29,13 @@ import { checkLoadAllowed } from './persistence.ts';
 export const DEFAULT_MOVE_SPEED = 5;
 const IDENTITY: Quat = [0, 0, 0, 1];
 
-/** Name of the generated effect holding a placement's `StartupTags` (§18.2 rule 4); not a legal entity name. */
+/** Name of the generated effect holding a placement's `startupTags` (§18.2 rule 4); not a legal entity name. */
 export const STARTUP_TAGS_EFFECT = '<StartupTags>';
-/** Name of the generated effect holding a region's `GrantedTags` (§17.4); not a legal entity name. */
+/** Name of the generated effect holding a region's `grantedTags` (§17.4); not a legal entity name. */
 export const regionTagsEffect = (region: string) => `<Region ${region} GrantedTags>`;
 
 interface Instance extends WorldInstance {
-  /** The local player that controls it (§11.9 rule 2), from its placement's `PlayerIndex`. */
+  /** The local player that controls it (§11.9 rule 2), from its placement's `playerIndex`. */
   player: number | undefined;
   controlled: boolean;
   /** Detached from its placement by the host (§18.3): a scene unload does not destroy it. Not saved. */
@@ -132,7 +132,7 @@ export interface World extends ViewerPort {
    * events, step 5 included, before the next starts), then its regions are torn down: a GC still a
    * member of one leaves it as by an exit (its region effects and granted tags are removed,
    * `onRegion` reports `left`). Any other instance (a detached one, one a world load created from a
-   * `Controller`) is not destroyed: it keeps its anchor and stays in `instanceIds`. From its first
+   * `controller`) is not destroyed: it keeps its anchor and stays in `instanceIds`. From its first
    * cleanup to its last exit it counts as an open operation: `save()` throws `capture-refused`, a
    * restore and `load()` throw `load-too-early`.
    *
@@ -186,7 +186,7 @@ export interface World extends ViewerPort {
    * the router, pending input and buffer, and an input held now stays off until released; raw input
    * and binding remaps are the host's and stay. It keeps the cues not drained yet, ahead of later
    * ones, and emits none: `activeCues()` gives the looping cues of the loaded world.
-   * After it, each placement left in the world with a `PlayerIndex` is the GC that player controls;
+   * After it, each placement left in the world with a `playerIndex` is the GC that player controls;
    * any other instance has no player. A host gives a reassigned player its GC again.
    * `options.elapsed`: seconds of tick time that passed offline since the save, advanced first
    * (§14.5, `advanceWorldSave`): the executions missed in the gap are discarded.
@@ -215,7 +215,7 @@ export interface WorldOptions {
    */
   inputComponents?: Readonly<Record<string, number>>;
   /**
-   * The Execution Calculations the game's effects name by `CalculatorClass` (§9.5, §15.5),
+   * The Execution Calculations the game's effects name by `calculatorClass` (§9.5, §15.5),
    * registered on the world's group (also on a given `group`).
    */
   calculations?: Readonly<Record<string, ExecutionCalculation>>;
@@ -226,7 +226,7 @@ export interface WorldOptions {
   seeds?: (instanceId: string) => string | undefined;
   /**
    * The identity of a GC the host keeps outside the world on its clock (a member of the world's group
-   * that is no instance), for `InstigatorGC` (§14.3.2, §14.6 rule 8), as `captureController`'s
+   * that is no instance), for `instigatorGC` (§14.3.2, §14.6 rule 8), as `captureController`'s
    * `actorId`. A save names such an instigator by it; a load resolves a name no instance of the save
    * has to the outside GC it names. Undefined: the GC has no identity, and a save of a record it
    * instigated on an instance throws `instigator-without-identity`.
@@ -242,31 +242,31 @@ function tagsEffect(name: string, tags: readonly string[]): EffectDefinition {
 }
 
 function regionShape(r: Entity, where: string): RegionShape {
-  const origin = r.Origin as Vec3;
-  switch (r.Shape) {
+  const origin = r.origin as Vec3;
+  switch (r.shape) {
     case 'Sphere':
-      return { shape: 'Sphere', origin, radius: r.Radius };
+      return { shape: 'Sphere', origin, radius: r.radius };
     case 'Box':
-      return { shape: 'Box', origin, halfExtents: r.HalfExtents, ...(r.Orientation && { orientation: r.Orientation }) };
+      return { shape: 'Box', origin, halfExtents: r.halfExtents, ...(r.orientation && { orientation: r.orientation }) };
     case 'Capsule':
-      return { shape: 'Capsule', origin, p0: r.P0, p1: r.P1, radius: r.Radius };
+      return { shape: 'Capsule', origin, p0: r.p0, p1: r.p1, radius: r.radius };
     default:
-      throw new Error(`${where}: unknown Shape ${JSON.stringify(r.Shape)}`);
+      throw new Error(`${where}: unknown shape ${JSON.stringify(r.shape)}`);
   }
 }
 
 /**
- * A placement's `Team` (§18.2 rule 6), replacing its configuration's (§17.2). Undefined when the
- * placement has none: the controller then takes the configuration's `Team`, if any.
+ * A placement's `team` (§18.2 rule 6), replacing its configuration's (§17.2). Undefined when the
+ * placement has none: the controller then takes the configuration's `team`, if any.
  */
 function placementTeam(placement: Entity): string | undefined {
-  return placement.Team;
+  return placement.team;
 }
 
 /** Load a scene (§18.3: regions, then placements in declaration order, then spawn points). */
 export function createWorld(game: Game, sceneName?: string, options: WorldOptions = {}): World {
   const scenes = game.byType.scene ?? {};
-  const name: string | undefined = options.scene ? options.scene.Name : sceneName ?? Object.keys(scenes)[0];
+  const name: string | undefined = options.scene ? options.scene.name : sceneName ?? Object.keys(scenes)[0];
   const scene = options.scene ?? (name === undefined ? undefined : scenes[name]);
   if (!scene || name === undefined) {
     throw new Error(sceneName ? `Unknown scene "${sceneName}"` : 'The game has no scene');
@@ -275,58 +275,60 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
   const refuse = (message: string): never => {
     throw new SceneRefusedError(name, message);
   };
+  const wrongScene = wrongKind(scene, 'scene', 'a scene');
+  if (wrongScene) refuse(`Scene "${name}": kind: ${wrongScene}`);
 
   // §18.2 rule 11: a scene with an authoring error is not loaded at all, so every placement and
   // region is checked before anything is created.
   const seen = new Set<string>();
   const indexes = new Map<number, string>();
-  (scene.Placements ?? []).forEach((p: Entity, index: number) => {
+  (scene.placements ?? []).forEach((p: Entity, index: number) => {
     const where = `Scene "${name}" placement ${index}`;
-    if (!configs[p.Controller]) refuse(`${where}: unknown controller "${p.Controller}"`);
-    if (p.Enabled === false) return;
-    const id: string = p.InstanceId ?? `${p.Controller}#${index}`;
-    if (seen.has(id)) refuse(`${where}: duplicate InstanceId "${id}"`);
+    if (!configs[p.controller]) refuse(`${where}: unknown controller "${p.controller}"`);
+    if (p.enabled === false) return;
+    const id: string = p.instanceId ?? `${p.controller}#${index}`;
+    if (seen.has(id)) refuse(`${where}: duplicate instanceId "${id}"`);
     seen.add(id);
-    const known = new Set(controllerFromConfig(game, p.Controller, { startupEffects: false }).attributeNames);
-    for (const attr of Object.keys(p.AttributeOverrides ?? {})) {
+    const known = new Set(controllerFromConfig(game, p.controller, { startupEffects: false }).attributeNames);
+    for (const attr of Object.keys(p.attributeOverrides ?? {})) {
       if (!known.has(attr)) {
-        refuse(`${where} ("${id}"): AttributeOverrides names attribute "${attr}", which controller "${p.Controller}" does not register`);
+        refuse(`${where} ("${id}"): attributeOverrides names attribute "${attr}", which controller "${p.controller}" does not register`);
       }
     }
-    // §18.2: a StartupEffects entry is `{EffectClass, Level?}`, `Level` an integer of at least 1 (§9.9);
-    // a string is the entry with only `EffectClass`, as in a configuration (§4.6).
-    const startup: unknown = p.StartupEffects ?? [];
-    if (!Array.isArray(startup)) refuse(`${where} ("${id}"): StartupEffects must be a list`);
+    // §18.2: a startupEffects entry is `{effectClass, Level?}`, `level` an integer of at least 1 (§9.9);
+    // a string is the entry with only `effectClass`, as in a configuration (§4.6).
+    const startup: unknown = p.startupEffects ?? [];
+    if (!Array.isArray(startup)) refuse(`${where} ("${id}"): startupEffects must be a list`);
     (startup as unknown[]).forEach((short, i) => {
-      const e = longEntry(short, 'EffectClass');
+      const e = longEntry(short, 'effectClass');
       const entry = e as Entity;
-      if (typeof e !== 'object' || e === null || Array.isArray(e) || typeof entry.EffectClass !== 'string')
-        refuse(`${where} ("${id}"): StartupEffects[${i}] is not an {EffectClass, Level} entry`);
-      const level: unknown = entry.Level ?? 1;
+      if (typeof e !== 'object' || e === null || Array.isArray(e) || typeof entry.effectClass !== 'string')
+        refuse(`${where} ("${id}"): startupEffects[${i}] is not an {effectClass, level} entry`);
+      const level: unknown = entry.level ?? 1;
       if (typeof level !== 'number' || !Number.isInteger(level) || level < 1)
-        refuse(`${where} ("${id}"): StartupEffects[${i}].Level must be an integer >= 1 (§9.9)`);
+        refuse(`${where} ("${id}"): startupEffects[${i}].level must be an integer >= 1 (§9.9)`);
     });
-    // §18.2 rule 7: two enabled placements naming one PlayerIndex are an authoring error.
-    if (p.PlayerIndex !== undefined) {
-      const other = indexes.get(p.PlayerIndex);
-      if (other !== undefined) refuse(`${where} ("${id}"): PlayerIndex ${p.PlayerIndex} is already given to "${other}" (§18.2)`);
-      indexes.set(p.PlayerIndex, id);
+    // §18.2 rule 7: two enabled placements naming one playerIndex are an authoring error.
+    if (p.playerIndex !== undefined) {
+      const other = indexes.get(p.playerIndex);
+      if (other !== undefined) refuse(`${where} ("${id}"): playerIndex ${p.playerIndex} is already given to "${other}" (§18.2)`);
+      indexes.set(p.playerIndex, id);
     }
   });
   const regionNames = new Set<string>();
-  for (const r of (scene.Regions ?? []) as Entity[]) {
+  for (const r of (scene.regions ?? []) as Entity[]) {
     // The regions of a scene have distinct Names: a save names a region by its Name (§17.4, §18.5).
-    if (regionNames.has(r.Name)) refuse(`Scene "${name}": duplicate region Name "${r.Name}" (§18.5)`);
-    regionNames.add(r.Name);
-    // A region's Filter has only RequireTags and ExcludeTags (§17.4).
-    const extra = Object.keys(r.Filter ?? {}).filter((k) => k !== 'RequireTags' && k !== 'ExcludeTags');
-    if (extra.length) refuse(`Scene "${name}" region "${r.Name}": a region Filter has only RequireTags and ExcludeTags, not ${extra.join(', ')} (§17.4)`);
-    if (!['Sphere', 'Box', 'Capsule'].includes(r.Shape)) refuse(`Scene "${name}" region "${r.Name}": unknown Shape ${JSON.stringify(r.Shape)}`);
+    if (regionNames.has(r.name)) refuse(`Scene "${name}": duplicate region name "${r.name}" (§18.5)`);
+    regionNames.add(r.name);
+    // A region's Filter has only requireTags and excludeTags (§17.4).
+    const extra = Object.keys(r.filter ?? {}).filter((k) => k !== 'requireTags' && k !== 'excludeTags');
+    if (extra.length) refuse(`Scene "${name}" region "${r.name}": a region filter has only requireTags and excludeTags, not ${extra.join(', ')} (§17.4)`);
+    if (!['Sphere', 'Box', 'Capsule'].includes(r.shape)) refuse(`Scene "${name}" region "${r.name}": unknown shape ${JSON.stringify(r.shape)}`);
     // A region applies its effects with no instigator, so it cannot make an area application: an
-    // AppliedEffects entry that names an effect with an `Area` is an authoring error (§17.4, §18.2).
-    for (const e of (r.AppliedEffects ?? []) as string[])
-      if ((game.byType.gameplay_effect ?? {})[e]?.Area !== undefined)
-        refuse(`Scene "${name}" region "${r.Name}": AppliedEffects names "${e}", an effect with an Area, which a region cannot apply (§17.3, §17.4)`);
+    // appliedEffects entry that names an effect with an `area` is an authoring error (§17.4, §18.2).
+    for (const e of (r.appliedEffects ?? []) as string[])
+      if ((game.byType.gameplay_effect ?? {})[e]?.area !== undefined)
+        refuse(`Scene "${name}" region "${r.name}": appliedEffects names "${e}", an effect with an area, which a region cannot apply (§17.3, §17.4)`);
   }
 
   // 1. Regions.
@@ -334,32 +336,32 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
   let regionSnapshots: readonly RegionSnapshot[] = [];
   // Regions and spawn points from the scene: at the load, and again when a world load brings back
   // an unloaded scene (§18.3, §14.6 rule 5).
-  const buildRegions = () => (regionSnapshots = freeze((scene.Regions ?? []).map((r: Entity) => {
+  const buildRegions = () => (regionSnapshots = freeze((scene.regions ?? []).map((r: Entity) => {
     regionList.push({
-      name: r.Name,
-      shape: regionShape(r, `Scene "${name}" region "${r.Name}"`),
-      requireTags: r.Filter?.RequireTags ?? [],
-      excludeTags: r.Filter?.ExcludeTags ?? [],
-      effects: r.AppliedEffects ?? [],
-      tagsEffect: r.GrantedTags?.length ? tagsEffect(regionTagsEffect(r.Name), r.GrantedTags) : null,
+      name: r.name,
+      shape: regionShape(r, `Scene "${name}" region "${r.name}"`),
+      requireTags: r.filter?.requireTags ?? [],
+      excludeTags: r.filter?.excludeTags ?? [],
+      effects: r.appliedEffects ?? [],
+      tagsEffect: r.grantedTags?.length ? tagsEffect(regionTagsEffect(r.name), r.grantedTags) : null,
       members: new Map(),
     });
     return {
-      name: r.Name,
-      shape: r.Shape,
-      origin: r.Origin,
-      ...(r.Radius !== undefined && { radius: r.Radius }),
-      ...(r.HalfExtents && { halfExtents: r.HalfExtents }),
-      ...(r.Orientation && { orientation: r.Orientation }),
-      ...(r.P0 && { p0: r.P0 }),
-      ...(r.P1 && { p1: r.P1 }),
-      effects: r.AppliedEffects ?? [],
-      tags: r.GrantedTags ?? [],
+      name: r.name,
+      shape: r.shape,
+      origin: r.origin,
+      ...(r.radius !== undefined && { radius: r.radius }),
+      ...(r.halfExtents && { halfExtents: r.halfExtents }),
+      ...(r.orientation && { orientation: r.orientation }),
+      ...(r.p0 && { p0: r.p0 }),
+      ...(r.p1 && { p1: r.p1 }),
+      effects: r.appliedEffects ?? [],
+      tags: r.grantedTags ?? [],
     };
   })));
   buildRegions();
 
-  /** The declared position of the region whose GrantedTags effect is `effect` (§4.3 step 3). */
+  /** The declared position of the region whose grantedTags effect is `effect` (§4.3 step 3). */
   const regionIndex = new Map(regionList.map((r, i) => [regionTagsEffect(r.name), i] as const));
   const regionRank = (effect: string) => regionIndex.get(effect);
 
@@ -374,40 +376,40 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
   const anchors = new AnchorStore();
   const instances: Instance[] = [];
   const byId = new Map<string, Instance>();
-  (scene.Placements ?? []).forEach((p: Entity, index: number) => {
+  (scene.placements ?? []).forEach((p: Entity, index: number) => {
     const where = `Scene "${name}" placement ${index}`;
-    if (p.Enabled === false) return;
-    const id: string = p.InstanceId ?? `${p.Controller}#${index}`;
+    if (p.enabled === false) return;
+    const id: string = p.instanceId ?? `${p.controller}#${index}`;
 
     // §18.2 rule 2: a placement's Position is its anchor from creation, its Rotation the anchor's
     // orientation. The store is the one source of an instance's anchor from then on.
-    if (p.Position) anchors.set(id, p.Position, p.Rotation ?? IDENTITY);
-    // Base initialisation, then AttributeOverrides as Base Values (checked above).
-    const overrides: Record<string, number> = p.AttributeOverrides ?? {};
-    const gc = controllerFromConfig(game, p.Controller, {
+    if (p.position) anchors.set(id, p.position, p.rotation ?? IDENTITY);
+    // Base initialisation, then attributeOverrides as Base Values (checked above).
+    const overrides: Record<string, number> = p.attributeOverrides ?? {};
+    const gc = controllerFromConfig(game, p.controller, {
       baseValues: overrides, group, team: placementTeam(p),
       ...(options.seeds?.(id) !== undefined && { seed: options.seeds(id)! }),
       anchor: () => anchors.get(id)?.position ?? null,
       orientation: () => anchors.get(id)?.rotation ?? null,
     });
-    // StartupTags: one generated Infinite effect, separate from the OwnedTags one.
-    if (p.StartupTags?.length) gc.applyEffect(tagsEffect(STARTUP_TAGS_EFFECT, p.StartupTags));
-    // StartupEffects, in listed order, each at its entry's Level (1 when absent, §18.2, §9.9).
-    // Spec gap: one with an `Area` queries now (§17.3 rule 1), so it finds only the placements created before it.
-    (p.StartupEffects ?? []).forEach((short: unknown, i: number) => {
-      const entry = longEntry(short, 'EffectClass') as Entity;
+    // startupTags: one generated Infinite effect, separate from the ownedTags one.
+    if (p.startupTags?.length) gc.applyEffect(tagsEffect(STARTUP_TAGS_EFFECT, p.startupTags));
+    // startupEffects, in listed order, each at its entry's Level (1 when absent, §18.2, §9.9).
+    // Spec gap: one with an `area` queries now (§17.3 rule 1), so it finds only the placements created before it.
+    (p.startupEffects ?? []).forEach((short: unknown, i: number) => {
+      const entry = longEntry(short, 'effectClass') as Entity;
       try {
-        gc.applyEffect(entry.EffectClass, { level: entry.Level ?? 1 });
+        gc.applyEffect(entry.effectClass, { level: entry.level ?? 1 });
       } catch (e) {
-        throw new Error(`${where} ("${id}") StartupEffects[${i}] (${entry.EffectClass}): ${e instanceof Error ? e.message : String(e)}`);
+        throw new Error(`${where} ("${id}") startupEffects[${i}] (${entry.effectClass}): ${e instanceof Error ? e.message : String(e)}`);
       }
     });
 
-    // §18.2 rule 7: the placement with `PlayerIndex` is the GC that local player controls.
-    const player: number | undefined = p.PlayerIndex;
+    // §18.2 rule 7: the placement with `playerIndex` is the GC that local player controls.
+    const player: number | undefined = p.playerIndex;
     const inst: Instance = {
       id,
-      controller: p.Controller,
+      controller: p.controller,
       gc,
       player,
       controlled: player !== undefined,
@@ -420,17 +422,17 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
   });
 
   // 3. Spawn points.
-  const sceneSpawnPoints = (): readonly SpawnPointSnapshot[] => freeze((scene.SpawnPoints ?? []).map((s: Entity) => ({
-    name: s.Name,
-    position: s.Position,
-    rotation: s.Rotation ?? IDENTITY,
-    tags: s.Tags ?? [],
+  const sceneSpawnPoints = (): readonly SpawnPointSnapshot[] => freeze((scene.spawnPoints ?? []).map((s: Entity) => ({
+    name: s.name,
+    position: s.position,
+    rotation: s.rotation ?? IDENTITY,
+    tags: s.tags ?? [],
   })));
   let spawnPoints = sceneSpawnPoints();
 
   const keys: MoveKeys = moveKeys(game);
   // Input to abilities (§11). Each local player's input goes to the instance it controls (§11.9):
-  // the placement with its `PlayerIndex`. A player with none receives no input; nor does an
+  // the placement with its `playerIndex`. A player with none receives no input; nor does an
   // instance no player controls. Player 0 always exists; another exists once it has a placement
   // or an input call.
   const router = new InputRouter(game, () => group.nextOrder(), options.inputComponents);
@@ -459,7 +461,7 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
   const plannedOwner = new Map<Instance, number>();
   for (const inst of instances) if (inst.player !== undefined) plannedOwner.set(inst, inst.player);
 
-  /** Attempts, in grant order and with no target, every grant whose InputID is the action's Name. */
+  /** Attempts, in grant order and with no target, every grant whose inputId is the action's Name. */
   function fire(inst: Instance, action: string): { bound: boolean; activated: boolean } {
     let bound = false, activated = false;
     for (const g of inst.gc.grantedAbilities()) {
@@ -568,7 +570,7 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
    * Handles one edge of the router for a player's instance: held changes go to setInputHeld
    * (WaitInputRelease); each trigger attempts the instance's grants for the action (`fire`). A
    * trigger from an input call that activates none of its grants is buffered when the set it came
-   * through has `InputBuffer` enabled; past that set's `MaxBufferSize`, the oldest entry of that set
+   * through has `inputBuffer` enabled; past that set's `maxBufferSize`, the oldest entry of that set
    * is dropped (one buffer per player, every set's entries).
    */
   function routeEdge(pl: LocalPlayer) {
@@ -691,9 +693,9 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
 
   /**
    * A controller's effects as the snapshot lists them. The generated ones have no rank (§9.7), so
-   * their place is fixed, the same in a world that loaded as in one that never saved: `OwnedTags`
-   * and `StartupTags` first, then every other in the order it became active, then each region's
-   * `GrantedTags` in declared order.
+   * their place is fixed, the same in a world that loaded as in one that never saved: `ownedTags`
+   * and `startupTags` first, then every other in the order it became active, then each region's
+   * `grantedTags` in declared order.
    */
   function listed(effects: readonly string[]): string[] {
     const place = (e: string) => (e === OWNED_TAGS_EFFECT ? 0 : e === STARTUP_TAGS_EFFECT ? 1 : regionRank(e) === undefined ? 2 : 3);
@@ -767,8 +769,8 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
   }
 
   const placements = new Map<string, Entity>();
-  (scene.Placements ?? []).forEach((p: Entity, index: number) => {
-    if (p.Enabled !== false) placements.set(p.InstanceId ?? `${p.Controller}#${index}`, p);
+  (scene.placements ?? []).forEach((p: Entity, index: number) => {
+    if (p.enabled !== false) placements.set(p.instanceId ?? `${p.controller}#${index}`, p);
   });
   let ids = freeze(instances.map((i) => i.id));
 
@@ -777,7 +779,7 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
     game, scene: name, group, anchors, instances, regions: regionList, actorId: options.actorId, attemptIds: new Map(),
     isPlacement: (id) => placements.has(id),
     create(id, controller, team) {
-      // An entry with `Controller` is created from it and its `Team`, also when the scene has a
+      // An entry with `controller` is created from it and its `team`, also when the scene has a
       // placement of its id: that placement is then not instantiated (§14.6 rule 2).
       const p = controller === undefined ? placements.get(id) : undefined;
       // Creating emits nothing a load would show: no trace line, no event in the group's log.
@@ -786,19 +788,19 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
       const cues = group.cueMark();
       group.observer = undefined;
       try {
-        const gc = controllerFromConfig(game, p ? p.Controller : controller!, {
+        const gc = controllerFromConfig(game, p ? p.controller : controller!, {
           group, startupEffects: false, team: p ? placementTeam(p) : team,
           ...(options.seeds?.(id) !== undefined && { seed: options.seeds(id)! }),
-          ...(p?.AttributeOverrides && { baseValues: p.AttributeOverrides }),
+          ...(p?.attributeOverrides && { baseValues: p.attributeOverrides }),
           // Its anchor is the one the load sets from the save, if any: the placement's Position is not read.
           anchor: () => anchors.get(id)?.position ?? null,
           orientation: () => anchors.get(id)?.rotation ?? null,
         });
-        // A placement's StartupTags effect is generated from its placement (§14.4 step 4).
-        if (p?.StartupTags?.length) gc.applyEffect(tagsEffect(STARTUP_TAGS_EFFECT, p.StartupTags));
+        // A placement's startupTags effect is generated from its placement (§14.4 step 4).
+        if (p?.startupTags?.length) gc.applyEffect(tagsEffect(STARTUP_TAGS_EFFECT, p.startupTags));
         const inst: Instance = {
-          id, controller: p ? p.Controller : controller!, gc,
-          player: p?.PlayerIndex, controlled: p?.PlayerIndex !== undefined, placement: !!p,
+          id, controller: p ? p.controller : controller!, gc,
+          player: p?.playerIndex, controlled: p?.playerIndex !== undefined, placement: !!p,
         };
         gc.onLeave = () => leaveWorld(inst);
         gc.regionRank = regionRank;
@@ -819,11 +821,11 @@ export function createWorld(game: Game, sceneName?: string, options: WorldOption
         idOf.set(inst.gc, inst.id);
       }
       // Control after a load comes from the scene alone (§14.6, §11.9): each placement the load leaves
-      // in the world is controlled by its PlayerIndex; any other instance by no player. What players
+      // in the world is controlled by its playerIndex; any other instance by no player. What players
       // controlled before, and a host's setPlayerInstance, play no part.
       for (const pl of players.values()) pl.inst = undefined;
       for (const inst of instances) {
-        inst.player = inst.placement ? placements.get(inst.id)?.PlayerIndex : undefined;
+        inst.player = inst.placement ? placements.get(inst.id)?.playerIndex : undefined;
         inst.controlled = inst.player !== undefined;
         if (inst.player !== undefined) playerOf(inst.player).inst = inst;
       }

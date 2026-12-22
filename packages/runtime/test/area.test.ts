@@ -1,4 +1,4 @@
-// An effect's `Area` (§17.3 "Area application"): one §17.2 query at application, then one ordinary
+// An effect's `area` (§17.3 "Area application"): one §17.2 query at application, then one ordinary
 // application to each target, in distance then creation order.
 import { describe, expect, test } from 'vitest';
 import { errorCode, SceneRefusedError } from '../src/errors.ts';
@@ -15,9 +15,9 @@ import { playCoreScenario, type Play } from '../src/scenario/driver.ts';
 import type { CoreScenario } from '../src/scenario/types.ts';
 
 const hit = (area: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({
-  Name: 'Blast', DurationPolicy: 'Instant', Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -10 }], Area: area, ...extra,
+  name: 'Blast', durationPolicy: 'Instant', modifiers: [{ attribute: 'Health', operation: 'Add', magnitude: -10 }], area: area, ...extra,
 });
-const roll: ExecutionCalculation = { execute: (_s, _t, c) => [{ Attribute: 'Health', Operation: 'Add', Magnitude: -c.rng.nextInt(1, 100) }] };
+const roll: ExecutionCalculation = { execute: (_s, _t, c) => [{ attribute: 'Health', operation: 'Add', magnitude: -c.rng.nextInt(1, 100) }] };
 
 interface Spec { pos?: Vec3 | (() => Vec3); team?: string; tags?: string[]; rot?: Quat; power?: number }
 function world(effects: unknown[], specs: Spec[], seed?: string) {
@@ -25,7 +25,7 @@ function world(effects: unknown[], specs: Spec[], seed?: string) {
   const gcs = specs.map((s, i) => new GameplayController({
     group, effects, ...(s.pos && { anchor: s.pos }), ...(s.team && { team: s.team }), ...(s.rot && { orientation: s.rot }),
     ...(s.tags && { ownedTags: s.tags }), ...(seed !== undefined && { seed: `${seed}${i}` }),
-    attributes: [{ Name: 'Health', BaseValue: 100 }, { Name: 'Power', BaseValue: s.power ?? 0 }],
+    attributes: [{ name: 'Health', baseValue: 100 }, { name: 'Power', baseValue: s.power ?? 0 }],
   }));
   return { group, gcs };
 }
@@ -33,27 +33,27 @@ const healths = (gcs: GameplayController[]) => gcs.map((g) => g.baseValue('Healt
 
 describe('normalization', () => {
   test('accepts an Area with its defaults', () => {
-    expect(normalizeEffect(hit({ Shape: 'Sphere', Radius: { Type: 'ScalableFloat', Value: 3 } })).area).toEqual({
+    expect(normalizeEffect(hit({ shape: 'Sphere', radius: { type: 'ScalableFloat', value: 3 } })).area).toEqual({
       shape: 'Sphere', radius: 3, requireTags: [], excludeTags: [], affiliation: 'ExcludeSelf', maxTargets: 0,
     });
-    const cone = normalizeEffect(hit({ Shape: 'Cone', Radius: { Type: 'AttributeBased', BackingAttribute: 'Power' }, HalfAngleDeg: 30, MaxTargets: 2, Affiliation: 'Hostile', RequireTags: ['A.B'] })).area!;
+    const cone = normalizeEffect(hit({ shape: 'Cone', radius: { type: 'AttributeBased', backingAttribute: 'Power' }, halfAngleDeg: 30, maxTargets: 2, affiliation: 'Hostile', requireTags: ['A.B'] })).area!;
     expect([cone.shape, cone.halfAngleDeg, cone.maxTargets, cone.affiliation, (cone.radius as { type: string }).type]).toEqual(['Cone', 30, 2, 'Hostile', 'AttributeBased']);
   });
 
   test.each([
     [{}],
-    [{ Shape: 'Box', Radius: 1 }],
-    [{ Shape: 'Sphere' }],
-    [{ Shape: 'Cone' }],
-    [{ Shape: 'Cone', Radius: 1 }],
-    [{ Shape: 'Cone', Radius: 1, HalfAngleDeg: 181 }],
-    [{ Shape: 'Sphere', Radius: { Type: 'ScalableFloat', Value: 0 } }],
-    [{ Shape: 'Sphere', Radius: -1 }],
-    [{ Shape: 'Sphere', Radius: 1, MaxTargets: -1 }],
-    [{ Shape: 'Sphere', Radius: 1, MaxTargets: 1.5 }],
-    [{ Shape: 'Sphere', Radius: 1, Affiliation: 'Friends' }],
-    [{ Shape: 'Sphere', Radius: 1, RequireTags: ['lower'] }],
-    [{ Shape: 'Sphere', Radius: 1, Filter: {} }],
+    [{ shape: 'Box', radius: 1 }],
+    [{ shape: 'Sphere' }],
+    [{ shape: 'Cone' }],
+    [{ shape: 'Cone', radius: 1 }],
+    [{ shape: 'Cone', radius: 1, halfAngleDeg: 181 }],
+    [{ shape: 'Sphere', radius: { type: 'ScalableFloat', value: 0 } }],
+    [{ shape: 'Sphere', radius: -1 }],
+    [{ shape: 'Sphere', radius: 1, maxTargets: -1 }],
+    [{ shape: 'Sphere', radius: 1, maxTargets: 1.5 }],
+    [{ shape: 'Sphere', radius: 1, affiliation: 'Friends' }],
+    [{ shape: 'Sphere', radius: 1, requireTags: ['lower'] }],
+    [{ shape: 'Sphere', radius: 1, filter: {} }],
   ])('refuses what the schema refuses: %j', (area) => {
     let code;
     try { normalizeEffect(hit(area)); } catch (e) { code = errorCode(e); }
@@ -64,7 +64,7 @@ describe('normalization', () => {
 describe('area application (§17.3)', () => {
   test('rule 1: one query at application; an anchor entering the shape later is not affected', () => {
     let bAt: Vec3 = [9, 0, 0];
-    const { group, gcs: [me, a, b] } = world([hit({ Shape: 'Sphere', Radius: 5 }, { DurationPolicy: 'HasDuration', Duration: 10 })],
+    const { group, gcs: [me, a, b] } = world([hit({ shape: 'Sphere', radius: 5 }, { durationPolicy: 'HasDuration', duration: 10 })],
       [{ pos: [0, 0, 0] }, { pos: [1, 0, 0] }, { pos: () => bAt }]);
     const r = me!.applyEffectInArea('Blast');
     expect(r.made).toBe(true);
@@ -76,8 +76,8 @@ describe('area application (§17.3)', () => {
   });
 
   test('rule 2: an AttributeBased radius is read once, from the instigator', () => {
-    const effects = [hit({ Shape: 'Sphere', Radius: { Type: 'AttributeBased', BackingAttribute: 'Power' } }),
-      { Name: 'Boost', DurationPolicy: 'Infinite', Modifiers: [{ Attribute: 'Power', Operation: 'Add', Magnitude: 2 }] }];
+    const effects = [hit({ shape: 'Sphere', radius: { type: 'AttributeBased', backingAttribute: 'Power' } }),
+      { name: 'Boost', durationPolicy: 'Infinite', modifiers: [{ attribute: 'Power', operation: 'Add', magnitude: 2 }] }];
     const { gcs: [me, a, b] } = world(effects, [{ pos: [0, 0, 0], power: 2 }, { pos: [1, 0, 0] }, { pos: [3, 0, 0] }]);
     expect(me!.applyEffectInArea('Blast').targets.map((t) => t.target)).toEqual([a]);
     me!.applyEffect('Boost');
@@ -88,7 +88,7 @@ describe('area application (§17.3)', () => {
   });
 
   test('rule 3: WorldOrigin, else the GC applied to; never the instigator; none fails', () => {
-    const { gcs: [me, near, far, ghost] } = world([hit({ Shape: 'Sphere', Radius: 1.5, Affiliation: 'Any' })],
+    const { gcs: [me, near, far, ghost] } = world([hit({ shape: 'Sphere', radius: 1.5, affiliation: 'Any' })],
       [{ pos: [0, 0, 0] }, { pos: [1, 0, 0] }, { pos: [10, 0, 0] }, {}]);
     // (a) WorldOrigin
     expect(near!.applyEffectInArea('Blast', { source: me!, worldOrigin: [10, 0, 1] }).targets.map((t) => t.target)).toEqual([far]);
@@ -113,21 +113,21 @@ describe('area application (§17.3)', () => {
     [undefined, ['ally', 'foe', 'loner']],
   ])('rule 4: affiliation %s relative to the instigator', (affiliation, want) => {
     const names = ['me', 'ally', 'foe', 'loner'];
-    const { gcs } = world([hit({ Shape: 'Sphere', Radius: 10, ...(affiliation && { Affiliation: affiliation }) })],
+    const { gcs } = world([hit({ shape: 'Sphere', radius: 10, ...(affiliation && { affiliation: affiliation }) })],
       [{ pos: [0, 0, 0], team: 'red' }, { pos: [1, 0, 0], team: 'red' }, { pos: [2, 0, 0], team: 'blue' }, { pos: [3, 0, 0] }]);
     const r = gcs[0]!.applyEffectInArea('Blast');
     expect(r.targets.map((t) => names[gcs.indexOf(t.target)])).toEqual(want);
   });
 
   test('rule 4: tags filter the candidates', () => {
-    const { gcs: [me, a, b, c] } = world([hit({ Shape: 'Sphere', Radius: 10, RequireTags: ['Creature'], ExcludeTags: ['State.Dead'] })],
+    const { gcs: [me, a, b, c] } = world([hit({ shape: 'Sphere', radius: 10, requireTags: ['Creature'], excludeTags: ['State.Dead'] })],
       [{ pos: [0, 0, 0] }, { pos: [1, 0, 0], tags: ['Creature.Undead'] }, { pos: [2, 0, 0], tags: ['Creature', 'State.Dead'] }, { pos: [3, 0, 0] }]);
     expect(me!.applyEffectInArea('Blast').targets.map((t) => t.target)).toEqual([a]);
     void b; void c;
   });
 
   test('rule 5: distance then creation order, and MaxTargets keeps the first', () => {
-    const { gcs } = world([hit({ Shape: 'Sphere', Radius: 10, MaxTargets: 3 })],
+    const { gcs } = world([hit({ shape: 'Sphere', radius: 10, maxTargets: 3 })],
       [{ pos: [0, 0, 0] }, { pos: [3, 0, 0] }, { pos: [0, 2, 0] }, { pos: [-2, 0, 0] }, { pos: [1, 0, 0] }]);
     const r = gcs[0]!.applyEffectInArea('Blast');
     expect(r.targets.map((t) => gcs.indexOf(t.target))).toEqual([4, 2, 3]);
@@ -135,7 +135,7 @@ describe('area application (§17.3)', () => {
   });
 
   test('a Cone faces the instigator\'s orientation (+Z forward)', () => {
-    const effects = [hit({ Shape: 'Cone', Radius: 5, HalfAngleDeg: 45 })];
+    const effects = [hit({ shape: 'Cone', radius: 5, halfAngleDeg: 45 })];
     const spots: Spec[] = [{ pos: [0, 0, 1] }, { pos: [0, 0, -1] }, { pos: [1, 0, 0] }, { pos: [0.2, 0, 2] }];
     const facing = world(effects, [{ pos: [0, 0, 0] }, ...spots]);
     expect(facing.gcs[0]!.applyEffectInArea('Blast').targets.map((t) => facing.gcs.indexOf(t.target))).toEqual([1, 4]);
@@ -146,14 +146,14 @@ describe('area application (§17.3)', () => {
   });
 
   test('a Cone whose instigator has no anchor is not made, whatever the origin (§17.1)', () => {
-    const { gcs: [ghost, a, b] } = world([hit({ Shape: 'Cone', Radius: 5, HalfAngleDeg: 45, Affiliation: 'Any' })], [{}, { pos: [0, 0, 0] }, { pos: [0, 0, 1] }]);
+    const { gcs: [ghost, a, b] } = world([hit({ shape: 'Cone', radius: 5, halfAngleDeg: 45, affiliation: 'Any' })], [{}, { pos: [0, 0, 0] }, { pos: [0, 0, 1] }]);
     expect(a!.applyEffectInArea('Blast', { source: ghost! })).toEqual({ made: false, targets: [] });
     expect(a!.applyEffectInArea('Blast', { source: ghost!, worldOrigin: [0, 0, 0] })).toEqual({ made: false, targets: [] });
     expect(healths([ghost!, a!, b!])).toEqual([100, 100, 100]);
   });
 
   test('made to a GC whose cleanup has begun: a query at its anchor, which is no target (§4.3, §17.3)', () => {
-    const { gcs: [me, dying, a, far] } = world([hit({ Shape: 'Sphere', Radius: 2, Affiliation: 'Any' })],
+    const { gcs: [me, dying, a, far] } = world([hit({ shape: 'Sphere', radius: 2, affiliation: 'Any' })],
       [{ pos: [0, 0, 5] }, { pos: [0, 0, 0] }, { pos: [1, 0, 0] }, { pos: [9, 0, 0] }]);
     const seen: { targets: (GameplayController | undefined)[]; one: string }[] = [];
     // A handler of the dying GC's cleanup, made by its attacker: the blast at its death.
@@ -162,12 +162,12 @@ describe('area application (§17.3)', () => {
       effect: (gc, e) => {
         if (gc !== dying || e.event !== 'removed' || seen.length) return;
         const r = dying!.applyEffectInArea('Blast', { source: me! });
-        const one = dying!.applyEffect({ ...normalizeEffect(hit({ Shape: 'Sphere', Radius: 2 })), area: undefined }, { source: me! });
+        const one = dying!.applyEffect({ ...normalizeEffect(hit({ shape: 'Sphere', radius: 2 })), area: undefined }, { source: me! });
         seen.push({ targets: r.targets.map((t) => t.target), one: one.outcome });
       },
       ability: () => {},
     };
-    dying!.applyEffect({ ...normalizeEffect({ Name: 'Mark', DurationPolicy: 'Infinite' }) });
+    dying!.applyEffect({ ...normalizeEffect({ name: 'Mark', durationPolicy: 'Infinite' }) });
     dying!.destroy();
     expect(seen).toEqual([{ targets: [a], one: 'rejected' }]);
     expect(healths([me!, dying!, a!, far!])).toEqual([100, 100, 90, 100]);
@@ -177,7 +177,7 @@ describe('area application (§17.3)', () => {
   });
 
   test('rule 6: each target obeys the execution policy and the §9.1 tests on its own', () => {
-    const effects = [hit({ Shape: 'Sphere', Radius: 10 }, { DurationPolicy: 'HasDuration', Duration: 5, ExecutionPolicy: 'RunInSequence', ApplicationBlockedTags: ['State.Warded'] })];
+    const effects = [hit({ shape: 'Sphere', radius: 10 }, { durationPolicy: 'HasDuration', duration: 5, executionPolicy: 'RunInSequence', applicationBlockedTags: ['State.Warded'] })];
     const { gcs: [me, a, b] } = world(effects, [{ pos: [0, 0, 0] }, { pos: [1, 0, 0] }, { pos: [2, 0, 0], tags: ['State.Warded'] }]);
     const first = me!.applyEffectInArea('Blast');
     expect(first.targets.map((t) => t.result!.outcome)).toEqual(['applied', 'rejected']);
@@ -188,14 +188,14 @@ describe('area application (§17.3)', () => {
   });
 
   test('an empty target set is applied, takes no handle and logs nothing', () => {
-    const { group, gcs: [me] } = world([hit({ Shape: 'Sphere', Radius: 1 })], [{ pos: [0, 0, 0] }, { pos: [5, 0, 0] }]);
+    const { group, gcs: [me] } = world([hit({ shape: 'Sphere', radius: 1 })], [{ pos: [0, 0, 0] }, { pos: [5, 0, 0] }]);
     const mark = group.events.length;
     expect(me!.applyEffectInArea('Blast')).toEqual({ made: true, targets: [] });
     expect(group.events.length).toBe(mark);
   });
 
   test('each target draws its own effect seed, in order: two runs are identical', () => {
-    const effects = [hit({ Shape: 'Sphere', Radius: 10 }, { Modifiers: [], Executions: [{ CalculatorClass: 'Roll' }] })];
+    const effects = [hit({ shape: 'Sphere', radius: 10 }, { modifiers: [], executions: [{ calculatorClass: 'Roll' }] })];
     const run = () => {
       const { group, gcs } = world(effects, [{ pos: [0, 0, 0] }, { pos: [2, 0, 0] }, { pos: [1, 0, 0] }], '9');
       const r = gcs[0]!.applyEffectInArea('Blast');
@@ -214,14 +214,14 @@ describe('area application (§17.3)', () => {
   });
 
   test('an ability task applies through the area, and a Cost or Cooldown with an Area is not granted', () => {
-    const effects = [hit({ Shape: 'Sphere', Radius: 1.5 }), { Name: 'Price', DurationPolicy: 'Instant', Area: { Shape: 'Sphere', Radius: 1 } }];
+    const effects = [hit({ shape: 'Sphere', radius: 1.5 }), { name: 'Price', durationPolicy: 'Instant', area: { shape: 'Sphere', radius: 1 } }];
     const abilities = [
-      { Name: 'Nova', Tasks: [{ Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Blast' } }] },
-      { Name: 'Smite', Tasks: [{ Type: 'ApplyEffectToTarget', Params: { EffectClass: 'Blast' } }] },
-      { Name: 'Bad', Cost: 'Price', Tasks: [] },
+      { name: 'Nova', tasks: [{ type: 'ApplyEffectToOwner', params: { effectClass: 'Blast' } }] },
+      { name: 'Smite', tasks: [{ type: 'ApplyEffectToTarget', params: { effectClass: 'Blast' } }] },
+      { name: 'Bad', cost: 'Price', tasks: [] },
     ];
     const group = new ControllerGroup();
-    const mk = (pos: Vec3) => new GameplayController({ group, effects, abilities, anchor: pos, attributes: [{ Name: 'Health', BaseValue: 100 }] });
+    const mk = (pos: Vec3) => new GameplayController({ group, effects, abilities, anchor: pos, attributes: [{ name: 'Health', baseValue: 100 }] });
     const [me, a, b] = [mk([0, 0, 0]), mk([1, 0, 0]), mk([5, 0, 0])];
     expect(me.tryActivateAbility(me.grantAbility('Nova')).activated).toBe(true);
     expect(healths([me, a, b])).toEqual([100, 90, 100]);
@@ -232,11 +232,11 @@ describe('area application (§17.3)', () => {
     expect(me.grantAbility('Bad')).toBeNull();
     const refused = me.refusedGrants().find((r) => r.ability === 'Bad')!;
     expect(refused.code).toBe('data-refused');
-    expect(refused.reason).toMatch(/must not declare an Area/);
+    expect(refused.reason).toMatch(/must not declare an area/);
   });
 
   test('under prediction an application to another controller is an overlay and draws its seed', () => {
-    const effects = [hit({ Shape: 'Sphere', Radius: 10, Affiliation: 'Any' }, { Modifiers: [], Executions: [{ CalculatorClass: 'Roll' }] })];
+    const effects = [hit({ shape: 'Sphere', radius: 10, affiliation: 'Any' }, { modifiers: [], executions: [{ calculatorClass: 'Roll' }] })];
     const { gcs: [me, a] } = world(effects, [{ pos: [0, 0, 0] }, { pos: [1, 0, 0] }], '3');
     const shown: GameplayController[] = [];
     me!.speculation = { overlay: (_n, t) => { shown.push(t); } };
@@ -249,7 +249,7 @@ describe('area application (§17.3)', () => {
   });
 
   test('a save and restore keeps the instances an area application made, without a new query', () => {
-    const effects = [hit({ Shape: 'Sphere', Radius: 10 }, { DurationPolicy: 'HasDuration', Duration: 4 })];
+    const effects = [hit({ shape: 'Sphere', radius: 10 }, { durationPolicy: 'HasDuration', duration: 4 })];
     const { group, gcs: [me, a] } = world(effects, [{ pos: [0, 0, 0] }, { pos: [1, 0, 0] }]);
     me!.applyEffectInArea('Blast');
     group.advance(1);
@@ -268,9 +268,9 @@ describe('area application (§17.3)', () => {
   test('under prediction a non-predictable calculation on another target reaches the late-find hook once its seed is drawn, before anything is shown (§9.5 rule 4)', () => {
     const secret: ExecutionCalculation = { predictable: false, execute: () => [] };
     const group = new ControllerGroup({ calculations: { Secret: secret } });
-    const effects = [hit({ Shape: 'Sphere', Radius: 10 }, { Modifiers: [], Executions: [{ CalculatorClass: 'Secret' }] })];
-    const me = new GameplayController({ group, effects, anchor: [0, 0, 0], attributes: [{ Name: 'Health', BaseValue: 100 }] });
-    const other = new GameplayController({ group, effects, anchor: [1, 0, 0], attributes: [{ Name: 'Health', BaseValue: 100 }] });
+    const effects = [hit({ shape: 'Sphere', radius: 10 }, { modifiers: [], executions: [{ calculatorClass: 'Secret' }] })];
+    const me = new GameplayController({ group, effects, anchor: [0, 0, 0], attributes: [{ name: 'Health', baseValue: 100 }] });
+    const other = new GameplayController({ group, effects, anchor: [1, 0, 0], attributes: [{ name: 'Health', baseValue: 100 }] });
     const shown: GameplayController[] = [];
     const found: (number | undefined)[] = [];
     me.speculation = { overlay: (_n, t) => { shown.push(t); }, nonPredictable: (_d, attempt) => { found.push(attempt); throw new Error('unwound'); } };
@@ -283,7 +283,7 @@ describe('area application (§17.3)', () => {
     one.derive();
     expect(stream.save()).toEqual(one.save());
     // The single-target path of a task (applyToOther) reaches it too; with no hook it is refused.
-    const single = normalizeEffect({ Name: 'Peek', DurationPolicy: 'Instant', Executions: [{ CalculatorClass: 'Secret' }] });
+    const single = normalizeEffect({ name: 'Peek', durationPolicy: 'Instant', executions: [{ calculatorClass: 'Secret' }] });
     expect(() => me.applyToOther(other, single, 1, 8, undefined, stream)).toThrow('unwound');
     expect(found).toEqual([7, 8]);
     me.speculation = { overlay: (_n, t) => { shown.push(t); } };
@@ -296,14 +296,14 @@ describe('area application (§17.3)', () => {
   });
 
   test('a host application with no instigator fails (a region cannot make one: its scene is refused)', () => {
-    const { gcs: [me] } = world([hit({ Shape: 'Sphere', Radius: 10 })], [{ pos: [0, 0, 0] }, { pos: [1, 0, 0] }]);
+    const { gcs: [me] } = world([hit({ shape: 'Sphere', radius: 10 })], [{ pos: [0, 0, 0] }, { pos: [1, 0, 0] }]);
     expect(me!.applyEffectInArea('Blast', { source: null })).toEqual({ made: false, targets: [] });
   });
 });
 
 describe('applyEffectInArea and the area outcome (§4, §17.3)', () => {
   test('made: the targets in order, each with the handle its application returned', () => {
-    const { gcs: [me, a, b] } = world([hit({ Shape: 'Sphere', Radius: 10 }, { DurationPolicy: 'HasDuration', Duration: 5 })],
+    const { gcs: [me, a, b] } = world([hit({ shape: 'Sphere', radius: 10 }, { durationPolicy: 'HasDuration', duration: 5 })],
       [{ pos: [0, 0, 0] }, { pos: [2, 0, 0] }, { pos: [1, 0, 0] }]);
     const r = me!.applyEffectInArea('Blast');
     expect(r.made).toBe(true);
@@ -313,7 +313,7 @@ describe('applyEffectInArea and the area outcome (§4, §17.3)', () => {
   });
 
   test('made with every target rejected: made, each handle null', () => {
-    const { gcs: [me] } = world([hit({ Shape: 'Sphere', Radius: 10 }, { ApplicationBlockedTags: ['State.Warded'] })],
+    const { gcs: [me] } = world([hit({ shape: 'Sphere', radius: 10 }, { applicationBlockedTags: ['State.Warded'] })],
       [{ pos: [0, 0, 0] }, { pos: [1, 0, 0], tags: ['State.Warded'] }, { pos: [2, 0, 0], tags: ['State.Warded'] }]);
     const r = me!.applyEffectInArea('Blast');
     expect(r.made).toBe(true);
@@ -321,11 +321,11 @@ describe('applyEffectInArea and the area outcome (§4, §17.3)', () => {
   });
 
   test('not made: no targets, nothing changed, for each reason', () => {
-    const effects = [hit({ Shape: 'Sphere', Radius: 10, Affiliation: 'Any' }), hit({ Shape: 'Cone', Radius: 10, HalfAngleDeg: 30 }, { Name: 'Fan' })];
+    const effects = [hit({ shape: 'Sphere', radius: 10, affiliation: 'Any' }), hit({ shape: 'Cone', radius: 10, halfAngleDeg: 30 }, { name: 'Fan' })];
     const { group, gcs: [me, a, ghost] } = world(effects, [{ pos: [0, 0, 0] }, { pos: [1, 0, 0] }, {}]);
-    const other = new GameplayController({ group: new ControllerGroup(), effects, anchor: [0, 0, 0], attributes: [{ Name: 'Health', BaseValue: 100 }] });
+    const other = new GameplayController({ group: new ControllerGroup(), effects, anchor: [0, 0, 0], attributes: [{ name: 'Health', baseValue: 100 }] });
     other.group.advance(1);
-    const gone = new GameplayController({ group, effects, anchor: [0, 0, 0], attributes: [{ Name: 'Health', BaseValue: 100 }] });
+    const gone = new GameplayController({ group, effects, anchor: [0, 0, 0], attributes: [{ name: 'Health', baseValue: 100 }] });
     gone.destroy();
     const notMade = { made: false, targets: [] };
     expect(ghost!.applyEffectInArea('Blast', { source: me! })).toEqual(notMade); // no origin
@@ -336,12 +336,12 @@ describe('applyEffectInArea and the area outcome (§4, §17.3)', () => {
     expect(gone.applyEffectInArea('Blast', { source: me! })).toEqual(notMade); // the GC applied to left its world
     expect(healths([me!, a!])).toEqual([100, 100]);
     // A radius that evaluates to zero.
-    const zero = world([hit({ Shape: 'Sphere', Radius: { Type: 'AttributeBased', BackingAttribute: 'Power' } })], [{ pos: [0, 0, 0] }, { pos: [0, 0, 0] }]);
+    const zero = world([hit({ shape: 'Sphere', radius: { type: 'AttributeBased', backingAttribute: 'Power' } })], [{ pos: [0, 0, 0] }, { pos: [0, 0, 0] }]);
     expect(zero.gcs[0]!.applyEffectInArea('Blast')).toEqual(notMade);
   });
 
   test('an effect with no Area: one ordinary application to the GC it is called on', () => {
-    const effects = [{ Name: 'Burn', DurationPolicy: 'Infinite', Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -1 }], ApplicationBlockedTags: ['State.Warded'] }];
+    const effects = [{ name: 'Burn', durationPolicy: 'Infinite', modifiers: [{ attribute: 'Health', operation: 'Add', magnitude: -1 }], applicationBlockedTags: ['State.Warded'] }];
     const { gcs: [me, a, warded] } = world(effects, [{}, {}, { tags: ['State.Warded'] }]);
     const applied = a!.applyEffectInArea('Burn', { source: me! });
     expect(applied.made).toBe(true);
@@ -355,7 +355,7 @@ describe('applyEffectInArea and the area outcome (§4, §17.3)', () => {
   });
 
   test('applyEffect on an area effect: outcome area, no handle, each target changed once', () => {
-    const { group, gcs: [me, a, b] } = world([hit({ Shape: 'Sphere', Radius: 1.5 })], [{ pos: [0, 0, 0] }, { pos: [1, 0, 0] }, { pos: [9, 0, 0] }]);
+    const { group, gcs: [me, a, b] } = world([hit({ shape: 'Sphere', radius: 1.5 })], [{ pos: [0, 0, 0] }, { pos: [1, 0, 0] }, { pos: [9, 0, 0] }]);
     const mark = group.events.length;
     expect(me!.applyEffect('Blast')).toEqual({ outcome: 'area', handle: null });
     expect(healths([me!, a!, b!])).toEqual([100, 90, 100]);
@@ -367,7 +367,7 @@ describe('applyEffectInArea and the area outcome (§4, §17.3)', () => {
   test('rule 6: each target application has the area origin as its WorldOrigin, also from an anchor', () => {
     // Nothing in the runtime reads a target application's WorldOrigin yet: it is seen in the options
     // each target's application receives.
-    const { gcs: [me, at, a] } = world([hit({ Shape: 'Sphere', Radius: 2 })], [{ pos: [0, 0, 0] }, { pos: [5, 0, 0] }, { pos: [6, 0, 0] }]);
+    const { gcs: [me, at, a] } = world([hit({ shape: 'Sphere', radius: 2 })], [{ pos: [0, 0, 0] }, { pos: [5, 0, 0] }, { pos: [6, 0, 0] }]);
     const seen: unknown[] = [];
     const inner = a as unknown as { applyOne: (d: unknown, o: { worldOrigin?: unknown }) => unknown };
     const orig = inner.applyOne.bind(a);
@@ -383,44 +383,44 @@ describe('a region cannot make an area application (§17.4, §18.2)', () => {
   test('a region whose AppliedEffects names an effect with an Area: the scene is not loaded', () => {
     const game = loadGame(arenaFiles()).game;
     const scene = structuredClone(game.byType.scene!.Arena!);
-    const withArea = { ...game, byType: { ...game.byType, gameplay_effect: { ...game.byType.gameplay_effect, Blast: hit({ Shape: 'Sphere', Radius: 1 }) } } };
-    scene.Regions[0].AppliedEffects = ['Blast'];
+    const withArea = { ...game, byType: { ...game.byType, gameplay_effect: { ...game.byType.gameplay_effect, Blast: hit({ shape: 'Sphere', radius: 1 }) } } };
+    scene.regions[0].appliedEffects = ['Blast'];
     expect(() => createWorld(withArea, undefined, { scene })).toThrow(SceneRefusedError);
     // The same region without it loads.
-    scene.Regions[0].AppliedEffects = [];
+    scene.regions[0].appliedEffects = [];
     expect(createWorld(withArea, undefined, { scene }).instanceIds.length).toBeGreaterThan(0);
   });
 });
 
-// The core format (README, "Several controllers"): an apply entry of an effect with an `Area` uses
+// The core format (README, "Several controllers"): an apply entry of an effect with an `area` uses
 // the anchor of its `target` as the origin. Only a pack effect can carry one: the inline effect
-// shape has no `Area`, and nothing in the format writes a WorldOrigin or an orientation.
+// shape has no `area`, and nothing in the format writes a WorldOrigin or an orientation.
 describe('scenario driver', () => {
-  const v = 'https://ugas.jbltx.com/v1.0.0-draft.31/schemas';
+  const v = 'https://ugas.jbltx.com/v1.0.0-draft.32/schemas';
   const text = `$schema: ${v}/attribute_set.json
-Name: Vitals
-Attributes:
-  - Name: Health
-    DefaultBaseValue: 100.0
+name: Vitals
+attributes:
+  - name: Health
+    defaultBaseValue: 100.0
 ---
 $schema: ${v}/gameplay_controller.json
-Name: Unit
-OwnerActor:
-  ActorType: Enemy
-AttributeSets:
-  - Name: Vitals
+name: Unit
+ownerActor:
+  actorType: Enemy
+attributeSets:
+  - name: Vitals
 ---
 $schema: ${v}/gameplay_effect.json
-Name: Shockwave
-DurationPolicy: Instant
-Modifiers:
-  - Attribute: Health
-    Operation: Add
-    Magnitude: { Type: ScalableFloat, Value: -10 }
-Area:
-  Shape: Sphere
-  Radius: { Type: ScalableFloat, Value: 3 }
-  Affiliation: Hostile
+name: Shockwave
+durationPolicy: Instant
+modifiers:
+  - attribute: Health
+    operation: Add
+    magnitude: { type: ScalableFloat, value: -10 }
+area:
+  shape: Sphere
+  radius: { type: ScalableFloat, value: 3 }
+  affiliation: Hostile
 `;
   const { game, issues } = loadGame([{ path: 'area.yaml', text }]);
   test('an apply entry of an Area effect hits every hostile in range of the target', () => {

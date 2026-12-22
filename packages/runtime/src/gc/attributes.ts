@@ -7,9 +7,10 @@ import { evaluateAttributeBased, type AttributeBasedMagnitude, type EffectModifi
 export type Bound = number | string;
 
 export interface AttributeDefinition {
-  Name: string;
-  BaseValue: number;
-  Clamping?: { Min?: Bound; Max?: Bound };
+  name: string;
+  baseValue: number;
+  min?: Bound;
+  max?: Bound;
 }
 
 export type Operation = 'Add' | 'Multiply' | 'AddPost' | 'Override';
@@ -35,9 +36,9 @@ export interface PipelineModifier extends ResolvedModifier {
 export interface BoundModifier extends Omit<EffectModifier, 'magnitude'> {
   magnitude: number | AttributeBasedMagnitude;
   from?: Attributes;
-  /** A captured `Snapshot` magnitude: the backing attribute's value it was captured from. */
+  /** A captured `snapshot` magnitude: the backing attribute's value it was captured from. */
   captured?: number;
-  /** A late `Source` read whose instigator is gone: its Attribute's kept value, now its value (§9.4.2, §14.3.2 `SourceLastValues`). */
+  /** A late `source` read whose instigator is gone: its Attribute's kept value, now its value (§9.4.2, §14.3.2 `sourceLastValues`). */
   last?: number;
 }
 
@@ -93,9 +94,9 @@ export class Attributes {
 
   constructor(definitions: readonly AttributeDefinition[]) {
     for (const d of definitions) {
-      if (this.state.has(d.Name)) throw new UgasError('data-refused', `attribute ${JSON.stringify(d.Name)} is declared twice`);
-      if (!Number.isFinite(d.BaseValue)) throw new UgasError('data-refused', `attribute ${JSON.stringify(d.Name)}: BaseValue must be a finite number`);
-      this.state.set(d.Name, { base: d.BaseValue, min: d.Clamping?.Min, max: d.Clamping?.Max, modifiers: [], held: [] });
+      if (this.state.has(d.name)) throw new UgasError('data-refused', `attribute ${JSON.stringify(d.name)} is declared twice`);
+      if (!Number.isFinite(d.baseValue)) throw new UgasError('data-refused', `attribute ${JSON.stringify(d.name)}: baseValue must be a finite number`);
+      this.state.set(d.name, { base: d.baseValue, min: d.min, max: d.max, modifiers: [], held: [] });
     }
     this.names = [...this.state.keys()];
     for (const [name, s] of this.state)
@@ -139,7 +140,7 @@ export class Attributes {
     }
   }
 
-  /** Resolved `Min`, or undefined when the attribute has none. */
+  /** Resolved `min`, or undefined when the attribute has none. */
   min(name: string): number | undefined {
     return this.bound(this.get(name).min);
   }

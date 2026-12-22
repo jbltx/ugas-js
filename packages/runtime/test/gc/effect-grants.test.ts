@@ -4,42 +4,42 @@ import { describe, expect, test } from 'vitest';
 import { ControllerGroup, GameplayController, type EffectEvent } from '../../src/gc/controller.ts';
 import { normalizeEffect } from '../../src/gc/effects.ts';
 
-const mod = (attribute: string, operation: string, magnitude: unknown) => ({ Attribute: attribute, Operation: operation, Magnitude: magnitude });
-const grant = (ability: string, extra: Record<string, unknown> = {}) => ({ AbilityClass: ability, ...extra });
+const mod = (attribute: string, operation: string, magnitude: unknown) => ({ attribute: attribute, operation: operation, magnitude: magnitude });
+const grant = (ability: string, extra: Record<string, unknown> = {}) => ({ abilityClass: ability, ...extra });
 const effects = [
-  { Name: 'Sword', DurationPolicy: 'Infinite', GrantedTags: ['State.Armed'], GrantedAbilities: [grant('Slash', { InputID: 'Attack' })] },
-  { Name: 'Kit', DurationPolicy: 'Infinite', GrantedAbilities: [grant('Bandage'), grant('Splint', { Level: 3 })] },
-  { Name: 'Rage', DurationPolicy: 'HasDuration', Duration: 5, GrantedTags: ['State.Raging'], GrantedAbilities: [grant('Roar')] },
-  { Name: 'Aura', DurationPolicy: 'HasDuration', Duration: 5, ExecutionPolicy: 'RunInMerge', GrantedAbilities: [grant('Roar')] },
-  { Name: 'Stance', DurationPolicy: 'HasDuration', Duration: 2, ExecutionPolicy: 'RunInSequence', GrantedAbilities: [grant('Roar')] },
-  { Name: 'Gated', DurationPolicy: 'Infinite', ApplicationRequiredTags: ['State.Ready'], GrantedAbilities: [grant('Roar')] },
-  { Name: 'Capped', DurationPolicy: 'Infinite', MaxInstances: 1, GrantedAbilities: [grant('Roar')] },
-  { Name: 'Odd', DurationPolicy: 'Infinite', GrantedAbilities: [grant('Nope'), grant('Roar'), grant('Ext')] },
-  { Name: 'Two', DurationPolicy: 'Infinite', GrantedAbilities: [grant('Hold'), grant('Hold2')] },
-  { Name: 'Held', DurationPolicy: 'Infinite', GrantedAbilities: [grant('SelfRemove')] },
-  { Name: 'Marker', DurationPolicy: 'Infinite', GrantedTags: ['State.Marked'] },
-  { Name: 'Marker2', DurationPolicy: 'Infinite', GrantedTags: ['State.Marked2'] },
-  { Name: 'Hit', DurationPolicy: 'Instant', Modifiers: [mod('Health', 'Add', -5)] },
-  { Name: 'Ready', DurationPolicy: 'Infinite', GrantedTags: ['State.Ready'] },
+  { name: 'Sword', durationPolicy: 'Infinite', grantedTags: ['State.Armed'], grantedAbilities: [grant('Slash', { inputId: 'Attack' })] },
+  { name: 'Kit', durationPolicy: 'Infinite', grantedAbilities: [grant('Bandage'), grant('Splint', { level: 3 })] },
+  { name: 'Rage', durationPolicy: 'HasDuration', duration: 5, grantedTags: ['State.Raging'], grantedAbilities: [grant('Roar')] },
+  { name: 'Aura', durationPolicy: 'HasDuration', duration: 5, executionPolicy: 'RunInMerge', grantedAbilities: [grant('Roar')] },
+  { name: 'Stance', durationPolicy: 'HasDuration', duration: 2, executionPolicy: 'RunInSequence', grantedAbilities: [grant('Roar')] },
+  { name: 'Gated', durationPolicy: 'Infinite', applicationRequiredTags: ['State.Ready'], grantedAbilities: [grant('Roar')] },
+  { name: 'Capped', durationPolicy: 'Infinite', maxInstances: 1, grantedAbilities: [grant('Roar')] },
+  { name: 'Odd', durationPolicy: 'Infinite', grantedAbilities: [grant('Nope'), grant('Roar'), grant('Ext')] },
+  { name: 'Two', durationPolicy: 'Infinite', grantedAbilities: [grant('Hold'), grant('Hold2')] },
+  { name: 'Held', durationPolicy: 'Infinite', grantedAbilities: [grant('SelfRemove')] },
+  { name: 'Marker', durationPolicy: 'Infinite', grantedTags: ['State.Marked'] },
+  { name: 'Marker2', durationPolicy: 'Infinite', grantedTags: ['State.Marked2'] },
+  { name: 'Hit', durationPolicy: 'Instant', modifiers: [mod('Health', 'Add', -5)] },
+  { name: 'Ready', durationPolicy: 'Infinite', grantedTags: ['State.Ready'] },
 ];
-const wait = { Type: 'WaitGameplayEvent', Params: { EventTag: 'Event.Never' } };
+const wait = { type: 'WaitGameplayEvent', params: { eventTag: 'Event.Never' } };
 const abilities = [
-  { Name: 'Slash', Tasks: [{ Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Hit' } }] },
-  { Name: 'Bandage' }, { Name: 'Splint', Tasks: [{ Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Hit' } }] },
-  { Name: 'Roar', Tasks: [wait] },
-  { Name: 'Hold', Tasks: [wait, { Type: 'RemoveEffectFromOwner', Params: { EffectClass: 'Marker' } }] },
-  { Name: 'Hold2', Tasks: [wait, { Type: 'RemoveEffectFromOwner', Params: { EffectClass: 'Marker2' } }] },
+  { name: 'Slash', tasks: [{ type: 'ApplyEffectToOwner', params: { effectClass: 'Hit' } }] },
+  { name: 'Bandage' }, { name: 'Splint', tasks: [{ type: 'ApplyEffectToOwner', params: { effectClass: 'Hit' } }] },
+  { name: 'Roar', tasks: [wait] },
+  { name: 'Hold', tasks: [wait, { type: 'RemoveEffectFromOwner', params: { effectClass: 'Marker' } }] },
+  { name: 'Hold2', tasks: [wait, { type: 'RemoveEffectFromOwner', params: { effectClass: 'Marker2' } }] },
   {
-    Name: 'SelfRemove', Tasks: [
-      { Type: 'RemoveEffectFromOwner', Params: { EffectClass: 'Held' } },
-      { Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Hit' } },
-      { Type: 'RemoveEffectFromOwner', Params: { EffectClass: 'Marker' } },
+    name: 'SelfRemove', tasks: [
+      { type: 'RemoveEffectFromOwner', params: { effectClass: 'Held' } },
+      { type: 'ApplyEffectToOwner', params: { effectClass: 'Hit' } },
+      { type: 'RemoveEffectFromOwner', params: { effectClass: 'Marker' } },
     ],
   },
-  { Name: 'Ext', Tasks: [{ Type: 'Teleport' }] },
+  { name: 'Ext', tasks: [{ type: 'Teleport' }] },
 ];
 const make = (group = new ControllerGroup()) => new GameplayController({
-  group, attributes: [{ Name: 'Health', BaseValue: 50 }], effects, abilities,
+  group, attributes: [{ name: 'Health', baseValue: 50 }], effects, abilities,
 });
 const list = (gc: GameplayController) => gc.grantedAbilities().map((g) => `${g.ability}@${g.handle}${g.sourceEffect ? `<${g.sourceEffect.effect}#${g.sourceEffect.handle}` : ''}${g.active ? '*' : ''}`);
 const handleOf = (gc: GameplayController, ability: string, nth = 0) => gc.grantedAbilities().filter((g) => g.ability === ability)[nth]!.handle;
@@ -50,18 +50,18 @@ describe('normalization (§9.8)', () => {
     expect(normalizeEffect(effects[1]).grantedAbilities).toEqual([{ ability: 'Bandage', level: 1 }, { ability: 'Splint', level: 3 }]);
   });
   test.each([
-    [{ DurationPolicy: 'Instant', GrantedAbilities: [] }, /"E": GrantedAbilities: an Instant effect/],
-    [{ DurationPolicy: 'Instant', GrantedAbilities: [grant('A')] }, /an Instant effect/],
-    [{ DurationPolicy: 'Infinite', GrantedAbilities: [grant('A', { Level: 0 })] }, /GrantedAbilities\[0\]\.Level/],
-    [{ DurationPolicy: 'Infinite', GrantedAbilities: [grant('A', { Level: 1.5 })] }, /GrantedAbilities\[0\]\.Level/],
-    [{ DurationPolicy: 'Infinite', GrantedAbilities: [grant('A', { InputID: 3 })] }, /GrantedAbilities\[0\]\.InputID/],
-    [{ DurationPolicy: 'Infinite', GrantedAbilities: [grant('A', { RemoveOnEffectRemoval: true })] }, /RemoveOnEffectRemoval: unknown field/],
-    [{ DurationPolicy: 'Infinite', GrantedAbilities: [{}] }, /AbilityClass/],
+    [{ durationPolicy: 'Instant', grantedAbilities: [] }, /"E": grantedAbilities: an Instant effect/],
+    [{ durationPolicy: 'Instant', grantedAbilities: [grant('A')] }, /an Instant effect/],
+    [{ durationPolicy: 'Infinite', grantedAbilities: [grant('A', { level: 0 })] }, /grantedAbilities\[0\]\.level/],
+    [{ durationPolicy: 'Infinite', grantedAbilities: [grant('A', { level: 1.5 })] }, /grantedAbilities\[0\]\.level/],
+    [{ durationPolicy: 'Infinite', grantedAbilities: [grant('A', { inputId: 3 })] }, /grantedAbilities\[0\]\.inputId/],
+    [{ durationPolicy: 'Infinite', grantedAbilities: [grant('A', { RemoveOnEffectRemoval: true })] }, /RemoveOnEffectRemoval: unknown field/],
+    [{ durationPolicy: 'Infinite', grantedAbilities: [{}] }, /abilityClass/],
   ])('refuses %j', (extra, error) => {
-    expect(() => normalizeEffect({ Name: 'E', ...extra })).toThrow(error);
+    expect(() => normalizeEffect({ name: 'E', ...extra })).toThrow(error);
   });
   test('an empty list on a durational effect grants nothing', () => {
-    expect(normalizeEffect({ Name: 'E', DurationPolicy: 'Infinite', GrantedAbilities: [] }).grantedAbilities).toBeUndefined();
+    expect(normalizeEffect({ name: 'E', durationPolicy: 'Infinite', grantedAbilities: [] }).grantedAbilities).toBeUndefined();
   });
 });
 

@@ -1,7 +1,7 @@
-// Late `Source` reads (§9.4.2): a live `Source` magnitude and a `Source` magnitude evaluated at a
+// Late `source` reads (§9.4.2): a live `source` magnitude and a `source` magnitude evaluated at a
 // periodic execution. Once the instigator no longer exists, each keeps its Attribute's Current Value
 // at the cut (§4.3 step 2, §14.6 "Load", a restore with the instigator absent). The runtime has no
-// `Executions`, so no `OnExecution` capture.
+// `executions`, so no `OnExecution` capture.
 import { describe, expect, test } from 'vitest';
 import { errorCode } from '../../src/errors.ts';
 import { ControllerGroup, GameplayController } from '../../src/gc/controller.ts';
@@ -11,15 +11,15 @@ import { createWorld, loadGame } from '../../src/index.ts';
 import { controllerFromConfig } from '../../src/gc/from-config.ts';
 import { arenaFiles } from '../helpers.ts';
 
-const burn = (b: string) => ({ Attribute: 'Health', Operation: 'Add', Magnitude: { Type: 'AttributeBased', BackingAttribute: b, Coefficient: -1 } });
+const burn = (b: string) => ({ attribute: 'Health', operation: 'Add', magnitude: { type: 'AttributeBased', backingAttribute: b, coefficient: -1 } });
 const effects = [
   // Two modifiers read the same Attribute of the instigator: one kept value serves both.
-  { Name: 'Burn', DurationPolicy: 'HasDuration', Duration: 10, Period: { Period: 1 }, Modifiers: [burn('Power'), burn('Power')] },
-  { Name: 'Aura', DurationPolicy: 'Infinite', Modifiers: [{ Attribute: 'Armor', Operation: 'Add', Magnitude: { Type: 'AttributeBased', BackingAttribute: 'Power' } }] },
-  { Name: 'Might', DurationPolicy: 'Infinite', Modifiers: [{ Attribute: 'Power', Operation: 'Add', Magnitude: 2 }] },
+  { name: 'Burn', durationPolicy: 'HasDuration', duration: 10, period: { period: 1 }, modifiers: [burn('Power'), burn('Power')] },
+  { name: 'Aura', durationPolicy: 'Infinite', modifiers: [{ attribute: 'Armor', operation: 'Add', magnitude: { type: 'AttributeBased', backingAttribute: 'Power' } }] },
+  { name: 'Might', durationPolicy: 'Infinite', modifiers: [{ attribute: 'Power', operation: 'Add', magnitude: 2 }] },
 ];
 const make = (group: ControllerGroup, power: number) => new GameplayController({
-  group, effects, attributes: [{ Name: 'Health', BaseValue: 100 }, { Name: 'Power', BaseValue: power }, { Name: 'Armor', BaseValue: 0 }],
+  group, effects, attributes: [{ name: 'Health', baseValue: 100 }, { name: 'Power', baseValue: power }, { name: 'Armor', baseValue: 0 }],
 });
 const sets = [{ name: 'S', attributes: ['Health', 'Power', 'Armor'] }];
 
@@ -76,14 +76,14 @@ describe('§9.4.2 late Source reads once the instigator no longer exists', () =>
     b.applyEffect('Burn', { source: a });
     b.advance(1.5);
     const live = captureController(b, { ownerActorId: 'b', attributeSets: sets, actorId: (gc) => (gc === a ? 'a' : undefined) });
-    expect(live.ActiveEffects[0]).toMatchObject({ InstigatorGC: 'a', SourceLastValues: { Power: 3 } });
+    expect(live.activeEffects[0]).toMatchObject({ instigatorGC: 'a', sourceLastValues: { Power: 3 } });
     a.applyEffect('Might');
     a.destroy();
     const s = JSON.parse(JSON.stringify(captureController(b, { ownerActorId: 'b', attributeSets: sets }))) as GCSnapshot;
-    expect(s.ActiveEffects[0]).toMatchObject({ SourceLastValues: { Power: 5 } });
-    expect('InstigatorGC' in s.ActiveEffects[0]!).toBe(false);
+    expect(s.activeEffects[0]).toMatchObject({ sourceLastValues: { Power: 5 } });
+    expect('instigatorGC' in s.activeEffects[0]!).toBe(false);
     // The keys are not checked: an Attribute no read uses is ignored.
-    s.ActiveEffects[0]!.SourceLastValues!.Unread = 1;
+    s.activeEffects[0]!.sourceLastValues!.Unread = 1;
     const fresh = make(new ControllerGroup(), 0);
     restoreController(fresh, s, { ownerActorId: 'b', attributeSets: sets });
     fresh.advance(0.5);
@@ -101,11 +101,11 @@ describe('§9.4.2 late Source reads once the instigator no longer exists', () =>
     const w = createWorld(g, 'Arena');
     const player = w.controller('player-1');
     const outside = controllerFromConfig(g, 'Goblin', { group: player.group });
-    const drain = normalizeEffect({ Name: 'Drain', DurationPolicy: 'HasDuration', Duration: 10, Period: { Period: 1 },
-      Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: { Type: 'AttributeBased', BackingAttribute: 'AttackPower', Coefficient: -0.1 } }] });
+    const drain = normalizeEffect({ name: 'Drain', durationPolicy: 'HasDuration', duration: 10, period: { period: 1 },
+      modifiers: [{ attribute: 'Health', operation: 'Add', magnitude: { type: 'AttributeBased', backingAttribute: 'AttackPower', coefficient: -0.1 } }] });
     const s = JSON.parse(JSON.stringify(w.save()));
     outside.applyEffect(drain, { source: player });
-    player.applyEffect(normalizeEffect({ Name: 'Boost', DurationPolicy: 'Infinite', Modifiers: [{ Attribute: 'AttackPower', Operation: 'Add', Magnitude: 10 }] }));
+    player.applyEffect(normalizeEffect({ name: 'Boost', durationPolicy: 'Infinite', modifiers: [{ attribute: 'AttackPower', operation: 'Add', magnitude: 10 }] }));
     const power = player.currentValue('AttackPower');
     const h0 = outside.baseValue('Health');
     w.load(s);
@@ -133,8 +133,8 @@ describe('§14.3.2 a record instigated by another GC holds every Attribute its l
     const b = make(g, 0);
     b.applyEffect('Aura', { source: a });
     const s = JSON.parse(JSON.stringify(captureController(b, { ownerActorId: 'b', attributeSets: sets, actorId: (gc) => (gc === a ? 'a' : undefined) }))) as GCSnapshot;
-    expect(s.ActiveEffects[0]).toMatchObject({ InstigatorGC: 'a', SourceLastValues: { Power: 3 } });
-    delete s.ActiveEffects[0]!.SourceLastValues;
+    expect(s.activeEffects[0]).toMatchObject({ instigatorGC: 'a', sourceLastValues: { Power: 3 } });
+    delete s.activeEffects[0]!.sourceLastValues;
     return { g, a, s };
   };
   const code = (fn: () => unknown) => { try { fn(); } catch (e) { return errorCode(e); } return "no throw"; };
@@ -150,28 +150,28 @@ describe('§14.3.2 a record instigated by another GC holds every Attribute its l
     const b = make(new ControllerGroup(), 2);
     b.applyEffect('Aura');
     const s = JSON.parse(JSON.stringify(captureController(b, { ownerActorId: 'b', attributeSets: sets }))) as GCSnapshot;
-    expect(s.ActiveEffects[0]!.SourceLastValues).toBeUndefined();
+    expect(s.activeEffects[0]!.sourceLastValues).toBeUndefined();
     const fresh = make(new ControllerGroup(), 2);
     restoreController(fresh, s, { ownerActorId: 'b', attributeSets: sets });
     expect(fresh.currentValue('Armor')).toBe(2);
   });
 
   test('a world save lacking one is refused, the instigator present or absent', () => {
-    const siphon = { path: 'entities/extra_effects.yaml', text: ['$schema: https://ugas.jbltx.com/v1.0.0-draft.31/schemas/gameplay_effect.json', 'Name: Siphon', 'DurationPolicy: Infinite',
-      'Modifiers:', '  - Attribute: Armor', '    Operation: Add', '    Magnitude: { Type: AttributeBased, BackingAttribute: AttackPower }', ''].join('\n') };
+    const siphon = { path: 'entities/extra_effects.yaml', text: ['$schema: https://ugas.jbltx.com/v1.0.0-draft.32/schemas/gameplay_effect.json', 'name: Siphon', 'durationPolicy: Infinite',
+      'modifiers:', '  - attribute: Armor', '    operation: Add', '    magnitude: { type: AttributeBased, backingAttribute: AttackPower }', ''].join('\n') };
     const g = loadGame([...arenaFiles(), siphon]).game;
     const w = createWorld(g, 'Arena');
-    const ids = w.save().Instances.map((i) => i.InstanceId);
+    const ids = w.save().instances.map((i) => i.instanceId);
     const [p, q] = [w.controller(ids[0]!), w.controller(ids[1]!)];
     expect(q.applyEffect('Siphon', { source: p }).outcome).toBe('applied');
     const s = JSON.parse(JSON.stringify(w.save()));
-    const rec = s.Instances[1].Snapshot.ActiveEffects.find((r: { InstigatorGC?: string }) => r.InstigatorGC === ids[0]);
-    expect(rec.SourceLastValues).toBeDefined();
-    delete rec.SourceLastValues;
+    const rec = s.instances[1].snapshot.activeEffects.find((r: { instigatorGC?: string }) => r.instigatorGC === ids[0]);
+    expect(rec.sourceLastValues).toBeDefined();
+    delete rec.sourceLastValues;
     expect(code(() => createWorld(g, 'Arena').load(s))).toBe('content-mismatch');
     // Absent: the instigator's instance is left out of the save.
     const gone = JSON.parse(JSON.stringify(s));
-    gone.Instances.splice(0, 1);
+    gone.instances.splice(0, 1);
     expect(code(() => createWorld(g, 'Arena').load(gone))).toBe('content-mismatch');
   });
 });

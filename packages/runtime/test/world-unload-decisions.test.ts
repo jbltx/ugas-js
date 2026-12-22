@@ -24,16 +24,16 @@ function onLeave(w: ReturnType<typeof createWorld>, id: string, fn: () => void):
   });
 }
 
-/** A world of Arena whose last instance, `stray`, a world load created from `Controller` (§14.6). */
+/** A world of Arena whose last instance, `stray`, a world load created from `controller` (§14.6). */
 function withStray() {
   const w = createWorld(game(), 'Arena');
   const save = JSON.parse(JSON.stringify(w.save())) as WorldSave;
-  const copy = JSON.parse(JSON.stringify(save.Instances[1]));
-  copy.InstanceId = 'stray';
-  copy.Controller = 'Goblin';
-  copy.Snapshot.OwnerActorID = 'stray';
-  copy.Snapshot.ActiveEffects = copy.Snapshot.ActiveEffects.filter((r: { ActivationOrder?: number }) => r.ActivationOrder === undefined);
-  save.Instances.push(copy);
+  const copy = JSON.parse(JSON.stringify(save.instances[1]));
+  copy.instanceId = 'stray';
+  copy.controller = 'Goblin';
+  copy.snapshot.ownerActorId = 'stray';
+  copy.snapshot.activeEffects = copy.snapshot.activeEffects.filter((r: { activationOrder?: number }) => r.activationOrder === undefined);
+  save.instances.push(copy);
   w.load(save);
   return w;
 }
@@ -50,7 +50,7 @@ describe('an unload is unchanged until carried out (decision 1)', () => {
     });
     w.destroy('goblin-1');
     expect(regions).toBe(1);
-    expect(saved!.Instances.map((i) => i.InstanceId)).toEqual(['player-1', 'goblin-2']);
+    expect(saved!.instances.map((i) => i.instanceId)).toEqual(['player-1', 'goblin-2']);
     expect(w.instanceIds).toEqual([]);
   });
 });
@@ -58,7 +58,7 @@ describe('an unload is unchanged until carried out (decision 1)', () => {
 describe('a world that holds no scene (decisions 2 and 4)', () => {
   test('after the unload a save is refused and a second unload does nothing and tells nothing', () => {
     const w = createWorld(game(), 'Arena');
-    expect(w.save().Instances.length).toBe(3);
+    expect(w.save().instances.length).toBe(3);
     w.unload();
     expect(codeOf(() => w.save())).toBe('capture-refused');
     let heard = 0;
@@ -173,7 +173,7 @@ describe('a world load and a queued unload (decision 8)', () => {
     expect(told).toBe(0);
     expect(w.instanceIds).toEqual(ARENA);
     expect(w.getSnapshot().regions.length).toBe(1);
-    expect(w.save().Instances.length).toBe(3);
+    expect(w.save().instances.length).toBe(3);
     // The world holds its scene: a later unload is carried out.
     w.unload();
     expect(w.instanceIds).toEqual([]);
@@ -205,8 +205,8 @@ describe('world.detach (decision 9)', () => {
     w.detach('player-1');
     w.detach('player-1'); // harmless
     // Still the placement's instance: a save writes it as a placement entry.
-    const entry = w.save().Instances[0]!;
-    expect([entry.InstanceId, entry.Controller, entry.Team]).toEqual(['player-1', undefined, undefined]);
+    const entry = w.save().instances[0]!;
+    expect([entry.instanceId, entry.controller, entry.team]).toEqual(['player-1', undefined, undefined]);
     w.unload();
     expect(player.destroyed).toBe(false);
     expect(w.instanceIds).toEqual(['player-1']);

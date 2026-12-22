@@ -22,7 +22,7 @@ const result = gradeScenarioDir('games/duel', scenario, { step: 1 / 60, trace: t
 
 A `pack` scenario is built from the given data, not from the spec's genre packs. `pack.name` is not used. An inline `world` scenario ignores the data.
 
-It grades every part of the pinned format: levels and curves (`level`, `world.curves`, the data's `curve` entities), scenes, regions and movement, saves, restores, loads and advances of a controller (series S, §14), with random streams and the advance pass's `"report": true` checks, and random draws (`world.seed`, inline `Roll`, series D).
+It grades every part of the pinned format: levels and curves (`level`, `world.curves`, the data's `curve` entities), scenes, regions and movement, saves, restores, loads and advances of a controller (series S, §14), with random streams and the advance pass's `"report": true` checks, and random draws (`world.seed`, an inline `roll` entry, series D).
 
 It also grades the grant and ability parts (`world.grants`, `world.abilities`, `grant`, `trigger` and `ungrant` entries, the `grants` and `ungrant` checks, `grants` in a `saved` check). See [conformance.md](conformance.md#grant-scenarios).
 
@@ -48,7 +48,7 @@ Install the published package with `npm install @ugas/runtime` (Node 24 or newer
 
 ## Calculations
 
-An effect's `Executions` names Execution Calculations by `CalculatorClass` (§9.5, §15.5). They are code, not data, so the caller gives them in `options.calculations`, by name:
+An effect's `executions` names Execution Calculations by `calculatorClass` (§9.5, §15.5). They are code, not data, so the caller gives them in `options.calculations`, by name:
 
 ```ts
 import type { ExecutionCalculation } from '@ugas/runtime';
@@ -70,13 +70,13 @@ const ShieldAbsorb: ExecutionCalculation = {
 const result = gradeScenarioDir('games/duel', scenario, { calculations: { ShieldAbsorb } });
 ```
 
-An effect uses it with `Executions: [{ CalculatorClass: ShieldAbsorb }]`. This example is a test (`packages/runtime/test/grade-calculations.test.ts`).
+An effect uses it with `executions: [{ calculatorClass: ShieldAbsorb }]`. This example is a test (`packages/runtime/test/grade-calculations.test.ts`).
 
-- Every effect the run reaches may have `Executions`: an applied effect, a startup effect, an ability's `Cost`, `Cooldown` and task effects, a region's effects, and the effects of an ability an effect grants.
-- A calculation reads only the Attributes it declares in `sourceCaptures` and `targetCaptures`, each read at `OnApplication` or `OnExecution`. It also gets the context: `rng`, `effect` (the effect's `Name`), `level` and `at` (the tick time).
+- Every effect the run reaches may have `executions`: an applied effect, a startup effect, an ability's `cost`, `cooldown` and task effects, a region's effects, and the effects of an ability an effect grants.
+- A calculation reads only the Attributes it declares in `sourceCaptures` and `targetCaptures`, each read at `OnApplication` or `OnExecution`. It also gets the context: `rng`, `effect` (the effect's `name`), `level` and `at` (the tick time).
 - It writes only the `ModifierResult`s it returns. They are written to the target's Base Values as an Instant modifier is (§5.2).
 - It must be deterministic: the same inputs give the same outputs. It reads no clock and uses no ambient randomness. It draws only from `context.rng`.
 - A pack gives no seed. A pack controller's stream is seeded from its place in the scenario, so it is the same on every run, and so are the draws.
 - The result records only the names, in `replay.options.calculations`. A replay needs the same code.
 - An effect naming a calculation that was not given grades as `unsupported`, code `not-implemented`, stage `data`, with a message that names the effect and the calculation. This is the same whether the effect is found when the controllers are created or later in the run. With no `calculations`, every such effect grades this way.
-- An inline world's `Roll` entries are registered under names that start with `Roll `. A given calculation with the same name is `scenario-invalid`. A malformed calculation (no `execute`, a bad capture) is `data-refused`.
+- An inline world's `roll` entries are registered under names that start with `Roll `. A given calculation with the same name is `scenario-invalid`. A malformed calculation (no `execute`, a bad capture) is `data-refused`.

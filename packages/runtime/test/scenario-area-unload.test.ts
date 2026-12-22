@@ -1,5 +1,5 @@
-// The scenario driver's area entries and `unload` entry: `Area` on an inline effect, `origin` on an
-// `apply` entry, `Rotation` on an inline placement, the `made` outcome of an `application` check
+// The scenario driver's area entries and `unload` entry: `area` on an inline effect, `origin` on an
+// `apply` entry, `rotation` on an inline placement, the `made` outcome of an `application` check
 // with its `targets`, and the `unload` entry with its `unloaded` trace event (§17.3, §18.3).
 import { describe, expect, test } from 'vitest';
 import { compareCore } from '../src/scenario/compare.ts';
@@ -13,17 +13,17 @@ const play = (s: CoreScenario): Play => {
 };
 const scenario = (x: Record<string, unknown>) => ({ series: 'E', title: '', spec: ['17.3'], duration: 3, ...x }) as unknown as CoreScenario;
 const configurations = [
-  { name: 'Mage', attributes: [{ Name: 'Health', BaseValue: 100 }], team: 'blue' },
-  { name: 'Grunt', attributes: [{ Name: 'Health', BaseValue: 100 }], team: 'red' },
+  { name: 'Mage', attributes: [{ name: 'Health', baseValue: 100 }], team: 'blue' },
+  { name: 'Grunt', attributes: [{ name: 'Health', baseValue: 100 }], team: 'red' },
 ];
-const blast = (area: Record<string, unknown> = { Shape: 'Sphere', Radius: 4, Affiliation: 'Hostile' }) => ({
-  Name: 'Blast', DurationPolicy: 'Instant', Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -10 }],
-  ApplicationBlockedTags: ['State.Shielded'], Area: area,
+const blast = (area: Record<string, unknown> = { shape: 'Sphere', radius: 4, affiliation: 'Hostile' }) => ({
+  name: 'Blast', durationPolicy: 'Instant', modifiers: [{ attribute: 'Health', operation: 'Add', magnitude: -10 }],
+  applicationBlockedTags: ['State.Shielded'], area: area,
 });
-const hit = { Name: 'Hit', DurationPolicy: 'Instant', Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: -10 }] };
+const hit = { name: 'Hit', durationPolicy: 'Instant', modifiers: [{ attribute: 'Health', operation: 'Add', magnitude: -10 }] };
 const field = (placements: Record<string, unknown>[], extra: Record<string, unknown> = {}) => ({
   configurations, effects: [blast(), hit],
-  scene: { Name: 'Field', Placements: [{ Controller: 'Mage', InstanceId: 'caster', Position: [0, 0, 0] }, ...placements], ...extra },
+  scene: { name: 'Field', placements: [{ controller: 'Mage', instanceId: 'caster', position: [0, 0, 0] }, ...placements], ...extra },
 });
 const invalid = (s: CoreScenario) => {
   try { play(s); } catch (e) { return e instanceof ScenarioError ? e.code : e; }
@@ -35,9 +35,9 @@ describe('scenario area entries', () => {
     const s = scenario({
       id: 'A01',
       world: field([
-        { Controller: 'Grunt', InstanceId: 'far', Position: [3, 0, 0] },
-        { Controller: 'Grunt', InstanceId: 'near', Position: [1, 0, 0], StartupTags: ['State.Shielded'] },
-        { Controller: 'Grunt', InstanceId: 'out', Position: [9, 0, 0] },
+        { controller: 'Grunt', instanceId: 'far', position: [3, 0, 0] },
+        { controller: 'Grunt', instanceId: 'near', position: [1, 0, 0], startupTags: ['State.Shielded'] },
+        { controller: 'Grunt', instanceId: 'out', position: [9, 0, 0] },
       ]),
       timeline: [{ id: 'b', at: 1, apply: 'Blast', source: 'caster', target: 'caster' }],
       expect: [
@@ -60,7 +60,7 @@ describe('scenario area entries', () => {
   test('an area apply that fails is rejected, with one rejected event on its target', () => {
     const s = scenario({
       id: 'A02',
-      world: field([{ Controller: 'Grunt', InstanceId: 'ghost' }]),
+      world: field([{ controller: 'Grunt', instanceId: 'ghost' }]),
       timeline: [{ id: 'b', at: 1, apply: 'Blast', target: 'ghost' }],
       expect: [
         { check: 'application', id: 'b', outcome: 'rejected' },
@@ -75,7 +75,7 @@ describe('scenario area entries', () => {
   test('an origin is the application\'s WorldOrigin', () => {
     const s = scenario({
       id: 'A03',
-      world: field([{ Controller: 'Grunt', InstanceId: 'g', Position: [10, 0, 0] }]),
+      world: field([{ controller: 'Grunt', instanceId: 'g', position: [10, 0, 0] }]),
       timeline: [{ id: 'b', at: 1, apply: 'Blast', source: 'caster', target: 'caster', origin: [9, 0, 0] }],
       expect: [{ check: 'application', id: 'b', outcome: 'made', targets: [{ controller: 'g', outcome: 'applied' }] }],
     });
@@ -86,19 +86,19 @@ describe('scenario area entries', () => {
     const s = scenario({
       id: 'A04',
       world: { ...field([
-        { Controller: 'Grunt', InstanceId: 'front', Position: [0, 0, 5] },
-        { Controller: 'Grunt', InstanceId: 'back', Position: [0, 0, -5] },
-      ]), effects: [blast({ Shape: 'Cone', Radius: 10, HalfAngleDeg: 45, Affiliation: 'Hostile' })] },
+        { controller: 'Grunt', instanceId: 'front', position: [0, 0, 5] },
+        { controller: 'Grunt', instanceId: 'back', position: [0, 0, -5] },
+      ]), effects: [blast({ shape: 'Cone', radius: 10, halfAngleDeg: 45, affiliation: 'Hostile' })] },
       timeline: [{ id: 'b', at: 1, apply: 'Blast', target: 'caster' }],
       expect: [{ check: 'application', id: 'b', outcome: 'made', targets: [{ controller: 'back', outcome: 'applied' }] }],
     });
     // Turned half a turn about Y: it faces [0, 0, -1].
-    (s.world!.scene!.Placements as Record<string, unknown>[])[0]!.Rotation = [0, 1, 0, 0];
+    (s.world!.scene!.placements as Record<string, unknown>[])[0]!.rotation = [0, 1, 0, 0];
     expect(compareCore(s, play(s).observations)).toEqual([]);
   });
 
   test('malformed area entries are scenario-invalid', () => {
-    const base = { world: field([{ Controller: 'Grunt', InstanceId: 'g', Position: [1, 0, 0] }]) };
+    const base = { world: field([{ controller: 'Grunt', instanceId: 'g', position: [1, 0, 0] }]) };
     const apply = { id: 'b', at: 1, apply: 'Blast', target: 'caster' };
     const cases: Record<string, unknown>[] = [
       { timeline: [{ ...apply, origin: [1, 0] }], expect: [] },
@@ -113,24 +113,24 @@ describe('scenario area entries', () => {
       // A target is listed once.
       { timeline: [apply], expect: [{ check: 'application', id: 'b', outcome: 'made', targets: [{ controller: 'g', outcome: 'applied' }, { controller: 'g', outcome: 'applied' }] }] },
       // No handle is held_by an area entry.
-      { world: { ...base.world, abilities: [{ Name: 'Nova' }] }, timeline: [apply, { at: 2, activate: 'Nova', controller: 'g', handle: { held_by: 'b' } }], expect: [] },
+      { world: { ...base.world, abilities: [{ name: 'Nova' }] }, timeline: [apply, { at: 2, activate: 'Nova', controller: 'g', handle: { held_by: 'b' } }], expect: [] },
     ];
     for (const [k, c] of cases.entries()) expect(invalid(scenario({ id: `A05-${k}`, ...base, ...c })), `case ${k}`).toBe('scenario-invalid');
     // A target is a known controller.
     expect(invalid(scenario({ id: 'A05-u', ...base, timeline: [apply],
       expect: [{ check: 'application', id: 'b', outcome: 'made', targets: [{ controller: 'nobody', outcome: 'applied' }] }] }))).toMatch(/^scenario-/);
     const rotated = (p: Record<string, unknown>, timeline: unknown[] = []) =>
-      scenario({ id: 'A06', world: field([{ Controller: 'Grunt', InstanceId: 'g', ...p }]), timeline, expect: [] });
-    expect(invalid(rotated({ Rotation: [0, 1, 0, 0] }))).toBe('scenario-invalid');
-    expect(invalid(rotated({ Position: [1, 0, 0], Rotation: [0, 1, 0] }))).toBe('scenario-invalid');
-    expect(invalid(rotated({ Position: [1, 0, 0], Rotation: [0, 1, 0, 0] }, [{ at: 1, save: 'w' }]))).toBe('scenario-invalid');
-    expect(invalid(rotated({ Position: [1, 0, 0], Rotation: [0, 1, 0, 0] }))).toBe('played');
+      scenario({ id: 'A06', world: field([{ controller: 'Grunt', instanceId: 'g', ...p }]), timeline, expect: [] });
+    expect(invalid(rotated({ rotation: [0, 1, 0, 0] }))).toBe('scenario-invalid');
+    expect(invalid(rotated({ position: [1, 0, 0], rotation: [0, 1, 0] }))).toBe('scenario-invalid');
+    expect(invalid(rotated({ position: [1, 0, 0], rotation: [0, 1, 0, 0] }, [{ at: 1, save: 'w' }]))).toBe('scenario-invalid');
+    expect(invalid(rotated({ position: [1, 0, 0], rotation: [0, 1, 0, 0] }))).toBe('played');
   });
 });
 
 describe('scenario unload entry', () => {
-  const camp = field([{ Controller: 'Grunt', InstanceId: 'g', Position: [1, 0, 0] }],
-    { Regions: [{ Name: 'Ring', Shape: 'Sphere', Origin: [0, 0, 0], Radius: 5, GrantedTags: ['Zone.Ring'] }] });
+  const camp = field([{ controller: 'Grunt', instanceId: 'g', position: [1, 0, 0] }],
+    { regions: [{ name: 'Ring', shape: 'Sphere', origin: [0, 0, 0], radius: 5, grantedTags: ['Zone.Ring'] }] });
 
   test('unloads the scene: its instances are destroyed, a destroyed id is rejected, and the trace ends with unloaded', () => {
     const s = scenario({
@@ -152,24 +152,24 @@ describe('scenario unload entry', () => {
   });
 
   test('the trace of an unload: the placements destroyed in creation order, then the exits of the one that stays, then unloaded', () => {
-    const soldier = { name: 'Soldier', attributes: [{ Name: 'Health', BaseValue: 100 }, { Name: 'Armor', BaseValue: 0 }] };
+    const soldier = { name: 'Soldier', attributes: [{ name: 'Health', baseValue: 100 }, { name: 'Armor', baseValue: 0 }] };
     const entry = (id: string, x: number, controller?: string) => ({
-      InstanceId: id, ...(controller && { Controller: controller }), Position: [x, 0, 0],
-      Snapshot: { Version: 1, OwnerActorID: id, AttributeSets: [{ Name: 'attributes', Attributes: [{ Name: 'Health', BaseValue: 100 }, { Name: 'Armor', BaseValue: 0 }] }], ActiveEffects: [], GrantedAbilities: [] },
+      instanceId: id, ...(controller && { controller: controller }), position: [x, 0, 0],
+      snapshot: { version: 1, ownerActorId: id, attributeSets: [{ name: 'attributes', attributes: [{ name: 'Health', baseValue: 100 }, { name: 'Armor', baseValue: 0 }] }], activeEffects: [], grantedAbilities: [] },
     });
     const s = scenario({
       id: 'U03', duration: 4,
       world: {
         configurations: [soldier],
-        effects: [{ Name: 'Bless', DurationPolicy: 'Infinite', Modifiers: [{ Attribute: 'Armor', Operation: 'Add', Magnitude: 5 }] }],
+        effects: [{ name: 'Bless', durationPolicy: 'Infinite', modifiers: [{ attribute: 'Armor', operation: 'Add', magnitude: 5 }] }],
         scene: {
-          Name: 'Camp',
-          Placements: [{ Controller: 'Soldier', InstanceId: 'a', Position: [0, 0, 0] }, { Controller: 'Soldier', InstanceId: 'b', Position: [1, 0, 0] }],
-          Regions: [{ Name: 'Aura', Shape: 'Sphere', Origin: [0, 0, 0], Radius: 5, AppliedEffects: ['Bless'], GrantedTags: ['Zone.Aura'] }],
+          name: 'Camp',
+          placements: [{ controller: 'Soldier', instanceId: 'a', position: [0, 0, 0] }, { controller: 'Soldier', instanceId: 'b', position: [1, 0, 0] }],
+          regions: [{ name: 'Aura', shape: 'Sphere', origin: [0, 0, 0], radius: 5, appliedEffects: ['Bless'], grantedTags: ['Zone.Aura'] }],
         },
       },
       timeline: [
-        { id: 'game', at: 1, load: { Version: 1, Scene: 'Camp', Time: 1, Instances: [entry('a', 0), entry('b', 1), entry('summon', 2, 'Soldier')] } },
+        { id: 'game', at: 1, load: { version: 1, scene: 'Camp', time: 1, instances: [entry('a', 0), entry('b', 1), entry('summon', 2, 'Soldier')] } },
         { at: 2, evaluate: 'regions' },
         { id: 'out', at: 3, unload: 'Camp' },
       ],
@@ -207,10 +207,10 @@ describe('scenario unload entry', () => {
   test('malformed unload entries are scenario-invalid', () => {
     const cases: Record<string, unknown>[] = [
       // No scene: an inline world of one controller.
-      { world: { attributes: [{ Name: 'Health', BaseValue: 100 }], effects: [hit] }, timeline: [{ at: 1, unload: 'Field' }] },
+      { world: { attributes: [{ name: 'Health', baseValue: 100 }], effects: [hit] }, timeline: [{ at: 1, unload: 'Field' }] },
       { world: camp, timeline: [{ at: 1, unload: 'Elsewhere' }] },
       { world: camp, timeline: [{ at: 1, unload: 'Field', target: 'g' }] },
-      { world: camp, timeline: [{ at: 1, unload: 'Field' }, { id: 'l', at: 2, load: { Version: 1, Scene: 'Field', Time: 0, Instances: [] } }],
+      { world: camp, timeline: [{ at: 1, unload: 'Field' }, { id: 'l', at: 2, load: { version: 1, scene: 'Field', time: 0, instances: [] } }],
         expect: [{ check: 'load', id: 'l', outcome: 'refused' }] },
       { world: camp, timeline: [{ at: 1, unload: 'Field' }, { at: 2, move: 'g', to: [0, 0, 0] }] },
       { world: camp, timeline: [{ at: 1, unload: 'Field' }, { at: 2, save: 'w' }] },
@@ -234,23 +234,23 @@ describe('scenario unload entry', () => {
   });
 
   test('a load expected refused does not end the unloaded stretch; an accepted one does', () => {
-    const doc = { Version: 1, Scene: 'Field', Time: 0, Instances: [] };
+    const doc = { version: 1, scene: 'Field', time: 0, instances: [] };
     // After an accepted load, a move of a placement's instance is allowed again.
     expect(invalid(scenario({ id: 'U05', world: camp, duration: 4, timeline: [
-      { at: 1, unload: 'Field' }, { id: 'l', at: 2, load: { ...doc, Instances: [
-        { InstanceId: 'caster', Position: [0, 0, 0], Snapshot: { Version: 1, OwnerActorID: 'caster', AttributeSets: [{ Name: 'attributes', Attributes: [{ Name: 'Health', BaseValue: 100 }] }], ActiveEffects: [], GrantedAbilities: [] } },
-        { InstanceId: 'g', Position: [1, 0, 0], Snapshot: { Version: 1, OwnerActorID: 'g', AttributeSets: [{ Name: 'attributes', Attributes: [{ Name: 'Health', BaseValue: 100 }] }], ActiveEffects: [], GrantedAbilities: [] } },
+      { at: 1, unload: 'Field' }, { id: 'l', at: 2, load: { ...doc, instances: [
+        { instanceId: 'caster', position: [0, 0, 0], snapshot: { version: 1, ownerActorId: 'caster', attributeSets: [{ name: 'attributes', attributes: [{ name: 'Health', baseValue: 100 }] }], activeEffects: [], grantedAbilities: [] } },
+        { instanceId: 'g', position: [1, 0, 0], snapshot: { version: 1, ownerActorId: 'g', attributeSets: [{ name: 'attributes', attributes: [{ name: 'Health', baseValue: 100 }] }], activeEffects: [], grantedAbilities: [] } },
       ] } }, { at: 3, move: "g", to: [0, 0, 0] }], expect: [] }))).toBe("played");
   });
 
   test('an id a loaded document lists with Controller is no placement\'s instance after an unload', () => {
-    const snap = (id: string) => ({ Version: 1, OwnerActorID: id, AttributeSets: [{ Name: 'attributes', Attributes: [{ Name: 'Health', BaseValue: 100 }] }], ActiveEffects: [], GrantedAbilities: [] });
+    const snap = (id: string) => ({ version: 1, ownerActorId: id, attributeSets: [{ name: 'attributes', attributes: [{ name: 'Health', baseValue: 100 }] }], activeEffects: [], grantedAbilities: [] });
     const s = scenario({
       id: 'U06', world: camp, duration: 4,
       timeline: [
-        { id: 'game', at: 1, load: { Version: 1, Scene: 'Field', Time: 1, Instances: [
-          { InstanceId: 'caster', Position: [0, 0, 0], Snapshot: snap('caster') },
-          { InstanceId: 'g', Controller: 'Grunt', Position: [1, 0, 0], Snapshot: snap('g') },
+        { id: 'game', at: 1, load: { version: 1, scene: 'Field', time: 1, instances: [
+          { instanceId: 'caster', position: [0, 0, 0], snapshot: snap('caster') },
+          { instanceId: 'g', controller: 'Grunt', position: [1, 0, 0], snapshot: snap('g') },
         ] } },
         { id: 'out', at: 2, unload: 'Field' },
         { at: 3, move: 'g', to: [2, 0, 0] },
@@ -265,10 +265,10 @@ describe('scenario unload entry', () => {
 });
 
 describe('an effect with Area named by a region, a Cost or a Cooldown', () => {
-  const attributes = [{ Name: 'Health', BaseValue: 100 }];
+  const attributes = [{ name: 'Health', baseValue: 100 }];
   const nova = (expect: Record<string, unknown>[]) => scenario({
-    id: 'R01', world: { attributes, effects: [blast(), { Name: 'Kit', DurationPolicy: 'Infinite', GrantedAbilities: [{ AbilityClass: 'Nova' }] }],
-      abilities: [{ Name: 'Nova', Cost: 'Blast' }] },
+    id: 'R01', world: { attributes, effects: [blast(), { name: 'Kit', durationPolicy: 'Infinite', grantedAbilities: [{ abilityClass: 'Nova' }] }],
+      abilities: [{ name: 'Nova', cost: 'Blast' }] },
     timeline: [{ id: 'k', at: 0, apply: 'Kit' }, { id: 'n', at: 1, activate: 'Nova' }], expect,
   });
 
@@ -280,8 +280,8 @@ describe('an effect with Area named by a region, a Cost or a Cooldown', () => {
   });
 
   test('a region applying an effect with Area is written only with the scene refused', () => {
-    const world = { configurations, effects: [blast()], scene: { Name: 'Field', Placements: [{ Controller: 'Mage', InstanceId: 'caster', Position: [0, 0, 0] }],
-      Regions: [{ Name: 'Ring', Shape: 'Sphere', Origin: [0, 0, 0], Radius: 5, AppliedEffects: ['Blast'] }] } };
+    const world = { configurations, effects: [blast()], scene: { name: 'Field', placements: [{ controller: 'Mage', instanceId: 'caster', position: [0, 0, 0] }],
+      regions: [{ name: 'Ring', shape: 'Sphere', origin: [0, 0, 0], radius: 5, appliedEffects: ['Blast'] }] } };
     expect(invalid(scenario({ id: 'R02', world, timeline: [], expect: [{ check: 'state', controller: 'caster', at: 0, current: { Health: 100 } }] }))).toBe('scenario-invalid');
     expect(invalid(scenario({ id: 'R03', world, duration: 0, timeline: [], expect: [{ check: 'scene', loaded: false }] }))).toBe('played');
   });

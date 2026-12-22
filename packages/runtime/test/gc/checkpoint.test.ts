@@ -5,27 +5,27 @@ import { ControllerGroup, GameplayController, type Speculation } from '../../src
 import { normalizeEffect, type EffectDefinition } from '../../src/gc/effects.ts';
 import type { ControllerCheckpoint } from '../../src/gc/checkpoint.ts';
 
-const ab = (backing: string, extra: Record<string, unknown> = {}) => ({ Type: 'AttributeBased', BackingAttribute: backing, ...extra });
-const mod = (attribute: string, operation: string, magnitude: unknown) => ({ Attribute: attribute, Operation: operation, Magnitude: magnitude });
+const ab = (backing: string, extra: Record<string, unknown> = {}) => ({ type: 'AttributeBased', backingAttribute: backing, ...extra });
+const mod = (attribute: string, operation: string, magnitude: unknown) => ({ attribute: attribute, operation: operation, magnitude: magnitude });
 const effects = [
-  { Name: 'Burn', DurationPolicy: 'HasDuration', Duration: 2, GrantedTags: ['State.Burning'], Modifiers: [mod('Power', 'Add', 5)] },
-  { Name: 'Tick', DurationPolicy: 'HasDuration', Duration: 3.5, Period: { Period: 1 }, Modifiers: [mod('Health', 'Add', -1)] },
-  { Name: 'Chain', DurationPolicy: 'HasDuration', Duration: 1, ExecutionPolicy: 'RunInSequence', GrantedTags: ['State.Chained'] },
-  { Name: 'Hit', DurationPolicy: 'Instant', Modifiers: [mod('Health', 'Add', -5)] },
-  { Name: 'Aura', DurationPolicy: 'Infinite', Modifiers: [mod('Health', 'Add', ab('Power'))] },
-  { Name: 'Frozen', DurationPolicy: 'Infinite', Modifiers: [mod('Health', 'Add', ab('Power', { Snapshot: true }))] },
-  { Name: 'Cost', DurationPolicy: 'Instant', Modifiers: [mod('Power', 'Add', -1)] },
-  { Name: 'Spawn', DurationPolicy: 'Instant', EffectTags: ['Gameplay.Effect.AuthoritativeOnly'], Modifiers: [mod('Health', 'Add', 100)] },
+  { name: 'Burn', durationPolicy: 'HasDuration', duration: 2, grantedTags: ['State.Burning'], modifiers: [mod('Power', 'Add', 5)] },
+  { name: 'Tick', durationPolicy: 'HasDuration', duration: 3.5, period: { period: 1 }, modifiers: [mod('Health', 'Add', -1)] },
+  { name: 'Chain', durationPolicy: 'HasDuration', duration: 1, executionPolicy: 'RunInSequence', grantedTags: ['State.Chained'] },
+  { name: 'Hit', durationPolicy: 'Instant', modifiers: [mod('Health', 'Add', -5)] },
+  { name: 'Aura', durationPolicy: 'Infinite', modifiers: [mod('Health', 'Add', ab('Power'))] },
+  { name: 'Frozen', durationPolicy: 'Infinite', modifiers: [mod('Health', 'Add', ab('Power', { snapshot: true }))] },
+  { name: 'Cost', durationPolicy: 'Instant', modifiers: [mod('Power', 'Add', -1)] },
+  { name: 'Spawn', durationPolicy: 'Instant', effectTags: ['Gameplay.Effect.AuthoritativeOnly'], modifiers: [mod('Health', 'Add', 100)] },
 ];
 const abilities = [
-  { Name: 'Delayed', Tasks: [{ Type: 'WaitDelay', Params: { Duration: 2 } }, { Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Hit' } }] },
-  { Name: 'OnEvent', Tasks: [{ Type: 'WaitGameplayEvent', Params: { EventTag: 'Event.Go' } }, { Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Hit' } }] },
-  { Name: 'Strike', Tasks: [{ Type: 'ApplyEffectToTarget', Params: { EffectClass: 'Hit' } }] },
-  { Name: 'Summon', Tasks: [{ Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Spawn' } }] },
-  { Name: 'Paid', Cost: 'Cost', Tasks: [{ Type: 'WaitGameplayEvent', Params: { EventTag: 'Event.Never' } }] },
+  { name: 'Delayed', tasks: [{ type: 'WaitDelay', params: { duration: 2 } }, { type: 'ApplyEffectToOwner', params: { effectClass: 'Hit' } }] },
+  { name: 'OnEvent', tasks: [{ type: 'WaitGameplayEvent', params: { eventTag: 'Event.Go' } }, { type: 'ApplyEffectToOwner', params: { effectClass: 'Hit' } }] },
+  { name: 'Strike', tasks: [{ type: 'ApplyEffectToTarget', params: { effectClass: 'Hit' } }] },
+  { name: 'Summon', tasks: [{ type: 'ApplyEffectToOwner', params: { effectClass: 'Spawn' } }] },
+  { name: 'Paid', cost: 'Cost', tasks: [{ type: 'WaitGameplayEvent', params: { eventTag: 'Event.Never' } }] },
 ];
 const make = (group = new ControllerGroup(), power = 10) => new GameplayController({
-  group, attributes: [{ Name: 'Power', BaseValue: power }, { Name: 'Health', BaseValue: 50 }], effects, abilities, ownedTags: ['State.Alive'],
+  group, attributes: [{ name: 'Power', baseValue: power }, { name: 'Health', baseValue: 50 }], effects, abilities, ownedTags: ['State.Alive'],
 });
 const json = (cp: ControllerCheckpoint): ControllerCheckpoint => JSON.parse(JSON.stringify(cp));
 const view = (gc: GameplayController) => ({
@@ -109,7 +109,7 @@ describe('restoreState', () => {
   test('an attempt waiting on a delay and one waiting on an event continue', () => {
     const activate = (name: string) => (gc: GameplayController) => gc.tryActivateAbility(gc.grantedAbilities().find((g) => g.ability === name)!.handle);
     const steps = [
-      (gc: GameplayController) => { for (const a of abilities) gc.grantAbility(a.Name); },
+      (gc: GameplayController) => { for (const a of abilities) gc.grantAbility(a.name); },
       activate('Delayed'), activate('OnEvent'), (gc: GameplayController) => gc.advance(1),
       (gc: GameplayController) => gc.sendGameplayEvent('Event.Go'), (gc: GameplayController) => gc.advance(1.5),
     ];
@@ -228,14 +228,14 @@ describe('restoreState', () => {
 
 describe('speculation hooks', () => {
   test('EffectTags Gameplay.Effect.AuthoritativeOnly is kept in the definition', () => {
-    expect(normalizeEffect(effects.find((e) => e.Name === 'Spawn')).authoritativeOnly).toBe(true);
+    expect(normalizeEffect(effects.find((e) => e.name === 'Spawn')).authoritativeOnly).toBe(true);
     expect(normalizeEffect(effects[0]).authoritativeOnly).toBeUndefined();
   });
 
   const duel = () => {
     const group = new ControllerGroup();
-    const a = new GameplayController({ group, attributes: [{ Name: 'Power', BaseValue: 1 }, { Name: 'Health', BaseValue: 50 }], effects, abilities, anchor: [0, 0, 0] });
-    const b = new GameplayController({ group, attributes: [{ Name: 'Power', BaseValue: 1 }, { Name: 'Health', BaseValue: 50 }], effects, anchor: [1, 0, 0] });
+    const a = new GameplayController({ group, attributes: [{ name: 'Power', baseValue: 1 }, { name: 'Health', baseValue: 50 }], effects, abilities, anchor: [0, 0, 0] });
+    const b = new GameplayController({ group, attributes: [{ name: 'Power', baseValue: 1 }, { name: 'Health', baseValue: 50 }], effects, anchor: [1, 0, 0] });
     return { a, b, strike: a.grantAbility('Strike')!, summon: a.grantAbility('Summon')! };
   };
 
@@ -272,15 +272,15 @@ describe('speculation hooks', () => {
 
 describe('grants held by effect instances (§9.8, §13.8.3)', () => {
   const grantEffects = [
-    { Name: 'Kit', DurationPolicy: 'HasDuration', Duration: 4, GrantedAbilities: [{ AbilityClass: 'Watch', InputID: 'Use' }, { AbilityClass: 'Paid', Level: 2 }] },
-    { Name: 'Stance', DurationPolicy: 'HasDuration', Duration: 2, ExecutionPolicy: 'RunInSequence', GrantedAbilities: [{ AbilityClass: 'Watch' }] },
-    { Name: 'Cost', DurationPolicy: 'Instant', Modifiers: [mod('Power', 'Add', -1)] },
+    { name: 'Kit', durationPolicy: 'HasDuration', duration: 4, grantedAbilities: [{ abilityClass: 'Watch', inputId: 'Use' }, { abilityClass: 'Paid', level: 2 }] },
+    { name: 'Stance', durationPolicy: 'HasDuration', duration: 2, executionPolicy: 'RunInSequence', grantedAbilities: [{ abilityClass: 'Watch' }] },
+    { name: 'Cost', durationPolicy: 'Instant', modifiers: [mod('Power', 'Add', -1)] },
   ];
   const grantAbilities = [
-    { Name: 'Watch', Tasks: [{ Type: 'WaitGameplayEvent', Params: { EventTag: 'Event.Go' } }, { Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Cost' } }] },
-    { Name: 'Paid', Cost: 'Cost', Tasks: [{ Type: 'WaitGameplayEvent', Params: { EventTag: 'Event.Never' } }] },
+    { name: 'Watch', tasks: [{ type: 'WaitGameplayEvent', params: { eventTag: 'Event.Go' } }, { type: 'ApplyEffectToOwner', params: { effectClass: 'Cost' } }] },
+    { name: 'Paid', cost: 'Cost', tasks: [{ type: 'WaitGameplayEvent', params: { eventTag: 'Event.Never' } }] },
   ];
-  const build = () => new GameplayController({ attributes: [{ Name: 'Power', BaseValue: 10 }], effects: grantEffects, abilities: grantAbilities });
+  const build = () => new GameplayController({ attributes: [{ name: 'Power', baseValue: 10 }], effects: grantEffects, abilities: grantAbilities });
   const steps = (gc: GameplayController) => {
     gc.grantAbility('Watch');
     gc.applyEffect('Kit');

@@ -2,10 +2,10 @@
 import { describe, expect, test } from 'vitest';
 import { ControllerGroup, GameplayController, normalizeEffect, type ControllerCheckpoint } from '../../src/index.ts';
 
-const attrs = [{ Name: 'Damage', BaseValue: 0 }];
+const attrs = [{ name: 'Damage', baseValue: 0 }];
 const bleed = (extra: object = {}) => ({
-  Name: 'Bleed', DurationPolicy: 'HasDuration', Duration: 6, MaxInstances: 2,
-  Modifiers: [{ Attribute: 'Damage', Operation: 'Add', Magnitude: 10 }], GrantedTags: ['State.Bleeding'], GameplayCues: ['Cue.Bleed'], ...extra,
+  name: 'Bleed', durationPolicy: 'HasDuration', duration: 6, maxInstances: 2,
+  modifiers: [{ attribute: 'Damage', operation: 'Add', magnitude: 10 }], grantedTags: ['State.Bleeding'], gameplayCues: ['Cue.Bleed'], ...extra,
 });
 const make = (effects: object[], group = new ControllerGroup()) => {
   const gc = new GameplayController({ attributes: attrs, effects, group });
@@ -17,11 +17,11 @@ const kinds = (gc: GameplayController) => gc.events.filter((e) => e.effect === '
 
 describe('normalizeEffect: OverflowPolicy', () => {
   test('keeps RefreshDuration and ReplaceOldest, leaves Reject out, refuses an unknown value or one without MaxInstances', () => {
-    expect(normalizeEffect(bleed({ OverflowPolicy: 'ReplaceOldest' })).overflowPolicy).toBe('ReplaceOldest');
-    expect(normalizeEffect(bleed({ OverflowPolicy: 'RefreshDuration' })).overflowPolicy).toBe('RefreshDuration');
-    expect('overflowPolicy' in normalizeEffect(bleed({ OverflowPolicy: 'Reject' }))).toBe(false);
-    expect(() => normalizeEffect(bleed({ OverflowPolicy: 'Stack' }))).toThrow(/OverflowPolicy/);
-    expect(() => normalizeEffect({ ...bleed({ OverflowPolicy: 'ReplaceOldest' }), MaxInstances: undefined })).toThrow(/OverflowPolicy/);
+    expect(normalizeEffect(bleed({ overflowPolicy: 'ReplaceOldest' })).overflowPolicy).toBe('ReplaceOldest');
+    expect(normalizeEffect(bleed({ overflowPolicy: 'RefreshDuration' })).overflowPolicy).toBe('RefreshDuration');
+    expect('overflowPolicy' in normalizeEffect(bleed({ overflowPolicy: 'Reject' }))).toBe(false);
+    expect(() => normalizeEffect(bleed({ overflowPolicy: 'Stack' }))).toThrow(/overflowPolicy/);
+    expect(() => normalizeEffect({ ...bleed({ overflowPolicy: 'ReplaceOldest' }), maxInstances: undefined })).toThrow(/overflowPolicy/);
   });
 });
 
@@ -35,8 +35,8 @@ describe('At the cap (§9.6)', () => {
 
   test('rule 1, the tests come first: a blocked application at the cap replaces and refreshes nothing', () => {
     for (const policy of ['ReplaceOldest', 'RefreshDuration']) {
-      const { gc } = make([bleed({ OverflowPolicy: policy, ApplicationBlockedTags: ['State.Warded'] }),
-        { Name: 'Ward', DurationPolicy: 'Infinite', GrantedTags: ['State.Warded'] }]);
+      const { gc } = make([bleed({ overflowPolicy: policy, applicationBlockedTags: ['State.Warded'] }),
+        { name: 'Ward', durationPolicy: 'Infinite', grantedTags: ['State.Warded'] }]);
       gc.applyEffect('Bleed'); gc.advance(1); gc.applyEffect('Bleed'); gc.applyEffect('Ward');
       expect(gc.applyEffect('Bleed').outcome).toBe('rejected');
       to(gc, 6);
@@ -46,7 +46,7 @@ describe('At the cap (§9.6)', () => {
   });
 
   test('rule 2, the oldest instance: the first running in activation order, else the first waiting', () => {
-    const { gc } = make([bleed({ OverflowPolicy: 'ReplaceOldest' })]);
+    const { gc } = make([bleed({ overflowPolicy: 'ReplaceOldest' })]);
     const a = gc.applyEffect('Bleed').handle!;
     gc.advance(1);
     const b = gc.applyEffect('Bleed').handle!;
@@ -57,7 +57,7 @@ describe('At the cap (§9.6)', () => {
   });
 
   test('rule 3, RefreshDuration: no instance, ends become max(end, now + D), returns the oldest handle and takes no number', () => {
-    const { gc, cues } = make([bleed({ OverflowPolicy: 'RefreshDuration', Period: { Period: 1 } })]);
+    const { gc, cues } = make([bleed({ overflowPolicy: 'RefreshDuration', period: { period: 1 } })]);
     const a = gc.applyEffect('Bleed', { level: 2 }).handle!;
     gc.advance(1);
     const b = gc.applyEffect('Bleed').handle!;
@@ -78,7 +78,7 @@ describe('At the cap (§9.6)', () => {
   });
 
   test('rule 3, RefreshDuration never shortens, and leaves a waiting instance and the level alone', () => {
-    const { gc } = make([bleed({ OverflowPolicy: 'RefreshDuration', ExecutionPolicy: 'RunInSequence', Duration: { Type: 'ScalableFloat', Value: 6 } })]);
+    const { gc } = make([bleed({ overflowPolicy: 'RefreshDuration', executionPolicy: 'RunInSequence', duration: { type: 'ScalableFloat', value: 6 } })]);
     gc.applyEffect('Bleed', { level: 3 });
     gc.applyEffect('Bleed');
     gc.advance(1);
@@ -89,7 +89,7 @@ describe('At the cap (§9.6)', () => {
   });
 
   test('rule 4, ReplaceOldest under RunInParallel: new instance first, then the oldest is removed', () => {
-    const { gc, cues } = make([bleed({ OverflowPolicy: 'ReplaceOldest' })]);
+    const { gc, cues } = make([bleed({ overflowPolicy: 'ReplaceOldest' })]);
     gc.applyEffect('Bleed'); gc.advance(1); gc.applyEffect('Bleed'); gc.advance(1);
     expect(gc.applyEffect('Bleed').outcome).toBe('applied');
     expect(kinds(gc)).toEqual(['applied@0', 'applied@1', 'applied@2', 'removed@2']);
@@ -98,7 +98,7 @@ describe('At the cap (§9.6)', () => {
   });
 
   test('rule 4, ReplaceOldest under RunInSequence: queued, then the running one is removed and its successor starts', () => {
-    const { gc } = make([bleed({ OverflowPolicy: 'ReplaceOldest', ExecutionPolicy: 'RunInSequence' })]);
+    const { gc } = make([bleed({ overflowPolicy: 'ReplaceOldest', executionPolicy: 'RunInSequence' })]);
     gc.applyEffect('Bleed'); gc.advance(1); gc.applyEffect('Bleed'); gc.advance(1);
     expect(gc.applyEffect('Bleed').outcome).toBe('queued');
     to(gc, 14);
@@ -106,7 +106,7 @@ describe('At the cap (§9.6)', () => {
   });
 
   test('rule 5, what is observed: with MaxInstances 1 no tag or cue count reaches 0, and the new level is the one read', () => {
-    const { gc, cues } = make([bleed({ OverflowPolicy: 'ReplaceOldest', MaxInstances: 1 })]);
+    const { gc, cues } = make([bleed({ overflowPolicy: 'ReplaceOldest', maxInstances: 1 })]);
     gc.applyEffect('Bleed', { level: 1 });
     gc.advance(3);
     gc.applyEffect('Bleed', { level: 2 });
@@ -118,15 +118,15 @@ describe('At the cap (§9.6)', () => {
   });
 
   test('rule 6, who holds the handle: removing what a refreshing application returned removes the oldest instance', () => {
-    const { gc } = make([bleed({ OverflowPolicy: 'RefreshDuration' })]);
+    const { gc } = make([bleed({ overflowPolicy: 'RefreshDuration' })]);
     gc.applyEffect('Bleed'); gc.advance(1); const b = gc.applyEffect('Bleed').handle; gc.advance(1);
     expect(gc.removeEffect(gc.applyEffect('Bleed').handle!)).toBe(true);
     expect(gc.activeEffects().map((e) => e.handle)).toEqual([b]);
   });
 
   test('no effect under RunInMerge or on an Instant effect', () => {
-    const { gc } = make([bleed({ OverflowPolicy: 'ReplaceOldest', MaxInstances: 1, ExecutionPolicy: 'RunInMerge' }),
-      { Name: 'Hit', DurationPolicy: 'Instant', MaxInstances: 1, OverflowPolicy: 'RefreshDuration', Modifiers: [{ Attribute: 'Damage', Operation: 'Add', Magnitude: 1 }] }]);
+    const { gc } = make([bleed({ overflowPolicy: 'ReplaceOldest', maxInstances: 1, executionPolicy: 'RunInMerge' }),
+      { name: 'Hit', durationPolicy: 'Instant', maxInstances: 1, overflowPolicy: 'RefreshDuration', modifiers: [{ attribute: 'Damage', operation: 'Add', magnitude: 1 }] }]);
     gc.applyEffect('Bleed');
     expect(gc.applyEffect('Bleed').outcome).toBe('merged');
     expect(gc.applyEffect('Hit').outcome).toBe('applied');
@@ -134,7 +134,7 @@ describe('At the cap (§9.6)', () => {
   });
 
   test('a restored controller behaves the same at the cap (§14)', () => {
-    const effects = [bleed({ OverflowPolicy: 'ReplaceOldest' })];
+    const effects = [bleed({ overflowPolicy: 'ReplaceOldest' })];
     const run = (restore: boolean) => {
       let { gc } = make(effects);
       gc.applyEffect('Bleed'); gc.advance(1); gc.applyEffect('Bleed'); gc.advance(1);
@@ -156,7 +156,7 @@ describe('At the cap: an instance being removed (§9.8 rule 6)', () => {
   // application made from inside its removal.
   const during = (cap: number) => {
     const group = new ControllerGroup();
-    const { gc } = make([bleed({ OverflowPolicy: 'ReplaceOldest', MaxInstances: cap })], group);
+    const { gc } = make([bleed({ overflowPolicy: 'ReplaceOldest', maxInstances: cap })], group);
     const first = gc.applyEffect('Bleed').handle!;
     gc.advance(1);
     for (let k = 1; k < cap; k++) gc.applyEffect('Bleed');

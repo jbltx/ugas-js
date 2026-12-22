@@ -9,14 +9,14 @@ import { arenaFiles } from './helpers.ts';
 
 const base = loadGame(arenaFiles()).game;
 
-const regen = { Name: 'GE_Regen', DurationPolicy: 'HasDuration', Duration: 4, Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: 1 }] };
-const armor = { Name: 'GE_Armor', DurationPolicy: 'Infinite', Modifiers: [{ Attribute: 'Armor', Operation: 'Add', Magnitude: 2 }] };
+const regen = { name: 'GE_Regen', durationPolicy: 'HasDuration', duration: 4, modifiers: [{ attribute: 'Health', operation: 'Add', magnitude: 1 }] };
+const armor = { name: 'GE_Armor', durationPolicy: 'Infinite', modifiers: [{ attribute: 'Armor', operation: 'Add', magnitude: 2 }] };
 
 /** The arena game, with these controller configurations and two more effects, in memory (no schema check). */
 function gameWith(configs: Record<string, unknown>[]): Game {
   const byType = { ...base.byType };
   byType.gameplay_controller = { ...byType.gameplay_controller };
-  for (const c of configs) byType.gameplay_controller[c.Name as string] = c;
+  for (const c of configs) byType.gameplay_controller[c.name as string] = c;
   byType.gameplay_effect = { ...byType.gameplay_effect, GE_Regen: regen, GE_Armor: armor };
   return { entities: [...base.entities, ...configs.map((entity) => ({ path: 'mem.yaml', entity })),
     { path: 'mem.yaml', entity: regen }, { path: 'mem.yaml', entity: armor }], byType };
@@ -24,17 +24,17 @@ function gameWith(configs: Record<string, unknown>[]): Game {
 
 // controller_short_forms.yaml, on the arena's names: a string and an object entry mixed in each list.
 const short = {
-  Name: 'Short',
-  AttributeSets: ['VitalStatsSet', { Name: 'CombatStatsSet', Attributes: [{ Name: 'Armor', BaseValue: 3 }] }],
-  GrantedAbilities: ['FireballAbility', { AbilityClass: 'FireballAbility', Level: 2, InputID: 'Fire' }],
-  StartupEffects: ['GE_Regen', { EffectClass: 'GE_Armor', Level: 1 }],
+  name: 'Short',
+  attributeSets: ['VitalStatsSet', { name: 'CombatStatsSet', attributes: [{ name: 'Armor', baseValue: 3 }] }],
+  abilities: ['FireballAbility', { abilityClass: 'FireballAbility', level: 2, inputId: 'Fire' }],
+  startupEffects: ['GE_Regen', { effectClass: 'GE_Armor', level: 1 }],
 };
 const long = {
-  Name: 'Long',
-  OwnerActor: {},
-  AttributeSets: [{ Name: 'VitalStatsSet' }, { Name: 'CombatStatsSet', Attributes: [{ Name: 'Armor', BaseValue: 3 }] }],
-  GrantedAbilities: [{ AbilityClass: 'FireballAbility' }, { AbilityClass: 'FireballAbility', Level: 2, InputID: 'Fire' }],
-  StartupEffects: [{ EffectClass: 'GE_Regen' }, { EffectClass: 'GE_Armor', Level: 1 }],
+  name: 'Long',
+  ownerActor: {},
+  attributeSets: [{ name: 'VitalStatsSet' }, { name: 'CombatStatsSet', attributes: [{ name: 'Armor', baseValue: 3 }] }],
+  abilities: [{ abilityClass: 'FireballAbility' }, { abilityClass: 'FireballAbility', level: 2, inputId: 'Fire' }],
+  startupEffects: [{ effectClass: 'GE_Regen' }, { effectClass: 'GE_Armor', level: 1 }],
 };
 
 function observe(game: Game, name: string) {
@@ -61,25 +61,25 @@ describe('§4.6: string entries in a controller configuration', () => {
   test('an unknown set, ability or effect is refused the same way in both spellings', () => {
     const msg = (field: string, s: unknown, l: unknown) => {
       const run = (entry: unknown) => {
-        const game = gameWith([{ Name: 'C', AttributeSets: ['VitalStatsSet'], [field]: [entry] }]);
+        const game = gameWith([{ name: 'C', attributeSets: ['VitalStatsSet'], [field]: [entry] }]);
         try { const gc = controllerFromConfig(game, 'C'); return JSON.stringify(gc.refusedGrants()); } catch (e) { return (e as Error).message; }
       };
       const x = run(s);
       expect(x).toBe(run(l));
       return x;
     };
-    expect(msg('AttributeSets', 'NoSet', { Name: 'NoSet' })).toMatch(/AttributeSets\[0\]: no attribute_set named "NoSet"/);
-    expect(msg('GrantedAbilities', 'GA_None', { AbilityClass: 'GA_None' })).toMatch(/GA_None/);
-    expect(msg('StartupEffects', 'GE_None', { EffectClass: 'GE_None' })).toMatch(/StartupEffects\[0\] \(GE_None\)/);
+    expect(msg('attributeSets', 'NoSet', { name: 'NoSet' })).toMatch(/attributeSets\[0\]: no attribute_set named "NoSet"/);
+    expect(msg('abilities', 'GA_None', { abilityClass: 'GA_None' })).toMatch(/GA_None/);
+    expect(msg('startupEffects', 'GE_None', { effectClass: 'GE_None' })).toMatch(/startupEffects\[0\] \(GE_None\)/);
   });
 
   test('an entry that is neither a string nor an object is still refused', () => {
     const run = (field: string, entry: unknown) => () =>
-      controllerFromConfig(gameWith([{ Name: 'C', AttributeSets: field === 'AttributeSets' ? [entry] : ['VitalStatsSet'], [field]: [entry] }]), 'C');
+      controllerFromConfig(gameWith([{ name: 'C', attributeSets: field === 'attributeSets' ? [entry] : ['VitalStatsSet'], [field]: [entry] }]), 'C');
     for (const entry of [7, null]) {
-      expect(run('AttributeSets', entry)).toThrow(/AttributeSets\[0\] names no set/);
-      expect(run('GrantedAbilities', entry)).toThrow(/GrantedAbilities\[0\] names no AbilityClass/);
-      expect(run('StartupEffects', entry)).toThrow(/StartupEffects\[0\] names no EffectClass/);
+      expect(run('attributeSets', entry)).toThrow(/attributeSets\[0\] names no set/);
+      expect(run('abilities', entry)).toThrow(/abilities\[0\] names no abilityClass/);
+      expect(run('startupEffects', entry)).toThrow(/startupEffects\[0\] names no effectClass/);
     }
   });
 
@@ -95,38 +95,38 @@ describe('§4.6: string entries in a controller configuration', () => {
   });
 
   test("a scene placement's StartupEffects entry has the same short form (§18.2)", () => {
-    const world = (entries: unknown[]) => createWorld(base, undefined, { scene: { Name: 'S', Placements: [{ Controller: 'Goblin', InstanceId: 'g', StartupEffects: entries }] } });
+    const world = (entries: unknown[]) => createWorld(base, undefined, { scene: { name: 'S', placements: [{ controller: 'Goblin', instanceId: 'g', startupEffects: entries }] } });
     const seen = (entries: unknown[]) => {
       const w = world(entries);
       w.advance(1);
       return JSON.parse(JSON.stringify({ snapshot: w.getSnapshot(), save: w.save() }));
     };
-    expect(seen(['LavaBurnEffect', { EffectClass: 'LavaBurnEffect', Level: 2 }])).toEqual(seen([{ EffectClass: 'LavaBurnEffect' }, { EffectClass: 'LavaBurnEffect', Level: 2 }]));
+    expect(seen(['LavaBurnEffect', { effectClass: 'LavaBurnEffect', level: 2 }])).toEqual(seen([{ effectClass: 'LavaBurnEffect' }, { effectClass: 'LavaBurnEffect', level: 2 }]));
     expect(seen(['LavaBurnEffect'])).not.toEqual(seen([]));
     // The same refusal in both spellings, and an entry that is neither is still refused.
     const message = (entries: unknown[]) => { try { world(entries); } catch (e) { return (e as Error).message; } return 'accepted'; };
-    expect(message(['Nope'])).toBe(message([{ EffectClass: 'Nope' }]));
+    expect(message(['Nope'])).toBe(message([{ effectClass: 'Nope' }]));
     expect(message(['Nope'])).not.toBe('accepted');
-    expect(message([7])).toMatch(/StartupEffects\[0\] is not an \{EffectClass, Level\} entry/);
-    expect(message([null])).toMatch(/StartupEffects\[0\] is not an \{EffectClass, Level\} entry/);
+    expect(message([7])).toMatch(/startupEffects\[0\] is not an \{effectClass, level\} entry/);
+    expect(message([null])).toMatch(/startupEffects\[0\] is not an \{effectClass, level\} entry/);
   });
 });
 
 describe('§9.4.2: a number magnitude', () => {
-  const sf = (Value: number) => ({ Type: 'ScalableFloat', Value });
+  const sf = (value: number) => ({ type: 'ScalableFloat', value });
   const effect = (d: unknown, m: unknown, r: unknown) => ({
-    Name: 'GE_Haste', DurationPolicy: 'HasDuration', Duration: d,
-    Modifiers: [{ Attribute: 'Health', Operation: 'Add', Magnitude: m }, { Attribute: 'Power', Operation: 'Multiply', Magnitude: m }],
-    ...(r !== undefined && { Area: { Shape: 'Sphere', Radius: r } }),
+    name: 'GE_Haste', durationPolicy: 'HasDuration', duration: d,
+    modifiers: [{ attribute: 'Health', operation: 'Add', magnitude: m }, { attribute: 'Power', operation: 'Multiply', magnitude: m }],
+    ...(r !== undefined && { area: { shape: 'Sphere', radius: r } }),
   });
 
-  test('normalizeEffect reads a number Magnitude, Duration and Area.Radius as the ScalableFloat Value', () => {
+  test('normalizeEffect reads a number Magnitude, Duration and area.radius as the ScalableFloat Value', () => {
     expect(normalizeEffect(effect(5, 0.25, 3))).toEqual(normalizeEffect(effect(sf(5), sf(0.25), sf(3))));
   });
 
   test('applied, both spellings give the same values and events, expiring at the same instant', () => {
     const run = (e: object) => {
-      const gc = new GameplayController({ attributes: [{ Name: 'Health', BaseValue: 100 }, { Name: 'Power', BaseValue: 4 }], effects: [e] });
+      const gc = new GameplayController({ attributes: [{ name: 'Health', baseValue: 100 }, { name: 'Power', baseValue: 4 }], effects: [e] });
       gc.applyEffect('GE_Haste');
       const mid = [gc.currentValue('Health'), gc.currentValue('Power')];
       gc.advance(6);
@@ -140,7 +140,7 @@ describe('§9.4.2: a number magnitude', () => {
   test('a number Duration of 0 or below, or a number Radius of 0, is refused as Value: 0 is', () => {
     const code = (e: object) => { try { normalizeEffect(e); return 'ok'; } catch (x) { return [(x as { code?: string }).code, (x as Error).message]; } };
     for (const d of [0, -1]) expect(code(effect(d, 1, undefined))).toEqual(code(effect(sf(d), 1, undefined)));
-    expect(code(effect(0, 1, undefined))).toEqual(['data-refused', 'effect "GE_Haste": Duration: must be positive']);
+    expect(code(effect(0, 1, undefined))).toEqual(['data-refused', 'effect "GE_Haste": duration: must be positive']);
     const r0 = code(effect(1, 1, 0)) as string[];
     const rv = code(effect(1, 1, sf(0))) as string[];
     expect(r0[0]).toBe('data-refused');
@@ -148,34 +148,34 @@ describe('§9.4.2: a number magnitude', () => {
   });
 
   test("an effect's GrantedAbilities entry has no string short form (§9.8)", () => {
-    expect(() => normalizeEffect({ Name: 'GE_B', DurationPolicy: 'Infinite', GrantedAbilities: ['GA_X'] })).toThrow(/GrantedAbilities\[0\]/);
+    expect(() => normalizeEffect({ name: 'GE_B', durationPolicy: 'Infinite', grantedAbilities: ['GA_X'] })).toThrow(/grantedAbilities\[0\]/);
   });
 
   test('Period is unchanged: a number or a static ScalableFloat', () => {
-    const p = (Period: unknown) => normalizeEffect({ Name: 'P', DurationPolicy: 'Infinite', Period: { Period } }).period;
+    const p = (period: unknown) => normalizeEffect({ name: 'P', durationPolicy: 'Infinite', period: { period } }).period;
     expect(p(2)).toEqual(p(sf(2)));
   });
 });
 
 describe('through a game directory: loadGame validates with the pinned schema', () => {
-  const V = 'https://ugas.jbltx.com/v1.0.0-draft.31/schemas';
+  const V = 'https://ugas.jbltx.com/v1.0.0-draft.32/schemas';
   const doc = (type: string, body: string) => `$schema: ${V}/${type}.json\n${body}`;
   // The same additions to the arena game, written with every short form and with none.
   const written = (shortForms: boolean): Game => {
     const s = shortForms;
     const text = [
-      doc('gameplay_tag', `Tags:\n${s ? '  - State.Slimy\n' : '  - Tag: State.Slimy\n'}`),
-      doc('gameplay_effect', `Name: GE_Regen\nDurationPolicy: HasDuration\nDuration: ${s ? '4' : '{ Type: ScalableFloat, Value: 4 }'}\nModifiers:\n  - Attribute: Health\n    Operation: Add\n    Magnitude: ${s ? '1' : '{ Type: ScalableFloat, Value: 1 }'}\n`),
-      doc('gameplay_effect', `Name: GE_Armor\nDurationPolicy: Infinite\nModifiers:\n  - Attribute: Armor\n    Operation: Add\n    Magnitude: ${s ? '2' : '{ Type: ScalableFloat, Value: 2 }'}\n`),
+      doc('gameplay_tag', `tags:\n${s ? '  - State.Slimy\n' : '  - tag: State.Slimy\n'}`),
+      doc('gameplay_effect', `name: GE_Regen\ndurationPolicy: HasDuration\nduration: ${s ? '4' : '{ type: ScalableFloat, value: 4 }'}\nmodifiers:\n  - attribute: Health\n    operation: Add\n    magnitude: ${s ? '1' : '{ type: ScalableFloat, value: 1 }'}\n`),
+      doc('gameplay_effect', `name: GE_Armor\ndurationPolicy: Infinite\nmodifiers:\n  - attribute: Armor\n    operation: Add\n    magnitude: ${s ? '2' : '{ type: ScalableFloat, value: 2 }'}\n`),
       doc('gameplay_controller', [
-        'Name: Slime',
-        ...(s ? [] : ['OwnerActor: {}']),
-        'AttributeSets:', s ? '  - VitalStatsSet' : '  - Name: VitalStatsSet', '  - Name: CombatStatsSet\n    Attributes:\n      - Name: Armor\n        BaseValue: 3',
-        'GrantedAbilities:', s ? '  - FireballAbility' : '  - AbilityClass: FireballAbility', '  - AbilityClass: FireballAbility\n    Level: 2\n    InputID: Fire',
-        'StartupEffects:', s ? '  - GE_Regen' : '  - EffectClass: GE_Regen', '  - EffectClass: GE_Armor\n    Level: 1',
-        'OwnedTags:\n  - State.Slimy', '',
+        'name: Slime',
+        ...(s ? [] : ['ownerActor: {}']),
+        'attributeSets:', s ? '  - VitalStatsSet' : '  - name: VitalStatsSet', '  - name: CombatStatsSet\n    attributes:\n      - name: Armor\n        baseValue: 3',
+        'abilities:', s ? '  - FireballAbility' : '  - abilityClass: FireballAbility', '  - abilityClass: FireballAbility\n    level: 2\n    inputId: Fire',
+        'startupEffects:', s ? '  - GE_Regen' : '  - effectClass: GE_Regen', '  - effectClass: GE_Armor\n    level: 1',
+        'ownedTags:\n  - State.Slimy', '',
       ].join('\n')),
-      doc('scene', `Name: Meadow\nPlacements:\n  - Controller: Slime\n    InstanceId: slime-1\n    StartupEffects:\n${s ? '      - GE_Regen' : '      - EffectClass: GE_Regen'}\n      - EffectClass: GE_Armor\n        Level: 2\n`),
+      doc('scene', `name: Meadow\nplacements:\n  - controller: Slime\n    instanceId: slime-1\n    startupEffects:\n${s ? '      - GE_Regen' : '      - effectClass: GE_Regen'}\n      - effectClass: GE_Armor\n        level: 2\n`),
     ].join('---\n');
     const { game, issues } = loadGame([...arenaFiles(), { path: 'slime.yaml', text }]);
     expect(issues).toEqual([]);
@@ -197,9 +197,9 @@ describe('through a game directory: loadGame validates with the pinned schema', 
 
   test('what has no short form is still an issue: a string in an effect\'s GrantedAbilities, a number Duration of 0', () => {
     const bad = (body: string) => loadGame([...arenaFiles(), { path: 'bad.yaml', text: doc('gameplay_effect', body) }]).issues.length;
-    expect(bad('Name: GE_Bless\nDurationPolicy: Infinite\nGrantedAbilities:\n  - FireballAbility\n')).toBeGreaterThan(0);
-    expect(bad('Name: GE_Blink\nDurationPolicy: HasDuration\nDuration: 0\n')).toBeGreaterThan(0);
-    expect(bad('Name: GE_Blink\nDurationPolicy: HasDuration\nDuration: 2\n')).toBe(0);
+    expect(bad('name: GE_Bless\ndurationPolicy: Infinite\ngrantedAbilities:\n  - FireballAbility\n')).toBeGreaterThan(0);
+    expect(bad('name: GE_Blink\ndurationPolicy: HasDuration\nduration: 0\n')).toBeGreaterThan(0);
+    expect(bad('name: GE_Blink\ndurationPolicy: HasDuration\nduration: 2\n')).toBe(0);
   });
 });
 

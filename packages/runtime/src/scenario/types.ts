@@ -4,8 +4,8 @@ import type { SaveRefusalReason } from '../errors.ts';
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
-/** A saved stream as a `saved` check writes it (§9.5.1): `State` decimal text, `Draws` the raw words drawn. */
-export interface SavedStream { State: string; Draws: number }
+/** A saved stream as a `saved` check writes it (§9.5.1): `state` decimal text, `draws` the raw words drawn. */
+export interface SavedStream { state: string; draws: number }
 
 /** One scenario of conformance/core or conformance/engine. */
 export interface CoreScenario {
@@ -25,18 +25,18 @@ export interface CoreScenario {
      * Series D (random draws): the Seed of the controller stream, unsigned 64-bit decimal text
      * (§9.5 rules 3 and 5), of the world's one controller: with `controllers` or a `scene`, each
      * entry or configuration has its own `seed` instead. Required when an effect of the
-     * world has `Executions`. An inline effect's `Executions` entries are `{ "Roll": { Attribute,
-     * Min, Max, Scale } }` (see `rollCalculation` in the driver).
+     * world has `executions`. An inline effect's `executions` entries are `{ "roll": { attribute,
+     * min, max, scale } }` (see `rollCalculation` in the driver).
      */
     seed?: string;
-    /** The configuration's `GrantedAbilities` (§4.6): made at creation, in listed order. */
+    /** The configuration's `abilities` (§4.6): made at creation, in listed order. */
     grants?: GrantEntry[];
     /**
      * The abilities, written with the ability entity's field names (`gameplay_ability`, §8.7):
      * shared by every controller. Without them an inline world activates nothing (README, "Ability activation").
      */
     abilities?: Json[] };
-  /** `scene`: a scene entity's `Name` in the pack, or a scene written inline. */
+  /** `scene`: a scene entity's `name` in the pack, or a scene written inline. */
   pack?: { name: string; controller?: string; controllers?: Json[]; scene?: string | { [key: string]: Json }; [key: string]: Json | undefined };
   /**
    * An `activate` entry (series E, ability activation) has no `apply`. A `move` entry sets a
@@ -53,15 +53,15 @@ export interface CoreScenario {
     destroy?: string;
     /** With `activate`: the attempt's `PredictionKey.Seed` (§13.8.1), Sub 0. Absent: no `PredictionKey`. */
     seed?: string;
-    /** With `apply`: the application's `Level` (§9.9), 1 when absent. */
+    /** With `apply`: the application's `level` (§9.9), 1 when absent. */
     level?: number;
     /**
-     * With `apply` of an effect that declares `Area`: the `EffectContext.WorldOrigin` the
+     * With `apply` of an effect that declares `area`: the `EffectContext.WorldOrigin` the
      * application supplies (§9.9, §17.3 rule 3). Absent: none is supplied.
      */
     origin?: [number, number, number];
     /**
-     * The title unloads the scene of this `Name` now (§18.3), from outside any operation. The ids of
+     * The title unloads the scene of this `name` now (§18.3), from outside any operation. The ids of
      * the instances it destroyed may still be named: checks read their final state, and an `apply`
      * or `activate` naming one is rejected.
      */
@@ -95,15 +95,15 @@ export interface CoreScenario {
     /**
      * An offline advance (§14.5) of a document: a save's name, an earlier advance's `as`, or a
      * `GCSnapshot` written in the scenario. `by` is the elapsed tick time, `as` names the result,
-     * `timestamp` is the clock reading written as `CaptureTimestamp`. Nothing in the controller changes.
+     * `timestamp` is the clock reading written as `captureTimestamp`. Nothing in the controller changes.
      */
     advance?: string | Json; by?: number; as?: string; timestamp?: number }[];
   duration: number;
   expect: CoreExpectation[];
 }
 
-/** One `GrantedAbilities` entry (§4.6, §9.8). */
-export interface GrantEntry { AbilityClass: string; Level?: number; InputID?: string }
+/** One `abilities` (configuration, §4.6) or `grantedAbilities` (effect, §9.8) entry. */
+export interface GrantEntry { abilityClass: string; level?: number; inputId?: string }
 
 /**
  * One grant an `activate` entry names: held by the instance an `apply` entry created (its
@@ -140,7 +140,7 @@ export type CoreExpectation =
   /** `report: true` in place of `count`: the count is observed and asserted by nothing here (the advance pass). */
   | { check: 'executions'; controller?: string; effect: string; count?: number; until?: number; report?: true }
   /**
-   * An `apply` entry of an effect with `Area` is an area application (§17.3): `made` with its
+   * An `apply` entry of an effect with `area` is an area application (§17.3): `made` with its
    * `targets` in order and what each target's application did, or `rejected` when it failed.
    */
   | { check: 'application'; id: string; outcome: Outcome | 'made'; targets?: AreaTargetOutcome[] }
@@ -157,18 +157,18 @@ export type CoreExpectation =
   | { check: 'scene'; loaded: boolean }
   /**
    * The snapshot a `save` entry wrote (§14.2, §14.3; series S): `base` compares its Base
-   * Values, `effects` its whole `ActiveEffects` list, record by record (`QueueIndex` written flat).
+   * Values, `effects` its whole `activeEffects` list, record by record (`queueIndex` written flat).
    */
   | { check: 'saved'; save: string; base?: Record<string, number>; effects?: { [key: string]: Json }[];
-      /** The document's `GrantedAbilities`, compared without `Handle`. */
+      /** The document's `grantedAbilities`, compared without `handle`. */
       grants?: { [key: string]: Json }[];
-      /** What an advance changes (§14.5): any `CurrentValue` copy present, `ActivationOrder` on every running record (`false`: none), the `CaptureTimestamp` (null: none), the last handles written. */
+      /** What an advance changes (§14.5): any `currentValue` copy present, `activationOrder` on every running record (`false`: none), the `captureTimestamp` (null: none), the last handles written. */
       copies?: boolean; activation_order?: boolean; capture_timestamp?: number | null;
-      /** The `LastEffectHandle` / `LastGrantHandle` written, as numbers; null: absent; a key left out asserts nothing. */
+      /** The `lastEffectHandle` / `lastGrantHandle` written, as numbers; null: absent; a key left out asserts nothing. */
       last_handles?: { effect?: number | null; grant?: number | null };
       /**
-       * The snapshot's `Stream`, the controller stream (§14.3.6): `State` and `Draws`, compared
-       * exactly. A record of `effects` may hold `Stream` in the same shape, or null (it has none);
+       * The snapshot's `stream`, the controller stream (§14.3.6): `state` and `draws`, compared
+       * exactly. A record of `effects` may hold `stream` in the same shape, or null (it has none);
        * left out, either asserts nothing.
        */
       stream?: SavedStream;
@@ -183,8 +183,8 @@ export type CoreExpectation =
       controller?: string; time?: number;
       instances?: { id: string; position?: [number, number, number] | null; controller?: string; team?: string }[];
       order?: { controller: string; effect: string }[];
-      /** Each `Regions` membership, its handles read as positions in `ActiveEffects`. */
-      regions?: { Region: string; AppliedEffects: number[] }[] }
+      /** Each `regions` membership, its handles read as positions in `activeEffects`. */
+      regions?: { region: string; appliedEffects: number[] }[] }
   /** Every grant of the controller in grant order (§8.1), at one moment. */
   | { check: 'grants'; controller?: string; at?: number; after?: string; before?: string; grants: ObservedGrant[] }
   /** What an `ungrant` entry's `RemoveAbility` call returned (§4.5, §9.8 rule 5). */
@@ -230,7 +230,7 @@ export interface CoreObservation {
   outcome?: Outcome | 'made' | ActivationOutcome | LoadOutcome | AdvanceOutcome;
   /** `application` of an area application that was made: its targets in order. */
   targets?: AreaTargetOutcome[];
-  /** `advance`: whether the advanced document's `LastGrantHandle` is above its source's. */
+  /** `advance`: whether the advanced document's `lastGrantHandle` is above its source's. */
   issues_grant_handles?: boolean;
   /** `missed`: the list an advance returned. */
   list?: MissedEntry[];

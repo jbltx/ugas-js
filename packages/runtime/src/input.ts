@@ -1,4 +1,6 @@
 import bundle from '@ugas/spec/schemas/bundle.json' with { type: 'json' };
+import { schemaType } from '@ugas/spec/references';
+import { UgasError, wrongKind } from './errors.ts';
 import type { Game } from './game.ts';
 
 export interface MoveKeys {
@@ -14,31 +16,31 @@ const WASD: MoveKeys = { up: 'Key.W', down: 'Key.S', left: 'Key.A', right: 'Key.
 const PLATFORM = 'PC';
 
 /**
- * The game's input mappings, grouped by (`ActionSet`, `Platform`) pair; a mapping with no `Platform`
+ * The game's input mappings, grouped by (`actionSet`, `platform`) pair; a mapping with no `platform`
  * has the pair key `undefined`. A game has at most one mapping per pair: a repeated pair is an
  * authoring error and none of its mappings apply. Sets in order of their first mapping.
  */
 function mappingPairs(game: Game): Map<string, Map<string | undefined, any[]>> {
   const pairs = new Map<string, Map<string | undefined, any[]>>();
   for (const { entity } of game.entities) {
-    if (!String(entity.$schema).endsWith('/input_mapping.json')) continue;
-    const perSet = pairs.get(entity.ActionSet) ?? new Map<string | undefined, any[]>();
-    pairs.set(entity.ActionSet, perSet);
-    const platform = entity.Platform as string | undefined;
+    if (schemaType(entity) !== 'input_mapping') continue;
+    const perSet = pairs.get(entity.actionSet) ?? new Map<string | undefined, any[]>();
+    pairs.set(entity.actionSet, perSet);
+    const platform = entity.platform as string | undefined;
     perSet.set(platform, [...(perSet.get(platform) ?? []), entity]);
   }
   return pairs;
 }
 
-/** Move keys from the game's PC input_mapping (CompositeInputs of the `Move` binding), else WASD. */
+/** Move keys from the game's PC input_mapping (compositeInputs of the `Move` binding), else WASD. */
 export function moveKeys(game: Game): MoveKeys {
   for (const perSet of mappingPairs(game).values()) {
     const mappings = perSet.get(PLATFORM) ?? [];
     if (mappings.length !== 1) continue;
     const entity = mappings[0];
-    const c = (entity.Bindings ?? []).find((b: any) => b.Action === 'Move')?.CompositeInputs;
-    if (c?.Up && c.Down && c.Left && c.Right) {
-      return { up: c.Up.Input, down: c.Down.Input, left: c.Left.Input, right: c.Right.Input };
+    const c = (entity.bindings ?? []).find((b: any) => b.action === 'Move')?.compositeInputs;
+    if (c?.up && c.down && c.left && c.right) {
+      return { up: c.up.input, down: c.down.input, left: c.left.input, right: c.right.input };
     }
   }
   return WASD;
@@ -93,11 +95,11 @@ export interface ActionDefinition {
   name: string;
   valueType: string;
   trigger: TriggerBehavior;
-  /** `ConsumeInput` (§11.2), default true. */
+  /** `consumeInput` (§11.2), default true. */
   consume?: boolean;
-  /** `TapThreshold` in seconds (schema default 0.2): the longest press a tap counts, inclusive (§11.2 "Taps"). */
+  /** `tapThreshold` in seconds (schema default 0.2): the longest press a tap counts, inclusive (§11.2 "Taps"). */
   tapThreshold?: number;
-  /** `DoubleTapWindow` in seconds (schema default 0.3): first tap's release to second tap's press, inclusive. */
+  /** `doubleTapWindow` in seconds (schema default 0.3): first tap's release to second tap's press, inclusive. */
   doubleTapWindow?: number;
 }
 
@@ -108,7 +110,7 @@ export interface ActionSetDefinition {
   exclusive: boolean;
   requiredTags: string[];
   blockedTags: string[];
-  /** `InputBuffer` (§11.7), present when `Enabled`: window in seconds and maximum entries. */
+  /** `inputBuffer` (§11.7), present when `enabled`: window in seconds and maximum entries. */
   buffer?: { window: number; max: number };
 }
 
@@ -123,10 +125,10 @@ type Step = (v: number) => number;
 /**
  * One binding of an Action (§11.5). A chord is on when all its inputs are, any other binding when one
  * is. `steps`: the modifier pipeline each input value of a Digital or Axis1D binding goes through
- * (§11.6). `hold`: its `HoldThreshold` in seconds.
+ * (§11.6). `hold`: its `holdThreshold` in seconds.
  */
 interface Binding {
-  /** Its mapping, its index there, and `i` (its `Inputs`) or `c` (its `CompositeInputs`). */
+  /** Its mapping, its index there, and `i` (its `inputs`) or `c` (its `compositeInputs`). */
   key: string;
   /** Its slots' Device Inputs, as text: a binding whose `sig` changed is a new binding (§11.8). */
   sig: string;
@@ -160,39 +162,39 @@ const deadZoneScale = (a: number, inner: number, outer: number) =>
   a <= inner ? 0 : inner >= outer || a >= outer ? 1 : (a - inner) / (outer - inner);
 
 /**
- * The §11.6 `Custom` curve of `CurvePoints`, read in ascending `In` whatever their written order:
- * linear between the two points around `t`, the first `Out` at or below the first `In`, the last
- * `Out` at or above the last `In`; one point is a constant. A string for an authoring error: a
- * point without numeric `In` and `Out`, or two points with the same `In`.
+ * The §11.6 `Custom` curve of `curvePoints`, read in ascending `in` whatever their written order:
+ * linear between the two points around `t`, the first `out` at or below the first `in`, the last
+ * `out` at or above the last `in`; one point is a constant. A string for an authoring error: a
+ * point without numeric `in` and `out`, or two points with the same `in`.
  */
 function customCurve(points: readonly any[]): ((t: number) => number) | string {
-  if (!points.every((q) => typeof q?.In === 'number' && typeof q?.Out === 'number')) return 'a CurvePoints point lacks a numeric In or Out (§11.6)';
-  const pts = [...points].sort((a, b) => a.In - b.In) as { In: number; Out: number }[];
-  for (let i = 1; i < pts.length; i++) if (pts[i].In === pts[i - 1].In) return `two CurvePoints have In ${pts[i].In} (§11.6)`;
+  if (!points.every((q) => typeof q?.in === 'number' && typeof q?.out === 'number')) return 'a curvePoints point lacks a numeric in or out (§11.6)';
+  const pts = [...points].sort((a, b) => a.in - b.in) as { in: number; out: number }[];
+  for (let i = 1; i < pts.length; i++) if (pts[i].in === pts[i - 1].in) return `two curvePoints have in ${pts[i].in} (§11.6)`;
   return (t) => {
-    if (t <= pts[0].In) return pts[0].Out;
+    if (t <= pts[0].in) return pts[0].out;
     for (let i = 1; i < pts.length; i++) {
       const a = pts[i - 1], b = pts[i];
-      if (t < b.In) return a.Out + ((t - a.In) / (b.In - a.In)) * (b.Out - a.Out);
+      if (t < b.in) return a.out + ((t - a.in) / (b.in - a.in)) * (b.out - a.out);
     }
-    return pts[pts.length - 1].Out;
+    return pts[pts.length - 1].out;
   };
 }
 
 /**
  * The §11.6 response curve `f` of a non-negative length (`Custom` with no points is `Linear`); a
- * string for an authoring error in `CurvePoints`, undefined for an unknown `CurveType`.
+ * string for an authoring error in `curvePoints`, undefined for an unknown `curveType`.
  */
 function responseCurve(p: Record<string, any>): ((t: number) => number) | string | undefined {
-  const type = p.CurveType ?? 'Linear';
+  const type = p.curveType ?? 'Linear';
   if (type === 'Linear') return (t) => t;
-  if (type === 'Exponential') { const e = p.Exponent ?? 1; return (t) => t ** e; }
+  if (type === 'Exponential') { const e = p.exponent ?? 1; return (t) => t ** e; }
   if (type === 'SCurve') return (t) => { const u = Math.min(t, 1); return u * u * (3 - 2 * u); };
-  if (type === 'Custom') return (p.CurvePoints ?? []).length ? customCurve(p.CurvePoints) : (t) => t;
+  if (type === 'Custom') return (p.curvePoints ?? []).length ? customCurve(p.curvePoints) : (t) => t;
   return undefined;
 }
 
-/** The valid `SwizzleOrder` strings (§11.6 "Vector Values"); `XY` and `YX` are `XYZ` and `YXZ`. */
+/** The valid `swizzleOrder` strings (§11.6 "Vector Values"); `XY` and `YX` are `XYZ` and `YXZ`. */
 const SWIZZLES = new Set(['XYZ', 'XZY', 'YXZ', 'YZX', 'ZXY', 'ZYX', 'XY', 'YX']);
 
 /**
@@ -201,72 +203,72 @@ const SWIZZLES = new Set(['XYZ', 'XZY', 'YXZ', 'YZX', 'ZXY', 'ZYX', 'XY', 'YX'])
  * string instead for what §11.6 does not define on a vector, or this runtime does not implement
  * there: the reason it is refused, and whether the data is at fault.
  */
-export function vectorModifierStep(m: { Name: string; Type: string; Params?: Record<string, any> }, dims: 2 | 3): VectorStep | string {
-  const p = m.Params ?? {};
-  switch (m.Type) {
+export function vectorModifierStep(m: { name: string; type: string; params?: Record<string, any> }, dims: 2 | 3): VectorStep | string {
+  const p = m.params ?? {};
+  switch (m.type) {
     case 'DeadZone': {
-      const inner = p.InnerThreshold ?? 0, outer = p.OuterThreshold ?? 1;
-      if ((p.DeadZoneShape ?? 'Axial') === 'Axial') return (v) => v.map((c) => signed(c, deadZoneScale(Math.abs(c), inner, outer)));
+      const inner = p.innerThreshold ?? 0, outer = p.outerThreshold ?? 1;
+      if ((p.deadZoneShape ?? 'Axial') === 'Axial') return (v) => v.map((c) => signed(c, deadZoneScale(Math.abs(c), inner, outer)));
       // Radial: on the length of the whole vector, direction kept.
       return (v) => toLength(v, deadZoneScale(Math.hypot(...v), inner, outer));
     }
     case 'Sensitivity': {
-      const k = p.Multiplier ?? 1;
-      const ks = [p.MultiplierX ?? k, p.MultiplierY ?? k, p.MultiplierZ ?? k];
+      const k = p.multiplier ?? 1;
+      const ks = [p.multiplierX ?? k, p.multiplierY ?? k, p.multiplierZ ?? k];
       return (v) => v.map((c, i) => c * ks[i]);
     }
     case 'ResponseCurve': {
       const f = responseCurve(p);
-      if (!f) return `a ${p.CurveType} ResponseCurve is not implemented`;
+      if (!f) return `a ${p.curveType} ResponseCurve is not implemented`;
       if (typeof f === 'string') return `data:${f}`;
       // On the length, direction kept: v × f(m) / m; the zero vector stays zero.
       return (v) => toLength(v, f(Math.hypot(...v)));
     }
-    case 'AxisInvert': return (v) => v.map((c, i) => ((i === 0 && p.InvertX) || (i === 1 && p.InvertY) ? -c : c));
+    case 'AxisInvert': return (v) => v.map((c, i) => ((i === 0 && p.invertX) || (i === 1 && p.invertY) ? -c : c));
     case 'AxisScale': {
-      const s = [p.ScaleX ?? 1, p.ScaleY ?? 1, p.ScaleZ ?? 1];
+      const s = [p.scaleX ?? 1, p.scaleY ?? 1, p.scaleZ ?? 1];
       return (v) => v.map((c, i) => c * s[i]);
     }
     case 'AxisSwizzle': {
-      const order = String(p.SwizzleOrder ?? 'XYZ');
-      if (!SWIZZLES.has(order)) return `data:SwizzleOrder "${order}" is not one of ${[...SWIZZLES].join(', ')} (§11.6)`;
+      const order = String(p.swizzleOrder ?? 'XYZ');
+      if (!SWIZZLES.has(order)) return `data:swizzleOrder "${order}" is not one of ${[...SWIZZLES].join(', ')} (§11.6)`;
       const full = order.length === 2 ? `${order}Z` : order;
       // Letter i names the source of output i; a component the value lacks gives 0.
       const from = [...full].slice(0, dims).map((c) => 'XYZ'.indexOf(c));
       return (v) => from.map((f) => v[f] ?? 0);
     }
     case 'RadialScaling': {
-      const r = p.MaxRadius ?? 1;
+      const r = p.maxRadius ?? 1;
       return (v) => (Math.hypot(...v) > r ? toLength(v, r) : v);
     }
     case 'Normalize': return (v) => toLength(v, 1);
     case 'TriggerThreshold': {
-      const t = p.PressThreshold ?? 0.5;
+      const t = p.pressThreshold ?? 0.5;
       return (v) => v.map((c) => (Math.abs(c) > t ? sign(c) : 0));
     }
     case 'Clamp': {
-      const lo = p.Min ?? -Infinity, hi = p.Max ?? Infinity;
+      const lo = p.min ?? -Infinity, hi = p.max ?? Infinity;
       return (v) => v.map((c) => clamp(c, lo, hi));
     }
   }
-  return `${m.Type} is not implemented`;
+  return `${m.type} is not implemented`;
 }
 
 /**
  * A modifier as a scalar step (§11.6 "One-Component Values", "Vector Values"), for the value of a
  * Digital or Axis1D binding, with the §11.6 parameter defaults. Undefined for a modifier this
  * runtime does not implement there: `Custom`. A string `data:<reason>` for an authoring error in
- * the modifier's data (`CurvePoints`).
+ * the modifier's data (`curvePoints`).
  */
-export function modifierStep(m: { Name: string; Type: string; Params?: Record<string, any> }): Step | string | undefined {
-  const p = m.Params ?? {};
-  switch (m.Type) {
+export function modifierStep(m: { name: string; type: string; params?: Record<string, any> }): Step | string | undefined {
+  const p = m.params ?? {};
+  switch (m.type) {
     // Axial and Radial are the same on one component.
     case 'DeadZone': {
-      const inner = p.InnerThreshold ?? 0, outer = p.OuterThreshold ?? 1;
+      const inner = p.innerThreshold ?? 0, outer = p.outerThreshold ?? 1;
       return (v) => signed(v, deadZoneScale(Math.abs(v), inner, outer));
     }
-    case 'Sensitivity': return (v) => v * (p.Multiplier ?? 1);
+    case 'Sensitivity': return (v) => v * (p.multiplier ?? 1);
     case 'ResponseCurve': {
       const f = responseCurve(p);
       if (typeof f === 'string') return `data:${f}`;
@@ -274,14 +276,14 @@ export function modifierStep(m: { Name: string; Type: string; Params?: Record<st
       if (f) return (v) => (v === 0 ? 0 : signed(v, f(Math.abs(v))));
       break;
     }
-    case 'AxisInvert': return (v) => (p.InvertX ? -v : v);
-    case 'AxisScale': return (v) => v * (p.ScaleX ?? 1);
+    case 'AxisInvert': return (v) => (p.invertX ? -v : v);
+    case 'AxisScale': return (v) => v * (p.scaleX ?? 1);
     // The value is (v, 0, 0): X takes the component named first.
-    case 'AxisSwizzle': return (v) => (String(p.SwizzleOrder ?? 'X')[0] === 'X' ? v : 0);
-    case 'RadialScaling': { const r = p.MaxRadius ?? 1; return (v) => clamp(v, -r, r); }
+    case 'AxisSwizzle': return (v) => (String(p.swizzleOrder ?? 'X')[0] === 'X' ? v : 0);
+    case 'RadialScaling': { const r = p.maxRadius ?? 1; return (v) => clamp(v, -r, r); }
     case 'Normalize': return (v) => sign(v);
-    case 'TriggerThreshold': return (v) => (Math.abs(v) > (p.PressThreshold ?? 0.5) ? sign(v) : 0);
-    case 'Clamp': return (v) => clamp(v, p.Min ?? -Infinity, p.Max ?? Infinity);
+    case 'TriggerThreshold': return (v) => (Math.abs(v) > (p.pressThreshold ?? 0.5) ? sign(v) : 0);
+    case 'Clamp': return (v) => clamp(v, p.min ?? -Infinity, p.max ?? Infinity);
   }
   return undefined;
 }
@@ -289,7 +291,7 @@ export function modifierStep(m: { Name: string; Type: string; Params?: Record<st
 /** A binding the runtime left out (compare refused grants, §4.3); its action never turns on through it. */
 export interface RefusedBinding {
   readonly set: string;
-  /** Absent when a whole mapping is refused (a repeated `ActionSet` and `Platform` pair). */
+  /** Absent when a whole mapping is refused (a repeated `actionSet` and `platform` pair). */
   readonly action?: string;
   /** The binding's first input, when it has one. */
   readonly input?: string;
@@ -299,7 +301,7 @@ export interface RefusedBinding {
 }
 
 /**
- * A Device Input (§11.4): its `Device`, its `Input` and, for `Custom`, its `CustomDeviceName`. Where
+ * A Device Input (§11.4): its `device`, its `input` and, for `Custom`, its `customDeviceName`. Where
  * the API takes an input, a string is short for a catalogued input, its device read from the
  * catalogue: `'Key.Q'` is `{ device: 'Keyboard', input: 'Key.Q' }`.
  */
@@ -309,13 +311,13 @@ export interface DeviceInput {
   readonly customDeviceName?: string;
 }
 
-/** A composite slot (§11.5 `CompositeInputs`). */
-export type CompositeSlot = 'Up' | 'Down' | 'Left' | 'Right' | 'Forward' | 'Backward';
+/** A composite slot (§11.5 `compositeInputs`). */
+export type CompositeSlot = 'up' | 'down' | 'left' | 'right' | 'forward' | 'backward';
 
 /**
- * §11.8 `BindingRef`: one input slot of one binding. `platform` is the mapping's `Platform`, absent
+ * §11.8 `BindingRef`: one input slot of one binding. `platform` is the mapping's `platform`, absent
  * for the mapping that names none; `bindingIndex` is the binding's position in that mapping's
- * `Bindings` (not meant to be stored); `slot` an index into `Inputs` or a `CompositeInputs` key.
+ * `bindings` (not meant to be stored); `slot` an index into `inputs` or a `compositeInputs` key.
  */
 export interface BindingRef {
   readonly actionSet: string;
@@ -367,7 +369,7 @@ export interface BindingInfo {
   readonly platform?: string;
   readonly bindingIndex: number;
   readonly action: string;
-  /** `bIsRebindable` (default true): only these are changed by a remap. */
+  /** `isRebindable` (default true): only these are changed by a remap. */
   readonly rebindable: boolean;
   readonly inputs: readonly ({ readonly slot: number | CompositeSlot } & DeviceInput)[];
 }
@@ -396,7 +398,7 @@ const CATALOGUE = new Map<string, ReadonlySet<string>>(
   [['Keyboard', 'KeyboardInput'], ['Mouse', 'MouseInput'], ['Gamepad', 'GamepadInput'], ['Gyro', 'GyroInput']]
     .map(([device, def]) => [device!, new Set<string>(MAPPING_DEFS[def!].enum)]),
 );
-const TOUCH = new RegExp((MAPPING_DEFS.DeviceInput.allOf as any[]).find((c) => c.if?.properties?.Device?.const === 'Touch').then.properties.Input.pattern);
+const TOUCH = new RegExp((MAPPING_DEFS.DeviceInput.allOf as any[]).find((c) => c.if?.properties?.device?.const === 'Touch').then.properties.input.pattern);
 
 /** A Device Input from the API's form; undefined for a string that names no catalogued input or a value of the wrong shape. */
 function deviceInput(x: unknown): DeviceInput | undefined {
@@ -453,9 +455,9 @@ export function checkInputComponents(decl: unknown, where: string): ReadonlyMap<
   return out;
 }
 
-/** An authored `{ Device, Input, CustomDeviceName }`. */
+/** An authored `{ Device, Input, customDeviceName }`. */
 const authoredInput = (x: any): DeviceInput => ({
-  device: x.Device, input: x.Input, ...(x.CustomDeviceName !== undefined && { customDeviceName: x.CustomDeviceName }),
+  device: x.device, input: x.input, ...(x.customDeviceName !== undefined && { customDeviceName: x.customDeviceName }),
 });
 
 /** A slot -> input table of one player's remaps, by slot key; only inputs that differ from the authored one. */
@@ -511,13 +513,13 @@ export function checkPlayer(player: number, where: string): void {
 /**
  * Resolves raw device inputs to Actions through the game's Action Sets and PC mappings, following
  * §11.10: input changes are processed in call order, every edge triggers, several bindings of an
- * Action are alternatives and several `Inputs` of one Digital binding are a chord.
+ * Action are alternatives and several `inputs` of one Digital binding are a chord.
  *
- * A Digital or Axis1D binding's `Modifiers` process each input value; the input counts as on when
- * the result is nonzero (§11.6, §11.10 rule 2). An on binding of a `ConsumeInput` action hides its
- * inputs from the bindings of other actions with a lower binding `Priority` (§11.2, §11.5). A binding
+ * A Digital or Axis1D binding's `modifiers` process each input value; the input counts as on when
+ * the result is nonzero (§11.6, §11.10 rule 2). An on binding of a `consumeInput` action hides its
+ * inputs from the bindings of other actions with a lower binding `priority` (§11.2, §11.5). A binding
  * so hidden is off and stays off until its own value returns to zero; an action turned off by hiding
- * emits no `OnReleased` (§11.10 "A hidden Action"). A binding with `HoldThreshold` turns on at its
+ * emits no `OnReleased` (§11.10 "A hidden Action"). A binding with `holdThreshold` turns on at its
  * press time plus the threshold, if it stayed on and not hidden until then (§11.10 "Hold
  * thresholds"): the world calls `processHolds` at that exact instant (`nextHold`). A hold is
  * ordered like a wait that began at its press: it takes an ordering key when it starts, from the
@@ -526,13 +528,13 @@ export function checkPlayer(player: number, where: string): void {
  * (§11.7) is done by the world, from the set named on each trigger.
  *
  * Within a set, the bindings of the PC mapping come first, then those of the mapping with no
- * `Platform`, each in declaration order (§11.5). A repeated (`ActionSet`, `Platform`) pair gives no
+ * `platform`, each in declaration order (§11.5). A repeated (`actionSet`, `platform`) pair gives no
  * bindings. A binding the router cannot honour (an unimplemented or unknown modifier) or a repeated
  * pair is left out and listed by `refusedBindings()`; the world is still created.
  *
  * An Axis2D or Axis3D binding carries a vector (§11.5 "Axis binding", "Composite binding"); its
- * `Modifiers` process the vector (`vectorModifierStep`) and it is on when a component is nonzero.
- * `OnTap` triggers on the release edge when it comes no later than `TapThreshold` after the action
+ * `modifiers` process the vector (`vectorModifierStep`) and it is on when a component is nonzero.
+ * `OnTap` triggers on the release edge when it comes no later than `tapThreshold` after the action
  * turned on; an action turned off without a release (hiding, its set stopping) gives no tap.
  *
  * Remapping (§11.8) is per local player: `planRemap`, `planReset` and `planOverrides` change the
@@ -557,7 +559,7 @@ export class InputRouter {
   private readonly refused: RefusedBinding[] = [];
   /** Actions with a binding in a mapping that applies, refused or not. */
   private readonly declared = new Set<string>();
-  /** The mappings that apply, PC first then no `Platform` within a set, sets in order of their first mapping. */
+  /** The mappings that apply, PC first then no `platform` within a set, sets in order of their first mapping. */
   private readonly applying: any[] = [];
   private readonly modifiers: Record<string, any>;
   /** Every binding of an applying mapping, in compile order. */
@@ -579,18 +581,24 @@ export class InputRouter {
     this.declaredComponents = checkInputComponents(inputComponents, 'inputComponents');
     let n = 0;
     this.order = holdOrder ?? (() => n++);
+    // §1.3: each document is read as the type its place expects; a `kind` of another type is refused.
+    for (const [type, noun] of [['input_action', 'an input action'], ['input_action_set', 'an input action set'], ['input_modifier', 'an input modifier']] as const)
+      for (const d of Object.values(game.byType[type] ?? {})) {
+        const wrong = wrongKind(d, type, noun);
+        if (wrong) throw new UgasError('data-refused', `${type} ${JSON.stringify(d.name)}: kind: ${wrong}`);
+      }
     for (const a of Object.values(game.byType.input_action ?? {})) {
-      this.actions.set(a.Name, {
-        name: a.Name, valueType: a.ValueType, trigger: a.TriggerBehavior ?? 'OnPressed', consume: a.ConsumeInput !== false,
-        tapThreshold: a.TapThreshold ?? 0.2, doubleTapWindow: a.DoubleTapWindow ?? 0.3,
+      this.actions.set(a.name, {
+        name: a.name, valueType: a.valueType, trigger: a.triggerBehavior ?? 'OnPressed', consume: a.consumeInput !== false,
+        tapThreshold: a.tapThreshold ?? 0.2, doubleTapWindow: a.doubleTapWindow ?? 0.3,
       });
     }
     for (const s of Object.values(game.byType.input_action_set ?? {})) {
       this.sets.push({
-        name: s.Name, actions: [...(s.Actions ?? [])], priority: s.Priority ?? 0, exclusive: s.Exclusive === true,
-        requiredTags: s.ActivationTags?.RequiredTags ?? [], blockedTags: s.ActivationTags?.BlockedTags ?? [],
-        ...(s.InputBuffer?.Enabled === true && {
-          buffer: { window: s.InputBuffer.BufferWindow ?? 0.15, max: s.InputBuffer.MaxBufferSize ?? 3 },
+        name: s.name, actions: [...(s.actions ?? [])], priority: s.priority ?? 0, exclusive: s.exclusive === true,
+        requiredTags: s.activationTags?.requiredTags ?? [], blockedTags: s.activationTags?.blockedTags ?? [],
+        ...(s.inputBuffer?.enabled === true && {
+          buffer: { window: s.inputBuffer.bufferWindow ?? 0.15, max: s.inputBuffer.maxBufferSize ?? 3 },
         }),
       });
     }
@@ -617,15 +625,15 @@ export class InputRouter {
     for (const a of base.declared) this.declared.add(a);
     for (const entity of [...this.applying, ...otherMappings]) {
       const list = this.applying.includes(entity) ? this.sources : this.others;
-      (entity.Bindings ?? []).forEach((b: any, i: number) => {
-        const platform: string | null = entity.Platform ?? null;
+      (entity.bindings ?? []).forEach((b: any, i: number) => {
+        const platform: string | null = entity.platform ?? null;
         const defaults = new Map<string, DeviceInput>();
-        (b.Inputs ?? []).forEach((x: any, k: number) => defaults.set(String(k), authoredInput(x)));
-        for (const [s, x] of Object.entries(b.CompositeInputs ?? {})) defaults.set(s, authoredInput(x));
+        (b.inputs ?? []).forEach((x: any, k: number) => defaults.set(String(k), authoredInput(x)));
+        for (const [s, x] of Object.entries(b.compositeInputs ?? {})) defaults.set(s, authoredInput(x));
         const s: BindingSource = {
-          set: entity.ActionSet, platform, binding: i, action: b.Action, rebindable: b.bIsRebindable !== false,
-          slots: [...(b.Inputs ?? []).map((_: unknown, k: number) => k), ...Object.keys(b.CompositeInputs ?? {}) as CompositeSlot[]],
-          defaults, refused: base.refusedKeys.has(bindingKey(entity.ActionSet, platform, i)), index: list.length,
+          set: entity.actionSet, platform, binding: i, action: b.action, rebindable: b.isRebindable !== false,
+          slots: [...(b.inputs ?? []).map((_: unknown, k: number) => k), ...Object.keys(b.compositeInputs ?? {}) as CompositeSlot[]],
+          defaults, refused: base.refusedKeys.has(bindingKey(entity.actionSet, platform, i)), index: list.length,
         };
         list.push(s);
         for (const slot of s.slots) this.slotOf.set(slotKey(s, slot), { s, slot });
@@ -654,46 +662,46 @@ export class InputRouter {
     const modifiers = this.modifiers;
     let order = 0;
     for (const entity of this.applying) {
-      const perSet = bindings.get(entity.ActionSet) ?? new Map<string, Binding[]>();
-      bindings.set(entity.ActionSet, perSet);
-      const platform: string | null = entity.Platform ?? null;
-      (entity.Bindings ?? []).forEach((authored: any, index: number) => {
-        const key = bindingKey(entity.ActionSet, platform, index);
+      const perSet = bindings.get(entity.actionSet) ?? new Map<string, Binding[]>();
+      bindings.set(entity.actionSet, perSet);
+      const platform: string | null = entity.platform ?? null;
+      (entity.bindings ?? []).forEach((authored: any, index: number) => {
+        const key = bindingKey(entity.actionSet, platform, index);
         const put = (x: any, slot: string) => {
           const d = table.get(`${key}\u0000${slot}`);
           if (!d) return x;
-          const { CustomDeviceName: _, ...rest } = x;
-          return { ...rest, Device: d.device, Input: d.input, ...(d.customDeviceName !== undefined && { CustomDeviceName: d.customDeviceName }) };
+          const { customDeviceName: _, ...rest } = x;
+          return { ...rest, device: d.device, input: d.input, ...(d.customDeviceName !== undefined && { customDeviceName: d.customDeviceName }) };
         };
         const b = {
           ...authored,
-          ...(authored.Inputs && { Inputs: authored.Inputs.map((x: any, k: number) => put(x, String(k))) }),
-          ...(authored.CompositeInputs && {
-            CompositeInputs: Object.fromEntries(Object.entries(authored.CompositeInputs).map(([s, x]) => [s, put(x, s)])),
+          ...(authored.inputs && { inputs: authored.inputs.map((x: any, k: number) => put(x, String(k))) }),
+          ...(authored.compositeInputs && {
+            compositeInputs: Object.fromEntries(Object.entries(authored.compositeInputs).map(([s, x]) => [s, put(x, s)])),
           }),
         };
         const sig = JSON.stringify([
-          ...(b.Inputs ?? []).map(authoredInput), ...Object.entries(b.CompositeInputs ?? {}).map(([s, x]) => [s, authoredInput(x)]),
+          ...(b.inputs ?? []).map(authoredInput), ...Object.entries(b.compositeInputs ?? {}).map(([s, x]) => [s, authoredInput(x)]),
         ]);
-        const list = perSet.get(b.Action) ?? [];
-        // §11.5, §11.10 rule 2: the `Inputs` of a Digital binding are a chord. For an Axis1D Action,
+        const list = perSet.get(b.action) ?? [];
+        // §11.5, §11.10 rule 2: the `inputs` of a Digital binding are a chord. For an Axis1D Action,
         // or a composite of one, the binding is on when one input is. An Axis2D or Axis3D binding
         // composes a vector, on when a component is nonzero after its modifiers.
-        const digital = this.actions.get(b.Action)?.valueType === 'Digital';
-        const first = (b.Inputs?.[0] ?? Object.values(b.CompositeInputs ?? {})[0]) as { Input: string } | undefined;
+        const digital = this.actions.get(b.action)?.valueType === 'Digital';
+        const first = (b.inputs?.[0] ?? Object.values(b.compositeInputs ?? {})[0]) as { input: string } | undefined;
         const refuse = (code: RefusedBinding['code'], reason: string) => {
-          refused.push({ set: entity.ActionSet, action: b.Action, ...(first && { input: first.Input }), code, reason });
+          refused.push({ set: entity.actionSet, action: b.action, ...(first && { input: first.input }), code, reason });
           if (!refusedKeys.has(key)) refusedKeys.set(key, reason);
         };
-        const valueType = this.actions.get(b.Action)?.valueType;
+        const valueType = this.actions.get(b.action)?.valueType;
         const oneComponent = digital || valueType === 'Axis1D';
         const dims = valueType === 'Axis2D' ? 2 : valueType === 'Axis3D' ? 3 : undefined;
-        perSet.set(b.Action, list);
-        declared.add(b.Action);
+        perSet.set(b.action, list);
+        declared.add(b.action);
         const steps: Step[] = [];
         const vsteps: VectorStep[] = [];
         let refusedHere = false;
-        for (const n of oneComponent || dims ? (b.Modifiers ?? []) as string[] : []) {
+        for (const n of oneComponent || dims ? (b.modifiers ?? []) as string[] : []) {
           const m = modifiers[n] as any;
           if (!m) { refuse('data-refused', `unknown modifier "${n}"`); refusedHere = true; break; }
           if (dims) {
@@ -714,7 +722,7 @@ export class InputRouter {
             break;
           }
           if (!step) {
-            refuse('not-implemented', `modifier "${n}": ${m.Type}${m.Type === 'ResponseCurve' ? ` ${m.Params?.CurveType}` : ''} is not implemented on a ${valueType} binding`);
+            refuse('not-implemented', `modifier "${n}": ${m.type}${m.type === 'ResponseCurve' ? ` ${m.params?.curveType}` : ''} is not implemented on a ${valueType} binding`);
             refusedHere = true;
             break;
           }
@@ -723,22 +731,22 @@ export class InputRouter {
         if (refusedHere) return;
         // A vector Device Input on a one-component binding never gives a value: an authoring error.
         // Its component inputs (`Gamepad.LeftStick.X`) are valid there.
-        const vectorInput = oneComponent && [...(b.Inputs ?? []), ...Object.values(b.CompositeInputs ?? {})]
+        const vectorInput = oneComponent && [...(b.inputs ?? []), ...Object.values(b.compositeInputs ?? {})]
           .map(authoredInput).find((i) => this.components(i) > 1);
         if (vectorInput) {
           const n = this.components(vectorInput);
           refuse('data-refused', `${vectorInput.input} reports a ${n}D vector; a ${valueType} binding reads one component, such as ${vectorInput.input}.X (§11.4, §11.5)`);
           return;
         }
-        const priority = b.Priority ?? 0;
-        const hold = typeof b.HoldThreshold === 'number' ? { hold: b.HoldThreshold as number } : {};
-        let inputs: string[] = (b.Inputs ?? []).map((i: { Input: string }) => i.Input);
-        const compositeSlots = b.CompositeInputs ?? {};
-        let composite = (Object.values(compositeSlots) as { Input: string }[]).map((c) => c.Input);
+        const priority = b.priority ?? 0;
+        const hold = typeof b.holdThreshold === 'number' ? { hold: b.holdThreshold as number } : {};
+        let inputs: string[] = (b.inputs ?? []).map((i: { input: string }) => i.input);
+        const compositeSlots = b.compositeInputs ?? {};
+        let composite = (Object.values(compositeSlots) as { input: string }[]).map((c) => c.input);
         let vector: Binding['vector'];
         if (dims) {
           // §11.5 "Axis binding": one input per component, or one input that reports the vector.
-          if (inputs.length === 1 && this.components(authoredInput(b.Inputs[0])) === dims) {
+          if (inputs.length === 1 && this.components(authoredInput(b.inputs[0])) === dims) {
             const parts = [...'XYZ'.slice(0, dims)].map((c) => `${inputs[0]}.${c}`);
             inputs = [inputs[0], ...parts];
             vector = { read: (get) => parts.map(get), steps: vsteps };
@@ -749,7 +757,7 @@ export class InputRouter {
             refuse('data-refused', `a ${valueType} binding needs ${dims} single-axis inputs or one input that reports a ${dims}D vector (§11.5)`);
             inputs = [];
           }
-          const depth = Object.keys(compositeSlots).filter((s) => s === 'Forward' || s === 'Backward');
+          const depth = Object.keys(compositeSlots).filter((s) => s === 'forward' || s === 'backward');
           if (composite.length && dims === 2 && depth.length) {
             refuse('data-refused', `an Axis2D composite with slot ${depth.join(', ')}: Forward and Backward are for Axis3D only (§11.5)`);
             composite = [];
@@ -757,8 +765,8 @@ export class InputRouter {
         }
         if (inputs.length) list.push({ key: key + '\u0000i', sig, inputs, chord: digital, priority, order: order++, steps, ...hold, ...(vector && { vector }) });
         if (composite.length) {
-          const slot = (s: string) => (compositeSlots[s] as { Input: string } | undefined)?.Input;
-          const [up, down, left, right, forward, backward] = ['Up', 'Down', 'Left', 'Right', 'Forward', 'Backward'].map(slot);
+          const slot = (s: string) => (compositeSlots[s] as { input: string } | undefined)?.input;
+          const [up, down, left, right, forward, backward] = ['up', 'down', 'left', 'right', 'forward', 'backward'].map(slot);
           // §11.5 "Composite binding": X = Right - Left, Y = Up - Down, Z = Forward - Backward (Axis3D),
           // scaled to length 1 when longer. A slot is 1 while its input is held (nonzero), else 0.
           const read = (get: (input: string) => number) => {
@@ -1024,7 +1032,7 @@ export class InputRouter {
 
   /**
    * The set an action triggers through (§11.3 rule 3): the highest-priority active set listing it.
-   * Equal priorities: the set whose `Name` comes first in ordinal string order (§11.10 rule 7).
+   * Equal priorities: the set whose `name` comes first in ordinal string order (§11.10 rule 7).
    */
   private winningSet(action: string, active: ActionSetDefinition[]): ActionSetDefinition | undefined {
     let best: ActionSetDefinition | undefined;
@@ -1038,7 +1046,7 @@ export class InputRouter {
   /**
    * Each action's state at `st.now` (§11.10 rule 2): `raw`, whether the value of a binding of its
    * winning set is nonzero after modifiers; `on`, whether one of those bindings is on; `hiddenOff`,
-   * whether a binding that was on became hidden. Bindings are taken by `Priority`, highest first; an
+   * whether a binding that was on became hidden. Bindings are taken by `priority`, highest first; an
    * on binding of a consuming action hides its inputs from the strictly lower bindings of other
    * actions (§11.2). Equal priorities hide nothing; a binding that is not on hides nothing. Updates
    * the per-binding hidden latches and hold timers. Ignores the rule 5 latch. `read`: a dry
@@ -1135,10 +1143,10 @@ export class InputRouter {
 
   /**
    * The value of an Axis2D or Axis3D action after modifiers, given the active sets (§11.10 "One value
-   * per Action"): the value of its highest-`Priority` binding in its winning set that is on, the
+   * per Action"): the value of its highest-`priority` binding in its winning set that is on, the
    * first declared on a tie, else zeros. A binding is on as for the action's edges, with `player`'s
    * state: a hidden binding, one latched until release (rule 5, or hidden then released), and one
-   * whose `HoldThreshold` has not been reached give no value. `get` reads raw values, by default as
+   * whose `holdThreshold` has not been reached give no value. `get` reads raw values, by default as
    * the router has processed them; values not yet routed are read as if routed now, with no hold
    * started. Undefined for an action that is not an axis of 2 or 3 components or that no applying
    * mapping binds; zeros when its bindings were all refused.
@@ -1226,7 +1234,7 @@ export class InputRouter {
       const trigger: ActionEdge = { kind: 'trigger', action: a.name, ...(set !== undefined && { set }), byInput: true };
       if (bound && (a.trigger === 'OnPressed' || a.trigger === 'WhileHeld')) emit(trigger);
       if (!bound && a.trigger === 'OnReleased') emit(trigger);
-      // §11.2 "Taps": a tap is a press and the next release at most `TapThreshold` apart, inclusive.
+      // §11.2 "Taps": a tap is a press and the next release at most `tapThreshold` apart, inclusive.
       if (bound || since === undefined) continue;
       const tap = st.now <= since + a.tapThreshold!;
       if (a.trigger === 'OnTap' && tap) emit(trigger);
@@ -1244,7 +1252,7 @@ export class InputRouter {
 
   /**
    * The actions in the order their edges trigger within one call (§11.10 "One call, several
-   * Actions"): by winning set, descending `Priority` then `Name`, then by the declaration order of
+   * Actions"): by winning set, descending `priority` then `name`, then by the declaration order of
    * the action's first binding in that set. Actions with no winning set or no binding come last, in
    * declaration order.
    */

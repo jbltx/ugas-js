@@ -2,19 +2,19 @@
 import { describe, expect, test } from 'vitest';
 import { advanceAllUntil, flushAll, GameplayController } from '../../src/index.ts';
 
-const ab = (backing: string, extra: Record<string, unknown> = {}) => ({ Type: 'AttributeBased', BackingAttribute: backing, ...extra });
-const mod = (attribute: string, operation: string, magnitude: unknown) => ({ Attribute: attribute, Operation: operation, Magnitude: magnitude });
+const ab = (backing: string, extra: Record<string, unknown> = {}) => ({ type: 'AttributeBased', backingAttribute: backing, ...extra });
+const mod = (attribute: string, operation: string, magnitude: unknown) => ({ attribute: attribute, operation: operation, magnitude: magnitude });
 
 const effects = [
-  { Name: 'Bolt', DurationPolicy: 'Instant', Modifiers: [mod('Health', 'Add', ab('Power', { Coefficient: -1 }))] },
-  { Name: 'SelfBolt', DurationPolicy: 'Instant', Modifiers: [mod('Health', 'Add', ab('Power', { Source: 'Target', Coefficient: -1 }))] },
-  { Name: 'Aura', DurationPolicy: 'Infinite', Modifiers: [mod('Health', 'Add', ab('Power'))] },
-  { Name: 'Frozen', DurationPolicy: 'Infinite', Modifiers: [mod('Health', 'Add', ab('Power', { Snapshot: true }))] },
-  { Name: 'Boost', DurationPolicy: 'HasDuration', Duration: 2, Modifiers: [mod('Power', 'Add', 10)] },
-  { Name: 'Echo', DurationPolicy: 'Infinite', Modifiers: [mod('Power', 'Add', ab('Health'))] },
+  { name: 'Bolt', durationPolicy: 'Instant', modifiers: [mod('Health', 'Add', ab('Power', { coefficient: -1 }))] },
+  { name: 'SelfBolt', durationPolicy: 'Instant', modifiers: [mod('Health', 'Add', ab('Power', { source: 'Target', coefficient: -1 }))] },
+  { name: 'Aura', durationPolicy: 'Infinite', modifiers: [mod('Health', 'Add', ab('Power'))] },
+  { name: 'Frozen', durationPolicy: 'Infinite', modifiers: [mod('Health', 'Add', ab('Power', { snapshot: true }))] },
+  { name: 'Boost', durationPolicy: 'HasDuration', duration: 2, modifiers: [mod('Power', 'Add', 10)] },
+  { name: 'Echo', durationPolicy: 'Infinite', modifiers: [mod('Power', 'Add', ab('Health'))] },
 ];
 const gc = (power: number, health: number) => new GameplayController({
-  attributes: [{ Name: 'Power', BaseValue: power }, { Name: 'Health', BaseValue: health }], effects,
+  attributes: [{ name: 'Power', baseValue: power }, { name: 'Health', baseValue: health }], effects,
 });
 
 describe('applyEffect with a source', () => {
@@ -54,7 +54,7 @@ describe('applyEffect with a source', () => {
   });
 
   test('a backing attribute the source does not register rejects the application (§9.1 test 3)', () => {
-    const rock = new GameplayController({ attributes: [{ Name: 'Mass', BaseValue: 1 }], effects });
+    const rock = new GameplayController({ attributes: [{ name: 'Mass', baseValue: 1 }], effects });
     const dummy = gc(5, 100);
     expect(dummy.applyEffect('Bolt', { source: rock }).outcome).toBe('rejected');
     expect(dummy.applyEffect('Aura', { source: rock }).outcome).toBe('rejected');
@@ -90,8 +90,8 @@ describe('advanceAllUntil', () => {
     // b's periodic execution at 3 reads a.Power after a's Boost has expired at 2.
     const a = gc(10, 0);
     const b = new GameplayController({
-      attributes: [{ Name: 'Health', BaseValue: 0 }],
-      effects: [{ Name: 'Drain', DurationPolicy: 'Infinite', Period: { Period: 3 }, Modifiers: [mod('Health', 'Add', ab('Power'))] }],
+      attributes: [{ name: 'Health', baseValue: 0 }],
+      effects: [{ name: 'Drain', durationPolicy: 'Infinite', period: { period: 3 }, modifiers: [mod('Health', 'Add', ab('Power'))] }],
     });
     a.applyEffect('Boost');
     b.applyEffect('Drain', { source: a });

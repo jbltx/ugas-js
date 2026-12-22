@@ -7,11 +7,11 @@ import { PredictionClient, type PredictionUpdate } from '../../src/gc/prediction
 import type { ControllerCheckpoint } from '../../src/gc/checkpoint.ts';
 import { captureController, restoreController } from '../../src/persistence.ts';
 
-const mod = (Attribute: string, Magnitude: unknown, Operation = 'Add') => ({ Attribute, Operation, Magnitude });
-const attrs = [{ Name: 'Health', BaseValue: 100 }, { Name: 'Power', BaseValue: 5 }];
-const bomb = (extra: object = {}) => ({ Name: 'Bomb', DurationPolicy: 'HasDuration', Duration: 3, GrantedTags: ['State.Bomb'], ExpirationEffects: ['Boom'], ...extra });
-const boom = { Name: 'Boom', DurationPolicy: 'Instant', Modifiers: [mod('Health', -10)] };
-const mark = { Name: 'Mark', DurationPolicy: 'HasDuration', Duration: 5, GrantedTags: ['State.Marked'] };
+const mod = (attribute: string, magnitude: unknown, operation = 'Add') => ({ attribute, operation, magnitude });
+const attrs = [{ name: 'Health', baseValue: 100 }, { name: 'Power', baseValue: 5 }];
+const bomb = (extra: object = {}) => ({ name: 'Bomb', durationPolicy: 'HasDuration', duration: 3, grantedTags: ['State.Bomb'], expirationEffects: ['Boom'], ...extra });
+const boom = { name: 'Boom', durationPolicy: 'Instant', modifiers: [mod('Health', -10)] };
+const mark = { name: 'Mark', durationPolicy: 'HasDuration', duration: 5, grantedTags: ['State.Marked'] };
 const make = (effects: object[], extra: object = {}, group = new ControllerGroup()) =>
   new GameplayController({ attributes: attrs, effects, group, ...extra });
 const log = (gc: GameplayController) => gc.events.map((e) => `${e.event} ${e.effect}@${e.at}`);
@@ -19,12 +19,12 @@ const health = (gc: GameplayController) => gc.baseValue('Health');
 
 describe('normalizeEffect', () => {
   test('keeps the list in order, a name listed twice twice; HasDuration only', () => {
-    expect(normalizeEffect(bomb({ ExpirationEffects: ['Boom', 'Mark', 'Boom'] })).expirationEffects).toEqual(['Boom', 'Mark', 'Boom']);
-    expect('expirationEffects' in normalizeEffect(bomb({ ExpirationEffects: [] }))).toBe(false);
-    expect(() => normalizeEffect({ ...mark, DurationPolicy: 'Infinite', Duration: undefined, ExpirationEffects: ['Boom'] })).toThrow(/HasDuration/);
-    expect(() => normalizeEffect({ ...boom, ExpirationEffects: ['Mark'] })).toThrow(/HasDuration/);
-    expect(() => normalizeEffect(bomb({ ExpirationEffects: 'Boom' }))).toThrow(/ExpirationEffects/);
-    expect(() => normalizeEffect(bomb({ ExpirationEffects: [''] }))).toThrow(/ExpirationEffects/);
+    expect(normalizeEffect(bomb({ expirationEffects: ['Boom', 'Mark', 'Boom'] })).expirationEffects).toEqual(['Boom', 'Mark', 'Boom']);
+    expect('expirationEffects' in normalizeEffect(bomb({ expirationEffects: [] }))).toBe(false);
+    expect(() => normalizeEffect({ ...mark, durationPolicy: 'Infinite', duration: undefined, expirationEffects: ['Boom'] })).toThrow(/HasDuration/);
+    expect(() => normalizeEffect({ ...boom, expirationEffects: ['Mark'] })).toThrow(/HasDuration/);
+    expect(() => normalizeEffect(bomb({ expirationEffects: 'Boom' }))).toThrow(/expirationEffects/);
+    expect(() => normalizeEffect(bomb({ expirationEffects: [''] }))).toThrow(/expirationEffects/);
   });
 });
 
@@ -52,7 +52,7 @@ describe('rule 1: expiry only', () => {
   });
 
   test('removeEffectsNamed, a waiting instance and RunInSequence removal apply nothing', () => {
-    const gc = make([bomb({ ExecutionPolicy: 'RunInSequence' }), boom]);
+    const gc = make([bomb({ executionPolicy: 'RunInSequence' }), boom]);
     gc.applyEffect('Bomb'); gc.applyEffect('Bomb');
     gc.advance(1);
     expect(gc.removeEffectsNamed('Bomb')).toBe(2);
@@ -61,7 +61,7 @@ describe('rule 1: expiry only', () => {
   });
 
   test('the removal at the cap (ReplaceOldest) applies nothing', () => {
-    const gc = make([bomb({ MaxInstances: 1, OverflowPolicy: 'ReplaceOldest' }), boom]);
+    const gc = make([bomb({ maxInstances: 1, overflowPolicy: 'ReplaceOldest' }), boom]);
     gc.applyEffect('Bomb');
     gc.advance(1);
     expect(gc.applyEffect('Bomb').replaced).toBeDefined();
@@ -71,7 +71,7 @@ describe('rule 1: expiry only', () => {
   });
 
   test('a removal on application (RemoveEffectsWithTags) applies nothing', () => {
-    const purge = { Name: 'Purge', DurationPolicy: 'Instant', RemoveEffectsWithTags: ['State.Bomb'] };
+    const purge = { name: 'Purge', durationPolicy: 'Instant', removeEffectsWithTags: ['State.Bomb'] };
     const gc = make([bomb(), boom, purge]);
     gc.applyEffect('Bomb');
     gc.advance(1);
@@ -90,7 +90,7 @@ describe('rule 1: expiry only', () => {
   });
 
   test('a RunInMerge instance expires once, at its latest end', () => {
-    const gc = make([bomb({ ExecutionPolicy: 'RunInMerge' }), boom]);
+    const gc = make([bomb({ executionPolicy: 'RunInMerge' }), boom]);
     gc.applyEffect('Bomb');
     gc.advance(2);
     gc.applyEffect('Bomb'); // the end moves to 5
@@ -99,7 +99,7 @@ describe('rule 1: expiry only', () => {
   });
 
   test('a RefreshDuration refresh moves the expiry that applies the list', () => {
-    const gc = make([bomb({ MaxInstances: 1, OverflowPolicy: 'RefreshDuration' }), boom]);
+    const gc = make([bomb({ maxInstances: 1, overflowPolicy: 'RefreshDuration' }), boom]);
     gc.applyEffect('Bomb');
     gc.advance(2);
     gc.applyEffect('Bomb');
@@ -112,8 +112,8 @@ describe('rule 1: expiry only', () => {
 
 describe('rule 2: when', () => {
   test('the execution due at the expiry, the expiry, then the applications', () => {
-    const poison = { Name: 'Poison', DurationPolicy: 'HasDuration', Duration: 2, Period: { Period: 1 }, Modifiers: [mod('Health', -5)], ExpirationEffects: ['Half'] };
-    const half = { Name: 'Half', DurationPolicy: 'Instant', Modifiers: [mod('Health', -0.5, 'Multiply')] };
+    const poison = { name: 'Poison', durationPolicy: 'HasDuration', duration: 2, period: { period: 1 }, modifiers: [mod('Health', -5)], expirationEffects: ['Half'] };
+    const half = { name: 'Half', durationPolicy: 'Instant', modifiers: [mod('Health', -0.5, 'Multiply')] };
     const gc = make([poison, half]);
     gc.applyEffect('Poison');
     gc.advance(2);
@@ -121,8 +121,8 @@ describe('rule 2: when', () => {
   });
 
   test('the expired instance is gone first: a shared tag goes 1 to 0 to 1, and the RunInSequence successor starts first', () => {
-    const stun = { Name: 'Stun', DurationPolicy: 'HasDuration', Duration: 2, ExecutionPolicy: 'RunInSequence', GrantedTags: ['State.Stunned'], ExpirationEffects: ['Need'] };
-    const need = { Name: 'Need', DurationPolicy: 'Instant', ApplicationRequiredTags: ['State.Stunned'], Modifiers: [mod('Power', 1)] };
+    const stun = { name: 'Stun', durationPolicy: 'HasDuration', duration: 2, executionPolicy: 'RunInSequence', grantedTags: ['State.Stunned'], expirationEffects: ['Need'] };
+    const need = { name: 'Need', durationPolicy: 'Instant', applicationRequiredTags: ['State.Stunned'], modifiers: [mod('Power', 1)] };
     const gc = make([stun, need]);
     gc.applyEffect('Stun'); gc.applyEffect('Stun');
     gc.advance(5);
@@ -131,7 +131,7 @@ describe('rule 2: when', () => {
   });
 
   test('two expiries of one instant: each list is applied before the next expiry', () => {
-    const gc = make([bomb({ ExpirationEffects: ['Mark'] }), mark]);
+    const gc = make([bomb({ expirationEffects: ['Mark'] }), mark]);
     gc.applyEffect('Bomb'); gc.applyEffect('Bomb');
     gc.advance(3);
     expect(log(gc)).toEqual(['applied Bomb@0', 'applied Bomb@0', 'expired Bomb@3', 'applied Mark@3', 'expired Bomb@3', 'applied Mark@3']);
@@ -139,7 +139,7 @@ describe('rule 2: when', () => {
 
   test('a shared cue tag sends Remove, then Add', () => {
     const group = new ControllerGroup();
-    const gc = make([bomb({ GameplayCues: ['GameplayCue.Glow'], ExpirationEffects: ['Mark'] }), { ...mark, GameplayCues: ['GameplayCue.Glow'] }], {}, group);
+    const gc = make([bomb({ gameplayCues: ['GameplayCue.Glow'], expirationEffects: ['Mark'] }), { ...mark, gameplayCues: ['GameplayCue.Glow'] }], {}, group);
     gc.applyEffect('Bomb');
     group.drainCues();
     gc.advance(3);
@@ -149,9 +149,9 @@ describe('rule 2: when', () => {
 
 describe('rule 3: each an ordinary application', () => {
   test('an entry that lists RemoveEffectsWithTags removes a sibling due at the same instant: the sibling ends by removal and applies nothing', () => {
-    const purge = { Name: 'Purge', DurationPolicy: 'Instant', RemoveEffectsWithTags: ['State.Other'] };
-    const other = { Name: 'Other', DurationPolicy: 'HasDuration', Duration: 3, GrantedTags: ['State.Other'], ExpirationEffects: ['Boom'] };
-    const gc = make([bomb({ ExpirationEffects: ['Purge'] }), purge, other, boom]);
+    const purge = { name: 'Purge', durationPolicy: 'Instant', removeEffectsWithTags: ['State.Other'] };
+    const other = { name: 'Other', durationPolicy: 'HasDuration', duration: 3, grantedTags: ['State.Other'], expirationEffects: ['Boom'] };
+    const gc = make([bomb({ expirationEffects: ['Purge'] }), purge, other, boom]);
     gc.applyEffect('Bomb'); gc.applyEffect('Other');
     gc.advance(3);
     expect(log(gc)).toEqual(['applied Bomb@0', 'applied Other@0', 'expired Bomb@3', 'applied Purge@3', 'removed Other@3']);
@@ -159,7 +159,7 @@ describe('rule 3: each an ordinary application', () => {
   });
 
   test('RunInSequence: an effect that lists itself queues behind the successor that started first', () => {
-    const gc = make([bomb({ ExecutionPolicy: 'RunInSequence', ExpirationEffects: ['Bomb'] })]);
+    const gc = make([bomb({ executionPolicy: 'RunInSequence', expirationEffects: ['Bomb'] })]);
     gc.applyEffect('Bomb'); gc.applyEffect('Bomb');
     gc.advance(3);
     expect(log(gc)).toEqual(['applied Bomb@0', 'queued Bomb@0', 'expired Bomb@3', 'applied Bomb@3', 'queued Bomb@3']);
@@ -167,8 +167,8 @@ describe('rule 3: each an ordinary application', () => {
 
 
   test('listed order, one that fails stops no other, a name listed twice is applied twice', () => {
-    const never = { Name: 'Never', DurationPolicy: 'Instant', ApplicationRequiredTags: ['State.Never'], Modifiers: [mod('Health', 1)] };
-    const gc = make([bomb({ ExpirationEffects: ['Never', 'Boom', 'Boom'] }), boom, never]);
+    const never = { name: 'Never', durationPolicy: 'Instant', applicationRequiredTags: ['State.Never'], modifiers: [mod('Health', 1)] };
+    const gc = make([bomb({ expirationEffects: ['Never', 'Boom', 'Boom'] }), boom, never]);
     gc.applyEffect('Bomb');
     gc.advance(3);
     expect(log(gc).slice(1)).toEqual(['expired Bomb@3', 'rejected Never@3', 'applied Boom@3', 'applied Boom@3']);
@@ -176,9 +176,9 @@ describe('rule 3: each an ordinary application', () => {
   });
 
   test('an instance it starts ranks after every instance already active', () => {
-    const tick = { Name: 'Tick', DurationPolicy: 'Infinite', Period: { Period: 1 }, Modifiers: [mod('Power', 1)] };
-    const later = { ...mark, Period: { Period: 1 }, Modifiers: [mod('Power', 10, 'Override')] };
-    const gc = make([bomb({ Duration: 1, ExpirationEffects: ['Mark'] }), { ...later }, tick]);
+    const tick = { name: 'Tick', durationPolicy: 'Infinite', period: { period: 1 }, modifiers: [mod('Power', 1)] };
+    const later = { ...mark, period: { period: 1 }, modifiers: [mod('Power', 10, 'Override')] };
+    const gc = make([bomb({ duration: 1, expirationEffects: ['Mark'] }), { ...later }, tick]);
     gc.applyEffect('Bomb'); gc.applyEffect('Tick');
     gc.advance(2.5);
     // At 2 Tick (older) executes first, then Mark overrides: 10.
@@ -187,8 +187,8 @@ describe('rule 3: each an ordinary application', () => {
 });
 
 describe('rule 4: what it carries', () => {
-  const dmg = { Name: 'Dmg', Points: [{ In: 1, Out: 10 }, { In: 3, Out: 30 }] };
-  const curved = { Name: 'Boom', DurationPolicy: 'Instant', Modifiers: [mod('Health', { Type: 'ScalableFloat', Value: -1, Curve: 'Dmg' })] };
+  const dmg = { name: 'Dmg', points: [{ in: 1, out: 10 }, { in: 3, out: 30 }] };
+  const curved = { name: 'Boom', durationPolicy: 'Instant', modifiers: [mod('Health', { type: 'ScalableFloat', value: -1, curve: 'Dmg' })] };
 
   test('the instance\'s Level', () => {
     const gc = make([bomb(), curved], { group: new ControllerGroup({ curves: [dmg] }) });
@@ -198,10 +198,10 @@ describe('rule 4: what it carries', () => {
   });
 
   test('its source ability and its instigator; once the instigator is gone, none: Source reads the target', () => {
-    const fromSource = { Name: 'Boom', DurationPolicy: 'Instant', Modifiers: [mod('Health', { Type: 'AttributeBased', BackingAttribute: 'Power', Source: 'Source', Coefficient: -1 })] };
+    const fromSource = { name: 'Boom', durationPolicy: 'Instant', modifiers: [mod('Health', { type: 'AttributeBased', backingAttribute: 'Power', source: 'Source', coefficient: -1 })] };
     const group = new ControllerGroup();
-    const mage = new GameplayController({ attributes: [{ Name: 'Power', BaseValue: 30 }], group });
-    const dummy = make([bomb({ ExpirationEffects: ['Boom', 'Mark'] }), fromSource, mark], {}, group);
+    const mage = new GameplayController({ attributes: [{ name: 'Power', baseValue: 30 }], group });
+    const dummy = make([bomb({ expirationEffects: ['Boom', 'Mark'] }), fromSource, mark], {}, group);
     dummy.applyEffect('Bomb', { source: mage, sourceAbility: 'Cast', level: 2 });
     group.advance(3);
     expect(health(dummy)).toBe(70);
@@ -216,7 +216,7 @@ describe('rule 4: what it carries', () => {
   });
 
   test('with no instigator an Area effect is not made; with one it is', () => {
-    const blast = { Name: 'Boom', DurationPolicy: 'Instant', Modifiers: [mod('Health', -10)], Area: { Shape: 'Sphere', Radius: 5, Affiliation: 'Any' } };
+    const blast = { name: 'Boom', durationPolicy: 'Instant', modifiers: [mod('Health', -10)], area: { shape: 'Sphere', radius: 5, affiliation: 'Any' } };
     const group = new ControllerGroup();
     const fx = [bomb(), blast];
     const a = make(fx, { anchor: [0, 0, 0] }, group);
@@ -231,15 +231,15 @@ describe('rule 4: what it carries', () => {
 
 describe('rule 5: the seed', () => {
   test('an applied effect with Executions takes its seed from the target\'s controller stream', () => {
-    const roll: ExecutionCalculation = { execute: (_s, _t, c) => [{ Attribute: 'Health', Operation: 'Add', Magnitude: -c.rng.nextInt(1, 7) }] };
-    const hit = { Name: 'Boom', DurationPolicy: 'Instant', Executions: [{ CalculatorClass: 'Roll' }] };
+    const roll: ExecutionCalculation = { execute: (_s, _t, c) => [{ attribute: 'Health', operation: 'Add', magnitude: -c.rng.nextInt(1, 7) }] };
+    const hit = { name: 'Boom', durationPolicy: 'Instant', executions: [{ calculatorClass: 'Roll' }] };
     const gc = make([bomb(), hit], { group: new ControllerGroup({ calculations: { Roll: roll } }), seed: '7' });
     gc.applyEffect('Bomb');
     const draws = gc.captureState().stream!.draws;
     gc.advance(3);
     expect(gc.captureState().stream!.draws).toBeGreaterThan(draws);
     // The same draw as an application the host makes to it at that instant.
-    const twin = make([bomb({ ExpirationEffects: [] }), hit], { group: new ControllerGroup({ calculations: { Roll: roll } }), seed: '7' });
+    const twin = make([bomb({ expirationEffects: [] }), hit], { group: new ControllerGroup({ calculations: { Roll: roll } }), seed: '7' });
     twin.applyEffect('Bomb');
     twin.advance(3);
     twin.applyEffect('Boom');
@@ -250,7 +250,7 @@ describe('rule 5: the seed', () => {
 
 describe('rule 6: no caller', () => {
   test('the host removes the instance by name or by tag', () => {
-    const gc = make([bomb({ ExpirationEffects: ['Mark'] }), mark]);
+    const gc = make([bomb({ expirationEffects: ['Mark'] }), mark]);
     gc.applyEffect('Bomb');
     gc.advance(3);
     expect(gc.tagCount('State.Marked')).toBe(1);
@@ -261,8 +261,8 @@ describe('rule 6: no caller', () => {
 
 describe('rule 7: chains', () => {
   test('two effects that list each other alternate; each link waits its Duration', () => {
-    const a = { Name: 'A', DurationPolicy: 'HasDuration', Duration: 1, ExpirationEffects: ['B'] };
-    const b = { Name: 'B', DurationPolicy: 'HasDuration', Duration: 2, ExpirationEffects: ['A'] };
+    const a = { name: 'A', durationPolicy: 'HasDuration', duration: 1, expirationEffects: ['B'] };
+    const b = { name: 'B', durationPolicy: 'HasDuration', duration: 2, expirationEffects: ['A'] };
     const gc = make([a, b]);
     gc.applyEffect('A');
     gc.advance(6.5);
@@ -270,7 +270,7 @@ describe('rule 7: chains', () => {
   });
 
   test('an effect that lists itself goes on, and a removal ends the chain', () => {
-    const gc = make([bomb({ ExpirationEffects: ['Bomb'] })]);
+    const gc = make([bomb({ expirationEffects: ['Bomb'] })]);
     gc.applyEffect('Bomb');
     gc.advance(7);
     expect(log(gc)).toEqual(['applied Bomb@0', 'expired Bomb@3', 'applied Bomb@3', 'expired Bomb@6', 'applied Bomb@6']);
@@ -286,9 +286,9 @@ describe('rule 7: at most one link in an instant', () => {
     let links = 0;
     const count: ExecutionCalculation = { execute: () => { if (++links > 50) throw new Error('unbounded chain'); return []; } };
     const fx = [
-      { Name: 'A', DurationPolicy: 'HasDuration', Duration: duration, ExpirationEffects: ['B', 'Count'], ...extra },
-      { Name: 'B', DurationPolicy: 'HasDuration', Duration: duration, ExpirationEffects: ['A', 'Count'], ...extra },
-      { Name: 'Count', DurationPolicy: 'Instant', Executions: [{ CalculatorClass: 'Count' }] },
+      { name: 'A', durationPolicy: 'HasDuration', duration: duration, expirationEffects: ['B', 'Count'], ...extra },
+      { name: 'B', durationPolicy: 'HasDuration', duration: duration, expirationEffects: ['A', 'Count'], ...extra },
+      { name: 'Count', durationPolicy: 'Instant', executions: [{ calculatorClass: 'Count' }] },
     ];
     const gc = make(fx, { group: new ControllerGroup({ calculations: { Count: count } }) });
     if (at) gc.advance(at);
@@ -342,8 +342,8 @@ describe('rule 7: at most one link in an instant', () => {
     let links = 0;
     const count: ExecutionCalculation = { execute: () => { if (++links > 50) throw new Error('unbounded chain'); return []; } };
     const seq = (d: number) => make([
-      { Name: 'S', DurationPolicy: 'HasDuration', Duration: d, ExecutionPolicy: 'RunInSequence', ExpirationEffects: ['S', 'Count'] },
-      { Name: 'Count', DurationPolicy: 'Instant', Executions: [{ CalculatorClass: 'Count' }] },
+      { name: 'S', durationPolicy: 'HasDuration', duration: d, executionPolicy: 'RunInSequence', expirationEffects: ['S', 'Count'] },
+      { name: 'Count', durationPolicy: 'Instant', executions: [{ calculatorClass: 'Count' }] },
     ], { group: new ControllerGroup({ calculations: { Count: count } }) });
     // At 1e6 every start and expiry is one instant: the two ordinary instances each apply S (queued),
     // and the queued ones, applied by an expiry of that instant, start and expire in it and apply nothing.
@@ -363,7 +363,7 @@ describe('rule 7: at most one link in an instant', () => {
   });
 
   test('RunInSequence: an instance an expiry queued keeps the bound when it is promoted (Duration 1e-12 at a clock of 0)', () => {
-    const gc = make([{ Name: 'A', DurationPolicy: 'HasDuration', Duration: 1e-12, ExecutionPolicy: 'RunInSequence', ExpirationEffects: ['A'] }]);
+    const gc = make([{ name: 'A', durationPolicy: 'HasDuration', duration: 1e-12, executionPolicy: 'RunInSequence', expirationEffects: ['A'] }]);
     gc.applyEffect('A'); gc.applyEffect('A');
     gc.advance(1e-6);
     // A1 and A2 are ordinary: each expiry applies A (A3, then A4), queued behind the successor that
@@ -381,7 +381,7 @@ describe('rule 7: at most one link in an instant', () => {
 
 describe('rule 8: an unknown name', () => {
   test('is reported once, applies nothing, and the other entries are applied', () => {
-    const gc = make([bomb({ ExpirationEffects: ['Nope', 'Boom'] }), boom]);
+    const gc = make([bomb({ expirationEffects: ['Nope', 'Boom'] }), boom]);
     gc.applyEffect('Bomb');
     gc.advance(3);
     gc.applyEffect('Bomb');
@@ -391,8 +391,8 @@ describe('rule 8: an unknown name', () => {
   });
 
   test('an effect the runtime refuses to read is reported with its code', () => {
-    const odd = { Name: 'Odd', DurationPolicy: 'Instant', Modifiers: [mod('Health', { Type: 'SetByCaller', DataTag: 'X' })] };
-    const gc = make([bomb({ ExpirationEffects: ['Odd', 'Boom'] }), boom], { resolveEffect: (n: string) => (n === 'Odd' ? odd : undefined) });
+    const odd = { name: 'Odd', durationPolicy: 'Instant', modifiers: [mod('Health', { type: 'SetByCaller', dataTag: 'X' })] };
+    const gc = make([bomb({ expirationEffects: ['Odd', 'Boom'] }), boom], { resolveEffect: (n: string) => (n === 'Odd' ? odd : undefined) });
     gc.applyEffect('Bomb');
     gc.advance(3);
     expect(health(gc)).toBe(90);
@@ -407,7 +407,7 @@ describe('§13.7 prediction', () => {
 
   test('a client that expires an instance in a simulated step removes it and applies none of its list', () => {
     const group = new ControllerGroup({ monotonicClock: 'host' });
-    const gc = make([bomb({ ExpirationEffects: ['Boom', 'Mark'] }), boom, mark], { seed: '1' }, group);
+    const gc = make([bomb({ expirationEffects: ['Boom', 'Mark'] }), boom, mark], { seed: '1' }, group);
     gc.applyEffect('Bomb');
     const client = new PredictionClient(gc, { epoch: 1, owner: 'p' });
     client.receive(update({ revision: 1, state: gc.captureState() }));
@@ -419,7 +419,7 @@ describe('§13.7 prediction', () => {
   });
 
   test('the authority applies them', () => {
-    const gc = make([bomb({ ExpirationEffects: ['Boom', 'Mark'] }), boom, mark], { seed: '1' });
+    const gc = make([bomb({ expirationEffects: ['Boom', 'Mark'] }), boom, mark], { seed: '1' });
     gc.applyEffect('Bomb');
     gc.advance(4);
     expect([health(gc), gc.tagCount('State.Marked')]).toEqual([90, 1]);
@@ -427,7 +427,7 @@ describe('§13.7 prediction', () => {
 });
 
 describe('§14 save and restore', () => {
-  const fx = [bomb({ ExpirationEffects: ['Boom', 'Mark'] }), boom, mark];
+  const fx = [bomb({ expirationEffects: ['Boom', 'Mark'] }), boom, mark];
   const ids = { ownerActorId: 'p', attributeSets: [{ name: 'Stats', attributes: ['Health', 'Power'] }] };
 
   test('a restored instance applies its list when it expires; an instance an expiry applied saves and restores like any other', () => {
@@ -440,13 +440,13 @@ describe('§14 save and restore', () => {
     back.advance(2);
     expect([health(back), back.tagCount('State.Marked')]).toEqual([90, 1]);
     const after = captureController(back, ids);
-    const rec = after.ActiveEffects.find((r) => r.EffectClass === 'Mark')!;
-    expect(rec).toMatchObject({ Level: 2, RemainingDuration: 5 });
+    const rec = after.activeEffects.find((r) => r.effectClass === 'Mark')!;
+    expect(rec).toMatchObject({ level: 2, remainingDuration: 5 });
     const again = make(fx);
     restoreController(again, after, ids);
     expect(again.tagCount('State.Marked')).toBe(1);
     again.advance(5);
     expect(again.tagCount('State.Marked')).toBe(0);
-    expect(captureController(again, ids).ActiveEffects).toEqual([]);
+    expect(captureController(again, ids).activeEffects).toEqual([]);
   });
 });

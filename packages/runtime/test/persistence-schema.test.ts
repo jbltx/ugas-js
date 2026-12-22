@@ -36,19 +36,19 @@ const text = <T>(v: T): T => JSON.parse(JSON.stringify(v));
 
 // ------------------------------------------------------------------ what the runtime writes
 
-const mod = (attribute: string, operation: string, magnitude: unknown) => ({ Attribute: attribute, Operation: operation, Magnitude: magnitude });
+const mod = (attribute: string, operation: string, magnitude: unknown) => ({ attribute: attribute, operation: operation, magnitude: magnitude });
 const effects = [
-  { Name: 'Buff', DurationPolicy: 'HasDuration', Duration: 2, GrantedTags: ['State.Buffed'], Modifiers: [mod('Power', 'Add', 5)] },
-  { Name: 'Poison', DurationPolicy: 'HasDuration', Duration: 3.5, Period: { Period: 1, ExecuteOnApplication: true }, Modifiers: [mod('Health', 'Add', -1)], Executions: [{ CalculatorClass: 'Draw' }] },
-  { Name: 'Chain', DurationPolicy: 'HasDuration', Duration: 1, ExecutionPolicy: 'RunInSequence', Period: { Period: 0.5 }, Modifiers: [mod('Health', 'Add', -1)], Executions: [{ CalculatorClass: 'Draw' }] },
-  { Name: 'Frozen', DurationPolicy: 'Infinite', Modifiers: [mod('Health', 'Add', { Type: 'AttributeBased', BackingAttribute: 'Power', Snapshot: true })] },
+  { name: 'Buff', durationPolicy: 'HasDuration', duration: 2, grantedTags: ['State.Buffed'], modifiers: [mod('Power', 'Add', 5)] },
+  { name: 'Poison', durationPolicy: 'HasDuration', duration: 3.5, period: { period: 1, executeOnApplication: true }, modifiers: [mod('Health', 'Add', -1)], executions: [{ calculatorClass: 'Draw' }] },
+  { name: 'Chain', durationPolicy: 'HasDuration', duration: 1, executionPolicy: 'RunInSequence', period: { period: 0.5 }, modifiers: [mod('Health', 'Add', -1)], executions: [{ calculatorClass: 'Draw' }] },
+  { name: 'Frozen', durationPolicy: 'Infinite', modifiers: [mod('Health', 'Add', { type: 'AttributeBased', backingAttribute: 'Power', snapshot: true })] },
 ];
-const abilities = [{ Name: 'Zap', Tasks: [{ Type: 'ApplyEffectToOwner', Params: { EffectClass: 'Buff' } }] }];
+const abilities = [{ name: 'Zap', tasks: [{ type: 'ApplyEffectToOwner', params: { effectClass: 'Buff' } }] }];
 const sets = [{ name: 'Stats', attributes: ['Power', 'Health'] }];
 // `Draw` draws one float from the instance's effect stream at each execution and writes nothing.
 const make = (draws: number[] = []) => new GameplayController({
   group: new ControllerGroup({ calculations: { Draw: { execute: (_s, _t, c) => { draws.push(c.rng.nextFloat()); return []; } } } }), effects, abilities,
-  attributes: [{ Name: 'Power', BaseValue: 10 }, { Name: 'Health', BaseValue: 50 }],
+  attributes: [{ name: 'Power', baseValue: 10 }, { name: 'Health', baseValue: 50 }],
 });
 const snap = (gc: GameplayController) => text(captureController(gc, { ownerActorId: 'me', attributeSets: sets }));
 
@@ -60,21 +60,21 @@ describe('a save this runtime writes validates against the schema', () => {
     gc.applyEffect('Frozen');
     gc.advance(0.75);
     const s = snap(gc);
-    expect(s.LastGrantHandle).toBe('1');
+    expect(s.lastGrantHandle).toBe('1');
     expect(schemaErrors(gcSchema, s)).toEqual([]);
     expect(() => checkSnapshot(s)).not.toThrow();
   });
 
   test('grants held by effect instances: GrantHandles on a running record, none on a waiting one (§14.3)', () => {
     const gc = new GameplayController({
-      group: new ControllerGroup({ calculations: { Draw: { execute: () => [] } } }), abilities, attributes: [{ Name: 'Power', BaseValue: 10 }, { Name: 'Health', BaseValue: 50 }],
-      effects: [...effects, { Name: 'Stance', DurationPolicy: 'HasDuration', Duration: 2, ExecutionPolicy: 'RunInSequence', GrantedAbilities: [{ AbilityClass: 'Zap', InputID: 'Fire' }, { AbilityClass: 'Zap', Level: 2 }] }],
+      group: new ControllerGroup({ calculations: { Draw: { execute: () => [] } } }), abilities, attributes: [{ name: 'Power', baseValue: 10 }, { name: 'Health', baseValue: 50 }],
+      effects: [...effects, { name: 'Stance', durationPolicy: 'HasDuration', duration: 2, executionPolicy: 'RunInSequence', grantedAbilities: [{ abilityClass: 'Zap', inputId: 'Fire' }, { abilityClass: 'Zap', level: 2 }] }],
     });
     gc.grantAbility('Zap');
     gc.applyEffect('Stance');
     gc.applyEffect('Stance');
     const s = snap(gc);
-    expect(s.ActiveEffects.map((r) => r.GrantHandles)).toEqual([['2', '3'], undefined]);
+    expect(s.activeEffects.map((r) => r.grantHandles)).toEqual([['2', '3'], undefined]);
     expect(schemaErrors(gcSchema, s)).toEqual([]);
     expect(() => checkSnapshot(s)).not.toThrow();
   });
@@ -84,7 +84,7 @@ describe('a save this runtime writes validates against the schema', () => {
     for (let i = 0; i < 3; i++) gc.applyEffect('Chain');
     gc.advance(0.25);
     const s = snap(gc);
-    expect(s.ActiveEffects.map((r) => r.ExecutionPolicyState?.QueueIndex)).toEqual([0, 1, 2]);
+    expect(s.activeEffects.map((r) => r.executionPolicyState?.queueIndex)).toEqual([0, 1, 2]);
     expect(schemaErrors(gcSchema, s)).toEqual([]);
   });
 
@@ -93,13 +93,13 @@ describe('a save this runtime writes validates against the schema', () => {
     for (let i = 0; i < 2; i++) gc.applyEffect('Chain');
     gc.advance(0.75);
     const s = snap(gc);
-    expect(s.ActiveEffects.map((r) => r.Stream?.Draws)).toEqual([1, 0]);
+    expect(s.activeEffects.map((r) => r.stream?.draws)).toEqual([1, 0]);
     expect(schemaErrors(gcSchema, s)).toEqual([]);
-    const withController = { ...s, Stream: { Profile: 'ugas-pcg32-v1', State: '7', Increment: '9', Draws: 3 } };
+    const withController = { ...s, stream: { profile: 'ugas-pcg32-v1', state: '7', increment: '9', draws: 3 } };
     const other = make();
     restoreController(other, withController, { ownerActorId: 'me', attributeSets: sets });
     const again = snap(other);
-    expect(again.Stream).toEqual(withController.Stream);
+    expect(again.stream).toEqual(withController.stream);
     expect(schemaErrors(gcSchema, again)).toEqual([]);
   });
 
@@ -108,7 +108,7 @@ describe('a save this runtime writes validates against the schema', () => {
     w.setAnchorPose('player-1', [0, 0, 10]);
     w.advance(0.25);
     const s = text(w.save({ captureTimestamp: 1766102400 }));
-    expect(s.Instances[0]!.Snapshot.Regions).toHaveLength(1);
+    expect(s.instances[0]!.snapshot.regions).toHaveLength(1);
     expect(schemaErrors(worldSchema, s)).toEqual([]);
     expect(() => checkWorldSave(s)).not.toThrow();
   });
@@ -164,7 +164,7 @@ describe('§14.3.6 an effect stream survives a save', () => {
     apply(saved);
     saved.advance(1.5);
     const s = snap(saved);
-    expect(s.ActiveEffects[0]!.Stream!.Draws).toBe(savedDraws.length);
+    expect(s.activeEffects[0]!.stream!.draws).toBe(savedDraws.length);
     const loadedDraws: number[] = [];
     const loaded = make(loadedDraws);
     loaded.advance(1.5);
@@ -179,23 +179,23 @@ describe('§14.3.6 an effect stream survives a save', () => {
     gc.applyEffect('Poison');
     const s = snap(gc) as GCSnapshot;
     const bad = text(s);
-    bad.ActiveEffects[0]!.Stream!.Profile = 'other';
+    bad.activeEffects[0]!.stream!.profile = 'other';
     let err: unknown;
     try { restoreController(make(), bad, { ownerActorId: 'me', attributeSets: sets }); } catch (e) { err = e; }
     expect(errorCode(err)).toBe('unknown-reference');
     const target = make();
-    const stream = { Profile: 'ugas-pcg32-v1', State: '5', Increment: '3', Draws: 0 };
-    restoreController(target, { ...s, Stream: stream }, { ownerActorId: 'me', attributeSets: sets });
-    const { Stream: _written, ...without } = s;
+    const stream = { profile: 'ugas-pcg32-v1', state: '5', increment: '3', draws: 0 };
+    restoreController(target, { ...s, stream: stream }, { ownerActorId: 'me', attributeSets: sets });
+    const { stream: _written, ...without } = s;
     restoreController(target, without, { ownerActorId: 'me', attributeSets: sets });
-    expect(snap(target).Stream).toEqual(stream);
+    expect(snap(target).stream).toEqual(stream);
   });
 
   test('a State or Increment above 2^64-1 is malformed, as the schema cannot say', () => {
     const gc = make();
     gc.applyEffect('Poison');
     const s = snap(gc);
-    s.ActiveEffects[0]!.Stream!.State = '18446744073709551616';
+    s.activeEffects[0]!.stream!.state = '18446744073709551616';
     expect(schemaErrors(gcSchema, s)).toEqual([]); // the schema does not check the bound
     expect(shape('gc_snapshot', s)).toBe('malformed');
   });
@@ -233,11 +233,11 @@ describe('series S: every document a save entry writes validates, and so does th
     const s = scenarios.find((x) => x.id.startsWith('S01'))!;
     const observations = runCoreScenario(s);
     if (typeof observations === 'symbol') throw new Error('unsupported');
-    const doc = observations[0]!.document as { AttributeSets: { Name: string; Attributes: { Name: string; BaseValue: number }[] }[] };
-    doc.AttributeSets[0]!.Attributes.push({ Name: 'Extra', BaseValue: 1 });
-    expect(compareCore(s, observations)).toEqual(['expect[0] saved: document.AttributeSets.attributes: expected ["Health"], got ["Extra","Health"]']);
-    doc.AttributeSets[0]!.Name = 'other';
-    expect(compareCore(s, observations)).toEqual(['expect[0] saved: document.AttributeSets: expected ["attributes"], got ["other"]']);
+    const doc = observations[0]!.document as { attributeSets: { name: string; attributes: { name: string; baseValue: number }[] }[] };
+    doc.attributeSets[0]!.attributes.push({ name: 'Extra', baseValue: 1 });
+    expect(compareCore(s, observations)).toEqual(['expect[0] saved: document.attributeSets.attributes: expected ["Health"], got ["Extra","Health"]']);
+    doc.attributeSets[0]!.name = 'other';
+    expect(compareCore(s, observations)).toEqual(['expect[0] saved: document.attributeSets: expected ["attributes"], got ["other"]']);
   });
 
   test('a refused load is the state before it, and a load check compares outcome and reason', () => {
@@ -258,8 +258,8 @@ describe('series S: every document a save entry writes validates, and so does th
     const s = scenarios.find((x) => x.id.startsWith('S10'))!;
     const observations = runCoreScenario(s);
     if (typeof observations === 'symbol') throw new Error('unsupported');
-    const saved = observations.flatMap((o, i) => (s.expect[i]!.check === 'saved' ? [o.document as { LastEffectHandle?: string }] : []));
-    expect(saved.map((d) => d.LastEffectHandle)).toEqual(['2']);
+    const saved = observations.flatMap((o, i) => (s.expect[i]!.check === 'saved' ? [o.document as { lastEffectHandle?: string }] : []));
+    expect(saved.map((d) => d.lastEffectHandle)).toEqual(['2']);
   });
 
   test('a saved check compares every record field it lists, and one it leaves out', () => {
@@ -267,30 +267,30 @@ describe('series S: every document a save entry writes validates, and so does th
     const observations = runCoreScenario(s);
     if (typeof observations === 'symbol') throw new Error('unsupported');
     const check = s.expect[0] as Extract<CoreScenario['expect'][number], { check: 'saved' }>;
-    check.effects![0]!.RemainingDuration = 7;
-    delete check.effects![0]!.PeriodicState;
+    check.effects![0]!.remainingDuration = 7;
+    delete check.effects![0]!.periodicState;
     check.base!.Health = 91;
     expect(compareCore(s, observations)).toEqual([
       'expect[0] saved: base.Health: expected 91, got 90',
-      'expect[0] saved: effects[0].RemainingDuration: expected 7, got 7.5',
-      'expect[0] saved: effects[0].PeriodicState: expected null, got {"PeriodElapsed":0.5,"ExecutionCount":2}',
+      'expect[0] saved: effects[0].remainingDuration: expected 7, got 7.5',
+      'expect[0] saved: effects[0].periodicState: expected null, got {"periodElapsed":0.5,"executionCount":2}',
     ]);
   });
 });
 
 describe('a world save with grants held by effect instances (§9.8, §14.2, §14.6)', () => {
-  const S = 'https://ugas.jbltx.com/v1.0.0-draft.31/schemas';
+  const S = 'https://ugas.jbltx.com/v1.0.0-draft.32/schemas';
   const doc = (schema: string, body: string) => `---\n$schema: ${S}/${schema}.json\n${body}`;
   const game = () => {
     const { game, issues } = loadGame([{ path: 'g.yaml', text: [
-      doc('gameplay_tag', 'Tags:\n  - Tag: Event.Go\n'),
-      doc('attribute_set', 'Name: Stats\nAttributes:\n  - Name: Hits\n    DefaultBaseValue: 0\n'),
-      doc('gameplay_ability', 'Name: Ok\n'),
-      doc('gameplay_ability', 'Name: Keep\nTasks:\n  - Type: WaitGameplayEvent\n    Params: { EventTag: Event.Go }\n  - Type: RemoveEffectFromOwner\n    Params: { EffectClass: Temp }\n'),
-      doc('gameplay_effect', 'Name: Gear\nDurationPolicy: Infinite\nGrantedAbilities:\n  - AbilityClass: Ok\n    Level: 2\n'),
-      doc('gameplay_effect', 'Name: Temp\nDurationPolicy: Infinite\nGrantedAbilities:\n  - AbilityClass: Ok\n'),
-      doc('gameplay_controller', 'Name: Hero\nOwnerActor: { ActorType: PlayerState }\nAttributeSets:\n  - Name: Stats\nGrantedAbilities:\n  - AbilityClass: Keep\nStartupEffects:\n  - EffectClass: Gear\n  - EffectClass: Temp\n'),
-      doc('scene', 'Name: T\nPlacements:\n  - Controller: Hero\n    InstanceId: p\n    Position: [0, 0, 0]\n'),
+      doc('gameplay_tag', 'tags:\n  - tag: Event.Go\n'),
+      doc('attribute_set', 'name: Stats\nattributes:\n  - name: Hits\n    defaultBaseValue: 0\n'),
+      doc('gameplay_ability', 'name: Ok\n'),
+      doc('gameplay_ability', 'name: Keep\ntasks:\n  - type: WaitGameplayEvent\n    params: { eventTag: Event.Go }\n  - type: RemoveEffectFromOwner\n    params: { effectClass: Temp }\n'),
+      doc('gameplay_effect', 'name: Gear\ndurationPolicy: Infinite\ngrantedAbilities:\n  - abilityClass: Ok\n    level: 2\n'),
+      doc('gameplay_effect', 'name: Temp\ndurationPolicy: Infinite\ngrantedAbilities:\n  - abilityClass: Ok\n'),
+      doc('gameplay_controller', 'name: Hero\nownerActor: { actorType: PlayerState }\nattributeSets:\n  - name: Stats\nabilities:\n  - abilityClass: Keep\nstartupEffects:\n  - effectClass: Gear\n  - effectClass: Temp\n'),
+      doc('scene', 'name: T\nplacements:\n  - controller: Hero\n    instanceId: p\n    position: [0, 0, 0]\n'),
     ].join('\n') }]);
     expect(issues, JSON.stringify(issues)).toEqual([]);
     return game;
@@ -303,10 +303,10 @@ describe('a world save with grants held by effect instances (§9.8, §14.2, §14
     expect(gc.tryActivateAbilityByName('Keep').activated).toBe(true);
     const s = text(w.save());
     expect(schemaErrors(worldSchema, s)).toEqual([]);
-    const snap = s.Instances[0]!.Snapshot;
-    expect(snap.GrantedAbilities).toEqual([{ AbilityClass: 'Keep', Level: 1, Handle: '1' }]);
-    expect(snap.ActiveEffects.map((r) => [r.EffectClass, r.GrantHandles])).toEqual([['Gear', ['2']]]);
-    expect(snap.LastGrantHandle).toBe('3');
+    const snap = s.instances[0]!.snapshot;
+    expect(snap.grantedAbilities).toEqual([{ abilityClass: 'Keep', level: 1, handle: '1' }]);
+    expect(snap.activeEffects.map((r) => [r.effectClass, r.grantHandles])).toEqual([['Gear', ['2']]]);
+    expect(snap.lastGrantHandle).toBe('3');
     expect(gc.grantedAbilities()).toHaveLength(3); // the live world goes on unchanged
     const fresh = createWorld(game());
     fresh.load(s);

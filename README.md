@@ -80,7 +80,7 @@ npx ugas-play validate games/duel
 npx ugas-play play games/duel games/duel/playtests/strike.json
 ```
 
-`validate` prints `{ ok, issues }` and exits 1 on any issue. `play` prints the observations as JSON. See [docs/playtest.md](docs/playtest.md) for the script format and [docs/grading.md](docs/grading.md) for the result shape.
+`validate` prints `{ ok, issues, notes }` and exits 1 on any issue. A note (a `kind` whose `$schema` is not that kind's schema, §1.3) never makes it fail. `play` prints the observations as JSON. See [docs/playtest.md](docs/playtest.md) for the script format and [docs/grading.md](docs/grading.md) for the result shape.
 
 ## Try the viewer
 
@@ -100,38 +100,42 @@ Add `&paused=1` to step physics only from `window.ugas.advance()`. See [docs/con
 
 ## Write a game
 
-A game is a folder under `games/` with UGAS entity files in `entities/`. The viewer and runtime supply the rest by convention: a capsule per placement, physics, a mover driven by the `Move` action, and input routed to abilities by `InputID`. Validate the data with `pnpm -s validate games/<name>` and check its behaviour with a playtest script. This is the duel's only ability:
+A game is a folder under `games/` with UGAS entity files in `entities/`. The viewer and runtime supply the rest by convention: a capsule per placement, physics, a mover driven by the `Move` action, and input routed to abilities by `inputId`. Validate the data with `pnpm -s validate games/<name>` and check its behaviour with a playtest script. This is the duel's only ability:
 
 ```yaml
-$schema: https://ugas.jbltx.com/v1.0.0-draft.31/schemas/gameplay_ability.json
-Name: StrikeAbility
-Cost: StrikeManaCost
-Cooldown: StrikeCooldown
-Tasks:
-  - Type: WaitDelay
-    Params:
-      Duration: 0.3
-  - Type: ApplyEffectToTarget
-    Params:
-      EffectClass: StrikeDamage
-      Affiliation: Hostile
-      MaxRange: 3
+$schema: https://ugas.jbltx.com/v1.0.0-draft.32/schemas/gameplay_ability.json
+name: StrikeAbility
+cost: StrikeManaCost
+cooldown: StrikeCooldown
+tasks:
+  - type: WaitDelay
+    params:
+      duration: 0.3
+  - type: ApplyEffectToTarget
+    params:
+      effectClass: StrikeDamage
+      affiliation: Hostile
+      maxRange: 3
 ```
 
 The formats are in the [UGAS spec](https://ugas.jbltx.com). What the engine adds is in [docs/conventions.md](docs/conventions.md).
 
+### Migrating from 0.10
+
+Since `@ugas/spec` 1.0.0-draft.32, every document key is lowerCamelCase, and the runtime reads only that format. Convert a folder of YAML and JSON data in place with `npx -p @ugas/spec ugas-migrate <folder>`; `loadGame` (and `validate`) refuses a document with PascalCase root keys with one issue that says so. A save load refuses an old save as `malformed`, with a message that names the converter. Convert a save with `convertDocument(save, 'gc_snapshot')` or `convertDocument(save, 'world_save')` from `@ugas/spec/format`. Exported types that mirror a document (`GCSnapshot`, `WorldSave`, attribute definitions) use the new names too. Convert an old save with `convertDocument(document, 'gc_snapshot')` or `convertDocument(document, 'world_save')` from `@ugas/spec/format`. The runtime API follows the new names: an attribute definition is `{ name, baseValue, min?, max? }`, and `GCSnapshot`, `ActiveEffectRecord` and `WorldSave` use the document's keys.
+
 ## Conformance
 
-`pnpm -s conformance` runs the corpora shipped in `@ugas/spec` 1.0.0-draft.31:
+`pnpm -s conformance` runs the corpora shipped in `@ugas/spec` 1.0.0-draft.32:
 
 | Corpus | Result |
 | --- | --- |
-| Schema | 31/31 valid accepted, 105/105 invalid rejected |
+| Schema | 36/36 valid accepted, 111/111 invalid rejected |
 | Core | 238 of 238 pass |
 | Engine | 124 of 124 pass |
 | Behaviour | 108 of 108 pass (the random generator, asynchronous activation and the owning client's prediction) |
 
-Prediction covers the owning client of one controller; the authority side and the wire format are not implemented. State persistence (§14) saves and loads a controller or a whole world as JSON, and advances a save by offline time before a load (§14.5); see [docs/persistence.md](docs/persistence.md). An effect's `GrantedAbilities` grants while its instance runs (series H). A host destroys a GC with `gc.destroy()` or `world.destroy(id)` (§4.3), and a playtest with a `destroy` step; `world.unload()` unloads the scene (§18.3), `world.detach(id)` keeps a placed instance through it and `world.subscribeUnload` tells a deferred unload's completion, and a playtest does it with an `unload` step; see [docs/runtime-notes.md](docs/runtime-notes.md#destruction). Execution Calculations (§9.5) are code a host registers by `CalculatorClass`; every GC holds a controller stream, and each application of an effect with `Executions` draws its own effect stream (see [docs/runtime-notes.md](docs/runtime-notes.md)). See [docs/conformance.md](docs/conformance.md).
+Prediction covers the owning client of one controller; the authority side and the wire format are not implemented. State persistence (§14) saves and loads a controller or a whole world as JSON, and advances a save by offline time before a load (§14.5); see [docs/persistence.md](docs/persistence.md). An effect's `grantedAbilities` grants while its instance runs (series H). A host destroys a GC with `gc.destroy()` or `world.destroy(id)` (§4.3), and a playtest with a `destroy` step; `world.unload()` unloads the scene (§18.3), `world.detach(id)` keeps a placed instance through it and `world.subscribeUnload` tells a deferred unload's completion, and a playtest does it with an `unload` step; see [docs/runtime-notes.md](docs/runtime-notes.md#destruction). Execution Calculations (§9.5) are code a host registers by `calculatorClass`; every GC holds a controller stream, and each application of an effect with `executions` draws its own effect stream (see [docs/runtime-notes.md](docs/runtime-notes.md)). See [docs/conformance.md](docs/conformance.md).
 
 ## Repository layout
 

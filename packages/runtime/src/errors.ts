@@ -1,14 +1,16 @@
+import { KINDS } from '@ugas/spec/format';
+
 // Typed markers on the runtime's throws, so a caller can tell a limit of this runtime from data the
 // specification refuses without reading messages. The messages themselves are unchanged.
 
 /**
- * - `not-implemented`: the data uses something this runtime does not implement (a `Cost`
- *   with an `Area`, a `CurveInput` other than `Level`, an extension task type, ...).
- * - `unknown-calculation`: an effect's `Executions` names a `CalculatorClass` no calculation was
+ * - `not-implemented`: the data uses something this runtime does not implement (a `cost`
+ *   with an `area`, a `curveInput` other than `level`, an extension task type, ...).
+ * - `unknown-calculation`: an effect's `executions` names a `calculatorClass` no calculation was
  *   registered for (§9.5, §15.5): the host supplies that code.
  * - `data-refused`: valid for the schema, refused by a rule of the specification (a non-Instant
  *   cost, a circular attribute dependency, ...).
- * - `invalid-timeout`: an asynchronous activation request (§8.8.1) whose `TimeoutMs` is not finite and above zero.
+ * - `invalid-timeout`: an asynchronous activation request (§8.8.1) whose `timeoutMs` is not finite and above zero.
  * - `request-identity-reused`: an attempt ID repeated with a different payload (§8.8.1: IDs are never reused).
  * - `request-budget-exhausted`: a new attempt ID beyond the controller's bound on the IDs it knows.
  * - `time-backwards`: the monotonic clock asked to move backwards (or by a non-finite amount).
@@ -29,7 +31,7 @@
  */
 export type RuntimeErrorCode = DataErrorCode | 'invalid-timeout' | 'request-identity-reused' | 'request-budget-exhausted' | 'time-backwards' | 'checkpoint-unresolved' | SaveRefusalReason | 'capture-refused' | 'load-too-early' | 'capture-unsupported' | 'instigator-without-identity' | PredictionErrorCode;
 /**
- * Why a load is refused (§14.4.1), in the order the checks run: a `Version` this runtime does not
+ * Why a load is refused (§14.4.1), in the order the checks run: a `version` this runtime does not
  * read; a document that breaks a rule of its form; a name the data does not have; a record that
  * disagrees with its definition; restored dependencies that form a cycle; a recomputed Current
  * Value that differs from the save's copy.
@@ -92,4 +94,19 @@ export function errorCode(e: unknown): RuntimeErrorCode | undefined {
 export function rethrown(message: string, cause: unknown): Error {
   const code = errorCode(cause);
   return code ? new UgasError(code, message, { cause }) : new Error(message, { cause });
+}
+
+/**
+ * §1.3: a reader is a place that expects one type. When `doc` has a `kind` that is not the kind of
+ * `type` (a schema type, `gameplay_effect`, ...), why it is refused, naming both kinds, as
+ * `is "GameplayAbility", an effect is "GameplayEffect"` (the reader puts it after `kind: `); undefined for the right `kind` or none.
+ * `noun` names what the reader reads (`an effect`).
+ */
+export function wrongKind(doc: unknown, type: string, noun: string): string | undefined {
+  if (typeof doc !== 'object' || doc === null || !('kind' in doc)) return undefined;
+  const kind = (doc as { kind: unknown }).kind;
+  const want = KINDS[type]!;
+  if (kind === want) return undefined;
+  const known = typeof kind === 'string' && Object.values(KINDS).includes(kind);
+  return `is ${JSON.stringify(kind)}${known ? '' : ', no known type'}, ${noun} is ${JSON.stringify(want)}`;
 }
