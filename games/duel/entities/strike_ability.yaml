@@ -1,6 +1,6 @@
 # Strike: a short melee hit on the nearest hostile controller within 3 units, 0.3 s after the press.
 
-$schema: https://ugas.jbltx.com/v1.0.0-draft.34/schemas/gameplay_ability.json
+$schema: https://ugas.jbltx.com/v1.0.0-draft.35/schemas/gameplay_ability.json
 name: StrikeAbility
 abilityTags:
   - Ability.Melee.Strike
