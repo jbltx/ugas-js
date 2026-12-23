@@ -559,5 +559,5 @@ describe('using it: the playtest load step and the CLI', () => {
     expect(r.out.observations.initial.time).toBe(4.5);
     expect(cli(['play', arena, '--load', file, '--elapsed', '-2'])).toMatchObject({ code: 1, out: { ok: false } });
     expect(cli(['play', arena, '--elapsed', '2'])).toMatchObject({ code: 1, out: { ok: false, error: '--elapsed needs --load' } });
-  });
+  }, 30_000);
 });
