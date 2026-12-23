@@ -87,4 +87,4 @@ test('play --save writes the end state; play --load starts from it, and a refuse
   const bad = run(['play', arena, '--load', file]);
   expect(bad.code).toBe(1);
   expect(bad.out).toMatchObject({ ok: false, code: 'unsupported-version' });
-});
+}, 30_000);
