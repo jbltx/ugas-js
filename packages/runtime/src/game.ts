@@ -1,6 +1,7 @@
 import { parseAllDocuments } from 'yaml';
 import { kindType } from './errors.ts';
-import { checkReferences, schemaType } from '@ugas/spec/references';
+import { checkReferences, referenceNotes, schemaType } from '@ugas/spec/references';
+import { bareVersion, compareVersions, multiplyFactorSince } from '@ugas/spec/format';
 import { validateEntity } from './validate.ts';
 import { checkYamlPortability } from './yaml-portability.ts';
 
@@ -72,9 +73,32 @@ function kindNote(doc: Entity): string | undefined {
   return `$schema ${JSON.stringify(doc.$schema)} is not the schema of kind ${JSON.stringify(doc.kind)} (https://ugas.jbltx.com/<version>/schemas/${type}.json); the document is read as its kind`;
 }
 
+/** Any object below `value` with `operation: Multiply`. */
+const holdsMultiply = (value: unknown): boolean => {
+  if (Array.isArray(value)) return value.some(holdsMultiply);
+  if (typeof value !== 'object' || value === null) return false;
+  if ((value as Entity).operation === 'Multiply') return true;
+  return Object.values(value).some(holdsMultiply);
+};
+
 /**
- * Loads a game's files. `issues` refuse the load; `notes` (a `kind` whose `$schema` names another
- * schema, §1.3) never do.
+ * A note for a document whose `$schema` names a version before `multiplyFactorSince` (the first
+ * @ugas/spec release in which a `Multiply` magnitude is a factor, §5.2; null in an unreleased build) and that
+ * holds a `Multiply`: its magnitudes are read as factors, and the migrator converts the old bonuses.
+ */
+function multiplyNote(doc: Entity): string | undefined {
+  if (typeof doc.$schema !== 'string') return undefined;
+  const version = /^https?:\/\/[^/]+\/(v?\d+\.\d+\.\d+[^/]*)\//.exec(doc.$schema)?.[1];
+  const since = multiplyFactorSince;
+  if (since === null || version === undefined || compareVersions(bareVersion(version), since) >= 0) return undefined;
+  if (!holdsMultiply(doc)) return undefined;
+  return `$schema names ${version}, before ${since} where a Multiply magnitude became a factor (1.5 is x1.5); the document is read as factors: convert it with "npx -p @ugas/spec ugas-migrate multiply --from ${version} <folder>"`;
+}
+
+/**
+ * Loads a game's files. `issues` refuse the load; `notes` never do: a `kind` whose `$schema` names
+ * another schema (§1.3), a `Multiply` in a document at an older `$schema` version, and the spec's
+ * reference notes (`referenceNotes`, for example a static `Multiply` factor below 0, of 0 or of 1).
  */
 export function loadGame(files: SourceFile[]): { game: Game; issues: Issue[]; notes: Issue[] } {
   const issues: Issue[] = [];
@@ -100,6 +124,8 @@ export function loadGame(files: SourceFile[]): { game: Game; issues: Issue[]; no
       const e = entity as Entity;
       const note = kindNote(e);
       if (note) notes.push({ path: file.path, message: note });
+      const factorNote = multiplyNote(e);
+      if (factorNote) notes.push({ path: file.path, message: factorNote });
       entities.push({ path: file.path, entity: e });
       const type = schemaType(e);
       if (type && typeof e.name === 'string') (byType[type] ??= {})[e.name] = e;
@@ -107,6 +133,7 @@ export function loadGame(files: SourceFile[]): { game: Game; issues: Issue[]; no
   }
 
   issues.push(...checkReferences(entities));
+  notes.push(...referenceNotes(entities));
   return { game: { entities, byType }, issues, notes };
 }
 

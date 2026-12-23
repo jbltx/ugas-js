@@ -72,14 +72,24 @@ export function applyBounds(value: number, min: number | undefined, max: number 
 export function pipeline(base: number, modifiers: readonly PipelineModifier[]): number {
   let value = base;
   for (const m of modifiers) if (m.operation === 'Add') value += m.magnitude;
-  // A Multiply with no Channel is its own singleton channel.
-  const channels = new Map<string | PipelineModifier, number>();
+  // A Multiply magnitude is a factor. A channel that holds one modifier (a Multiply with no Channel
+  // is its own channel) multiplies by its f as written; a named channel shared by two or more
+  // multiplies by 1 + sum(f - 1), summed in modifier order. Channels multiply in first-appearance order.
+  const groups = new Map<string | PipelineModifier, number[]>();
   for (const m of modifiers) {
     if (m.operation !== 'Multiply') continue;
-    const key = m.channel ?? m;
-    channels.set(key, (channels.get(key) ?? 0) + m.magnitude);
+    const key = m.channel === undefined ? m : m.channel;
+    const g = groups.get(key);
+    if (g) g.push(m.magnitude); else groups.set(key, [m.magnitude]);
   }
-  for (const sum of channels.values()) value *= 1 + sum;
+  const channels = new Map<string | PipelineModifier, number>();
+  for (const [key, fs] of groups) {
+    if (fs.length === 1) { channels.set(key, fs[0]!); continue; }
+    let factor = 1;
+    for (const f of fs) factor += f - 1;
+    channels.set(key, factor);
+  }
+  for (const factor of channels.values()) value *= factor;
   for (const m of modifiers) if (m.operation === 'AddPost') value += m.magnitude;
   // Override: highest Priority wins, the last applied wins a tie.
   let winner: PipelineModifier | undefined;
@@ -237,7 +247,7 @@ export class Attributes {
 
   /**
    * One Base Value write (§5.2): re-clamp each target, operate in authored order, clamp.
-   * An Instant `Multiply` scales by (1 + m) with no channel grouping; `Override` sets.
+   * An Instant `Multiply` multiplies by its factor f with no channel grouping; `Override` sets.
    */
   write(modifiers: readonly ResolvedModifier[]): void {
     const targets = [...new Set(modifiers.map((m) => m.attribute))];
@@ -246,7 +256,7 @@ export class Attributes {
       const s = this.get(m.attribute);
       switch (m.operation) {
         case 'Add': case 'AddPost': s.base += m.magnitude; break;
-        case 'Multiply': s.base *= 1 + m.magnitude; break;
+        case 'Multiply': s.base *= m.magnitude; break;
         case 'Override': s.base = m.magnitude; break;
       }
     }

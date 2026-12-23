@@ -6,7 +6,7 @@
 # The lava pit shows both region forms (§17.4): an effect applied on entry and removed on exit,
 # and the grantedTags shorthand.
 
-$schema: https://ugas.jbltx.com/v1.0.0-draft.33/schemas/scene.json
+$schema: https://ugas.jbltx.com/v1.0.0-draft.34/schemas/scene.json
 name: Arena
 placements:
   - controller: PlayerCharacter

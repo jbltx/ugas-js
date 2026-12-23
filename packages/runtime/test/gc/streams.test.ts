@@ -159,7 +159,7 @@ describe('order inside one execution: evaluate, then write (§9.4.2, §9.5)', ()
   });
 
   test('a Multiply result on a periodic effect scales the Base Value at each execution', () => {
-    const half: ExecutionCalculation = { execute: () => [{ attribute: 'Health', operation: 'Multiply', magnitude: 0.5 }] };
+    const half: ExecutionCalculation = { execute: () => [{ attribute: 'Health', operation: 'Multiply', magnitude: 1.5 }] };
     const gc = make('1', { Roll: roll, Half: half }, [{ name: 'Grow', durationPolicy: 'Infinite', period: { period: 1 }, executions: exec('Half') }]);
     gc.applyEffect('Grow');
     gc.advance(2);

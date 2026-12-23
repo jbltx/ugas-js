@@ -2,7 +2,7 @@
 # Registered by every combatant in the arena. Health is bounded by MaxHealth, so a
 # MaxHealth buff raises the cap and its expiry lowers it again (§5.4).
 
-$schema: https://ugas.jbltx.com/v1.0.0-draft.33/schemas/attribute_set.json
+$schema: https://ugas.jbltx.com/v1.0.0-draft.34/schemas/attribute_set.json
 name: VitalStatsSet
 attributes:
   - name: MaxHealth

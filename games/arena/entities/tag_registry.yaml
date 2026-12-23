@@ -1,7 +1,7 @@
 # Example: Tag Registry
 # Demonstrates hierarchical tag definitions for a game
 
-$schema: https://ugas.jbltx.com/v1.0.0-draft.33/schemas/gameplay_tag.json
+$schema: https://ugas.jbltx.com/v1.0.0-draft.34/schemas/gameplay_tag.json
 tags:
   # State tags
   - tag: State.Alive

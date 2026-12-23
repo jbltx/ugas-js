@@ -8,23 +8,23 @@ describe('pipeline (§5.3)', () => {
   test('the spec worked example: 487.5', () => {
     const a = new Attributes([{ name: 'Damage', baseValue: 100 }]);
     a.addModifiers(1, [{ attribute: 'Damage', operation: 'Add', magnitude: 20 }, { attribute: 'Damage', operation: 'Add', magnitude: 10 },
-      mul(0.1, 'Gear'), mul(0.15, 'Gear'), mul(0.5, 'Legendary'), mul(1)], 0);
+      mul(1.1, 'Gear'), mul(1.15, 'Gear'), mul(1.5, 'Legendary'), mul(2)], 0);
     expect(a.current('Damage')).toBeCloseTo(487.5, 12);
     expect(a.base('Damage')).toBe(100);
   });
 
   test('same channel adds, no channel is a singleton', () => {
     const a = new Attributes([{ name: 'Damage', baseValue: 100 }]);
-    a.addModifiers(1, [mul(0.2, 'G'), mul(0.2, 'G')], 0);
+    a.addModifiers(1, [mul(1.2, 'G'), mul(1.2, 'G')], 0);
     expect(a.current('Damage')).toBeCloseTo(140, 12);
     a.removeModifiers(1);
-    a.addModifiers(2, [mul(0.2), mul(0.2)], 0);
+    a.addModifiers(2, [mul(1.2), mul(1.2)], 0);
     expect(a.current('Damage')).toBeCloseTo(144, 12);
   });
 
   test('AddPost is added after the multiply', () => {
     const a = new Attributes([{ name: 'Damage', baseValue: 10 }]);
-    a.addModifiers(1, [{ attribute: 'Damage', operation: 'AddPost', magnitude: 5 }, mul(1), { attribute: 'Damage', operation: 'Add', magnitude: 10 }], 0);
+    a.addModifiers(1, [{ attribute: 'Damage', operation: 'AddPost', magnitude: 5 }, mul(2), { attribute: 'Damage', operation: 'Add', magnitude: 10 }], 0);
     expect(a.current('Damage')).toBe(45);
   });
 
@@ -51,7 +51,7 @@ describe('clamping (§5.4)', () => {
 
   test('an attribute-referenced bound is the clamped Current Value, chained', () => {
     const a = health();
-    a.addModifiers(1, [{ attribute: 'MaxHealth', operation: 'Multiply', magnitude: -0.5 }], 0);
+    a.addModifiers(1, [{ attribute: 'MaxHealth', operation: 'Multiply', magnitude: 0.5 }], 0);
     expect([a.current('Health'), a.current('Shield'), a.base('Shield')]).toEqual([50, 50, 80]);
     a.removeModifiers(1);
     expect([a.current('Health'), a.current('Shield')]).toEqual([100, 80]);
@@ -72,9 +72,9 @@ describe('clamping (§5.4)', () => {
     expect(a.current('X')).toBe(60);
   });
 
-  test('an Instant Multiply scales the base, in authored order, then clamps', () => {
+  test('an Instant Multiply multiplies the base by its factor, in authored order, then clamps', () => {
     const a = new Attributes([{ name: 'H', baseValue: 80, min: 0, max: 100 }]);
-    a.write([{ attribute: 'H', operation: 'Multiply', magnitude: 0.5 }, { attribute: 'H', operation: 'Add', magnitude: -10 }]);
+    a.write([{ attribute: 'H', operation: 'Multiply', magnitude: 1.5 }, { attribute: 'H', operation: 'Add', magnitude: -10 }]);
     expect(a.base('H')).toBe(100);
   });
 
