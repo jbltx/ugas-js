@@ -18,7 +18,7 @@ UGAS describes attributes, gameplay tags, effects, abilities, input and spatial 
 - **Headless runtime.** `@ugas/runtime` is pure TypeScript with no three.js and no React. It runs in Node and in the browser.
 - **Data-only games.** A game is UGAS YAML under `games/<name>/entities/`. There is no code per game.
 - **Deterministic playtests.** Scripts of inputs and observations run the same way for people and for automated agents, headless or in the browser.
-- **Conformance.** It passes all 243 core scenarios of the spec's corpora, all 132 engine scenarios, all 108 behaviour fixtures, and the full schema corpus.
+- **Conformance.** It passes all 243 core scenarios of the spec's corpora, all 133 engine scenarios, all 108 behaviour fixtures, and the full schema corpus.
 - **Grading API.** It grades UGAS data written by someone else against a scenario, with a replayable, byte-stable result.
 - **Fixed viewer.** `@ugas/viewer` (three.js, react-three-fiber, Rapier) only reads the runtime's state and writes through two seams: anchors and raw input.
 
@@ -136,7 +136,7 @@ Since `@ugas/spec` 1.0.0-draft.34, a `Multiply` magnitude is the factor itself: 
 | --- | --- |
 | Schema | 44/44 valid accepted, 117/117 invalid rejected |
 | Core | 243 of 243 pass |
-| Engine | 132 of 132 pass |
+| Engine | 133 of 133 pass |
 | Behaviour | 108 of 108 pass (the random generator, asynchronous activation and the owning client's prediction) |
 
 Prediction covers the owning client of one controller; the authority side and the wire format are not implemented. State persistence (§14) saves and loads a controller or a whole world as JSON, and advances a save by offline time before a load (§14.5); see [docs/persistence.md](docs/persistence.md). An effect's `grantedAbilities` grants while its instance runs (series H). A host destroys a GC with `gc.destroy()` or `world.destroy(id)` (§4.3), and a playtest with a `destroy` step; `world.unload()` unloads the scene (§18.3), `world.detach(id)` keeps a placed instance through it and `world.subscribeUnload` tells a deferred unload's completion, and a playtest does it with an `unload` step; see [docs/runtime-notes.md](docs/runtime-notes.md#destruction). Execution Calculations (§9.5) are code a host registers by `calculatorClass`; every GC holds a controller stream, and each application of an effect with `executions` draws its own effect stream (see [docs/runtime-notes.md](docs/runtime-notes.md)). See [docs/conformance.md](docs/conformance.md).

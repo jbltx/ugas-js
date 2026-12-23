@@ -78,7 +78,7 @@ describe('a checkpoint round trip before every clock call changes nothing', () =
     expect(r.tripped).toBe(r.plain);
   });
   test('covers the whole corpus', () => {
-    expect(played).toEqual({ core: 243, engine: 132, async: expect.any(Number) });
+    expect(played).toEqual({ core: 243, engine: 133, async: expect.any(Number) });
     expect(played.async).toBeGreaterThan(0);
     expect(roundTrips).toBeGreaterThan(0);
   });
