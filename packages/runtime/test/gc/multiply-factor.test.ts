@@ -102,13 +102,13 @@ describe('loadGame: a note for a Multiply in a document before draft.34', () => 
   test('draft.33 with a Multiply: exactly one note, and no added issue', () => {
     const { issues, notes } = load(doc(at('v1.0.0-draft.33'), 'Multiply'));
     // The only issue is the unknown attribute, the same as at draft.34.
-    expect(issues).toEqual(load(doc(at('v1.0.0-draft.36'), 'Multiply')).issues);
+    expect(issues).toEqual(load(doc(at('v1.0.0-draft.37'), 'Multiply')).issues);
     expect(notes).toEqual([{ path: 'e.yaml', message: '$schema names v1.0.0-draft.33, before 1.0.0-draft.34 where a Multiply magnitude became a factor (1.5 is x1.5); the document is read as factors: convert it with "npx -p @ugas/spec ugas-migrate multiply --from v1.0.0-draft.33 <folder>"' }]);
     expect(multiplyFactorSince).toBe('1.0.0-draft.34');
   });
 
   test('no note at draft.34, without a Multiply, or with kind only', () => {
-    expect(load(doc(at('v1.0.0-draft.36'), 'Multiply')).notes).toEqual([]);
+    expect(load(doc(at('v1.0.0-draft.37'), 'Multiply')).notes).toEqual([]);
     expect(load(doc(at('v1.0.0-draft.33'), 'Add')).notes).toEqual([]);
     expect(load(doc('kind: GameplayEffect\n', 'Multiply')).notes).toEqual([]);
   });
@@ -125,8 +125,8 @@ describe('pipeline: a channel that holds one modifier', () => {
 });
 
 describe('loadGame: the spec reference notes on a static Multiply factor', () => {
-  const set = '$schema: https://ugas.jbltx.com/v1.0.0-draft.36/schemas/attribute_set.json\nname: S\nattributes:\n  - name: Speed\n    defaultBaseValue: 1.0\n';
-  const effect = '$schema: https://ugas.jbltx.com/v1.0.0-draft.36/schemas/gameplay_effect.json\nname: GE_F\ndurationPolicy: Infinite\nmodifiers:\n'
+  const set = '$schema: https://ugas.jbltx.com/v1.0.0-draft.37/schemas/attribute_set.json\nname: S\nattributes:\n  - name: Speed\n    defaultBaseValue: 1.0\n';
+  const effect = '$schema: https://ugas.jbltx.com/v1.0.0-draft.37/schemas/gameplay_effect.json\nname: GE_F\ndurationPolicy: Infinite\nmodifiers:\n'
     + [-0.25, 0, 1, 1.5].map((f) => `  - attribute: Speed\n    operation: Multiply\n    magnitude: ${f}\n`).join('');
 
   test('factors below 0, of 0 and of 1 give one note each, and no issue', () => {

@@ -6,7 +6,7 @@ import { describe, expect, test } from 'vitest';
 import { createWorld, loadGame, longForm, normalizeEffect, validateEntity, type Entity, type Game } from '../src/index.ts';
 import { arenaFiles } from './helpers.ts';
 
-const V = 'https://ugas.jbltx.com/v1.0.0-draft.36/schemas';
+const V = 'https://ugas.jbltx.com/v1.0.0-draft.37/schemas';
 const sf = (value: number) => ({ type: 'ScalableFloat', value });
 const freeze = <T>(v: T): T => {
   if (typeof v === 'object' && v !== null) {
@@ -183,7 +183,7 @@ describe('the runtime reads the long form as the short form', () => {
 
 test('an object that is not plain data (a YAML timestamp) is copied, not emptied', () => {
   const when = new Date(0);
-  const out = longForm({ $schema: 'https://ugas.jbltx.com/v1.0.0-draft.36/schemas/gameplay_effect.json', name: 'E', metadata: { When: when } });
+  const out = longForm({ $schema: 'https://ugas.jbltx.com/v1.0.0-draft.37/schemas/gameplay_effect.json', name: 'E', metadata: { When: when } });
   expect(out.metadata.When).toBeInstanceOf(Date);
   expect(out.metadata.When).toEqual(when);
   expect(out.metadata.When).not.toBe(when);

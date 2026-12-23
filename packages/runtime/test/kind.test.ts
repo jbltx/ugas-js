@@ -115,7 +115,7 @@ describe('loadGame notes', () => {
   const notes = (head: string) => loadGame([effect(head)]);
 
   test('kind and a $schema of another type: one note, no issue', () => {
-    const r = notes('kind: GameplayEffect\n$schema: https://ugas.jbltx.com/v1.0.0-draft.36/schemas/gameplay_ability.json');
+    const r = notes('kind: GameplayEffect\n$schema: https://ugas.jbltx.com/v1.0.0-draft.37/schemas/gameplay_ability.json');
     expect(r.issues).toEqual([]);
     expect(r.notes).toHaveLength(1);
     expect(r.notes[0]!.path).toBe('e.yaml');
@@ -130,7 +130,7 @@ describe('loadGame notes', () => {
   });
 
   test('no note for kind alone, $schema alone, or kind with its canonical $schema of another version', () => {
-    for (const head of ['kind: GameplayEffect', '$schema: https://ugas.jbltx.com/v1.0.0-draft.36/schemas/gameplay_effect.json',
+    for (const head of ['kind: GameplayEffect', '$schema: https://ugas.jbltx.com/v1.0.0-draft.37/schemas/gameplay_effect.json',
       'kind: GameplayEffect\n$schema: https://ugas.jbltx.com/v0.9.0/schemas/gameplay_effect.json']) {
       const r = notes(head);
       expect(r.issues).toEqual([]);

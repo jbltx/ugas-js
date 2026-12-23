@@ -160,7 +160,7 @@ describe('§9.4.2: a number magnitude', () => {
 });
 
 describe('through a game directory: loadGame validates with the pinned schema', () => {
-  const V = 'https://ugas.jbltx.com/v1.0.0-draft.36/schemas';
+  const V = 'https://ugas.jbltx.com/v1.0.0-draft.37/schemas';
   const doc = (type: string, body: string) => `$schema: ${V}/${type}.json\n${body}`;
   // The same additions to the arena game, written with every short form and with none.
   const written = (shortForms: boolean): Game => {

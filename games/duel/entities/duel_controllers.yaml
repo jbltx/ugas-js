@@ -1,6 +1,6 @@
 # Duel controllers: the player, who can Strike on the Attack action, and a dummy that only takes hits.
 
-$schema: https://ugas.jbltx.com/v1.0.0-draft.36/schemas/gameplay_controller.json
+$schema: https://ugas.jbltx.com/v1.0.0-draft.37/schemas/gameplay_controller.json
 name: Duelist
 ownerActor:
   actorType: PlayerState
@@ -18,7 +18,7 @@ ownedTags:
 metadata:
   displayName: Duelist
 ---
-$schema: https://ugas.jbltx.com/v1.0.0-draft.36/schemas/gameplay_controller.json
+$schema: https://ugas.jbltx.com/v1.0.0-draft.37/schemas/gameplay_controller.json
 name: TrainingDummy
 ownerActor:
   actorType: Enemy
