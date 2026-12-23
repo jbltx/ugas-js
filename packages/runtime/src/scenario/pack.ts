@@ -86,15 +86,18 @@ export function packController(s: CoreScenario, game: Game, spec: PackSpec = s.p
   const scope = new Set(probe.attributeNames);
 
   const used = new Set<string>();
+  const startupOrder: string[] = [];
   if (startupEffects)
     for (const short of (config.startupEffects ?? []) as unknown[]) {
       const entry = longEntry(short, 'effectClass') as Entity | null;
       if (typeof entry?.effectClass !== 'string')
         throw new UgasError('data-refused', `${where}: startup effect entry ${JSON.stringify(entry)} names no effectClass`);
       used.add(entry.effectClass);
+      startupOrder.push(entry.effectClass);
     }
-  for (const e of s.timeline) if (e.apply !== undefined) used.add(e.apply);
-  for (const e of s.expect) if (e.check === 'affordable') used.add(e.cost);
+  const appliedLater = new Set<string>();
+  for (const e of s.timeline) if (e.apply !== undefined) { used.add(e.apply); appliedLater.add(e.apply); }
+  for (const e of s.expect) if (e.check === 'affordable') { used.add(e.cost); appliedLater.add(e.cost); }
 
   const effects = [...used].sort().map((name) => {
     const doc = game.byType.gameplay_effect?.[name] ?? missing(`no effect named ${JSON.stringify(name)}`);
@@ -114,6 +117,7 @@ export function packController(s: CoreScenario, game: Game, spec: PackSpec = s.p
   // scenario. The runtime still evaluates it; this only refuses what the corpus cannot pin. It is a
   // limit of the reference adapter, so it does not apply to series E (README, "Engine parts").
   const written = new Set(effects.flatMap((e) => (e.modifiers as Entity[]).map((m) => m.attribute as string)));
+  const settled = settledAtStartup(game, effects, startupOrder, appliedLater);
   for (const e of s.series === 'E' ? [] : effects)
     for (const m of e.modifiers as Entity[]) {
       const mag = m.magnitude;
@@ -122,7 +126,7 @@ export function packController(s: CoreScenario, game: Game, spec: PackSpec = s.p
       const extra = Object.keys(mag).filter((k) => !ATTRIBUTE_BASED.has(k));
       if (extra.length || !scope.has(mag.backingAttribute))
         refuse(`${at}: cannot model AttributeBased magnitude ${JSON.stringify(mag)} (backing attribute must be in the scenario's attributes)`);
-      if (written.has(mag.backingAttribute))
+      if (written.has(mag.backingAttribute) && !settled(mag.backingAttribute, e))
         refuse(`${at}: backing attribute ${JSON.stringify(mag.backingAttribute)} is modified by an effect of this scenario; a live magnitude is not pinned by the corpus`);
       const clamp = registeredClamping(game, config, mag.backingAttribute) ?? {};
       if (typeof clamp.min === 'string' || typeof clamp.max === 'string')
@@ -137,6 +141,46 @@ export function packController(s: CoreScenario, game: Game, spec: PackSpec = s.p
     ...options, ...placement, startupEffects, effects,
     resolveEffect: (name: string) => (Object.hasOwn(effectDocs, name) ? effectDocs[name] : undefined),
   });
+}
+
+/** Fields of an effect that leave a startup application in place for the whole scenario. */
+const PERMANENT = new Set(['name', 'durationPolicy', 'modifiers', 'gameplayCues', ...INERT]);
+
+/**
+ * Whether an attribute's value is fixed from tick 0, so an AttributeBased magnitude reading it is
+ * constant for the scenario although effects write it. Every effect of the scenario writing it must
+ * be a startup effect of the controller that nothing else applies (no timeline `apply`, no
+ * `affordable` cost, no ability, no expiry), Instant or an Infinite one nothing can remove or
+ * inhibit (only the PERMANENT fields, so no tags to match, no requirements, no stacking, no period),
+ * with static magnitudes only. The reader must not be one of them, and when the reader is itself a
+ * startup effect it must come after the last of them (the controller applies them at its creation,
+ * before tick 0 and any timeline step, in declared order).
+ */
+function settledAtStartup(game: Game, effects: Entity[], startupOrder: string[], appliedLater: Set<string>) {
+  const elsewhere = (name: string): boolean => {
+    const needle = JSON.stringify(name);
+    if (Object.values(game.byType.gameplay_ability ?? {}).some((a) => JSON.stringify(a).includes(needle))) return true;
+    return Object.values(game.byType.gameplay_effect ?? {})
+      .some((d) => d.expirationEffects !== undefined && JSON.stringify(d.expirationEffects).includes(needle));
+  };
+  const isStatic = (mag: unknown): boolean => (typeof mag === 'number')
+    || (typeof mag === 'object' && mag !== null && (mag as Entity).type === 'ScalableFloat'
+      && typeof (mag as Entity).value === 'number' && Object.keys(mag).every((k) => k === 'type' || k === 'value'));
+  return (attribute: string, reader: Entity): boolean => {
+    const writers = effects.filter((e) => (e.modifiers as Entity[]).some((m) => m.attribute === attribute));
+    let last = -1;
+    for (const w of writers) {
+      const name = w.name as string;
+      if (w === reader || !startupOrder.includes(name) || appliedLater.has(name) || elsewhere(name)) return false;
+      const doc = game.byType.gameplay_effect?.[name] ?? {};
+      if (doc.durationPolicy !== 'Instant' && doc.durationPolicy !== 'Infinite') return false;
+      if (!Object.keys(doc).every((k) => PERMANENT.has(k))) return false;
+      if (!((doc.modifiers ?? []) as Entity[]).every((m) => isStatic(m.magnitude))) return false;
+      last = Math.max(last, startupOrder.lastIndexOf(name));
+    }
+    const first = startupOrder.indexOf(reader.name as string);
+    return first === -1 || first > last;
+  };
 }
 
 /** The `min` and `max` of an attribute, from the registered set that declares it. */
