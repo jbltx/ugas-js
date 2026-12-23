@@ -45,6 +45,8 @@ export interface AbilityDefinition {
   instancing: 'Single' | 'Multiple';
   /** 0: no range gate. */
   maxRange: number;
+  /** §8.7 root `target`: check 9 of §8.3, and the affiliation of a targeting task without its own (§10.8). */
+  target?: Affiliation;
   tasks: TaskDefinition[];
 }
 
@@ -53,7 +55,7 @@ const isObj = (v: unknown): v is Raw => typeof v === 'object' && v !== null && !
 
 const TAG_FIELDS = ['abilityTags', 'blockAbilitiesWithTags', 'cancelAbilitiesWithTags',
   'activationRequiredTags', 'activationBlockedTags', 'activationOwnedTags'] as const;
-const KNOWN = new Set<string>(['name', ...TAG_FIELDS, 'cost', 'cooldown', 'instancing', 'maxRange', 'tasks', 'effects', 'asyncValidation']);
+const KNOWN = new Set<string>(['name', ...TAG_FIELDS, 'cost', 'cooldown', 'instancing', 'maxRange', 'target', 'tasks', 'effects', 'asyncValidation']);
 const IGNORED = new Set(['$schema', 'kind', 'metadata']);
 
 /** The definitions `normalizeAbility` made: told apart from a raw document by identity, not by a key. */
@@ -108,6 +110,10 @@ export function normalizeAbility(raw: unknown): AbilityDefinition {
     if (typeof raw.maxRange !== 'number' || !Number.isFinite(raw.maxRange) || raw.maxRange < 0) fail('maxRange', 'must be a number >= 0');
     def.maxRange = raw.maxRange as number;
   }
+  if (raw.target !== undefined) {
+    if (typeof raw.target !== 'string' || !AFFILIATIONS.has(raw.target)) fail('target', `unknown value ${JSON.stringify(raw.target)}`);
+    def.target = raw.target as Affiliation;
+  }
   if (raw.asyncValidation !== undefined) {
     const a = raw.asyncValidation;
     if (!isObj(a)) return fail('asyncValidation', 'must be an object');
@@ -117,11 +123,11 @@ export function normalizeAbility(raw: unknown): AbilityDefinition {
     // §8.7, §10.8: `effects` is the short form of a `tasks` list, one apply task per entry.
     if (raw.tasks !== undefined) fail('effects', 'an ability writes effects or tasks, not both (§8.7)');
     if (!Array.isArray(raw.effects) || !raw.effects.length) return fail('effects', 'must be a non-empty list');
-    def.tasks = raw.effects.map((e: unknown, i) => normalizeTask(longEffectTask(e, `effects[${i}]`, fail), `effects[${i}]`, fail));
+    def.tasks = raw.effects.map((e: unknown, i) => normalizeTask(longEffectTask(e, `effects[${i}]`, fail), `effects[${i}]`, fail, def.target));
   } else {
     const tasks = raw.tasks ?? [];
     if (!Array.isArray(tasks)) return fail('tasks', 'must be a list');
-    def.tasks = tasks.map((t: unknown, i) => normalizeTask(t, `tasks[${i}]`, fail));
+    def.tasks = tasks.map((t: unknown, i) => normalizeTask(t, `tasks[${i}]`, fail, def.target));
   }
   NORMALIZED.add(def);
   return def;
@@ -141,7 +147,7 @@ function longEffectTask(e: unknown, field: string, fail: (field: string, why: st
   return { type: target === 'Self' ? 'ApplyEffectToOwner' : 'ApplyEffectToTarget', params: { effectClass: entry.effect } };
 }
 
-function normalizeTask(t: unknown, field: string, fail: (field: string, why: string, code?: DataErrorCode) => never): TaskDefinition {
+function normalizeTask(t: unknown, field: string, fail: (field: string, why: string, code?: DataErrorCode) => never, abilityTarget?: Affiliation): TaskDefinition {
   if (!isObj(t)) return fail(field, 'must be an object');
   for (const k of Object.keys(t)) if (!TASK_FIELDS.has(k)) fail(`${field}.${k}`, 'unknown field');
   const type = t.type;
@@ -163,7 +169,8 @@ function normalizeTask(t: unknown, field: string, fail: (field: string, why: str
     return Array.isArray(v) && v.every((x) => typeof x === 'string') ? [...v] as string[] : fail(`${at}.${k}`, 'must be a list of tags');
   };
   const filter = (): TargetFilter => {
-    const affiliation = params.affiliation ?? 'ExcludeSelf';
+    // §10.8: the task's own affiliation, else the ability's `target` (§8.7), else ExcludeSelf.
+    const affiliation = params.affiliation ?? abilityTarget ?? 'ExcludeSelf';
     if (typeof affiliation !== 'string' || !AFFILIATIONS.has(affiliation)) fail(`${at}.affiliation`, `unknown value ${JSON.stringify(affiliation)}`);
     return { affiliation: affiliation as Affiliation, requireTags: tags('requireTags'), excludeTags: tags('excludeTags') };
   };
@@ -198,7 +205,7 @@ function normalizeTask(t: unknown, field: string, fail: (field: string, why: str
       allow(['tasks']);
       const children = params.tasks;
       if (!Array.isArray(children) || !children.length) return fail(`${at}.tasks`, 'must be a non-empty list of tasks');
-      const tasks = children.map((c: unknown, i) => normalizeTask(c, `${at}.tasks[${i}]`, fail));
+      const tasks = children.map((c: unknown, i) => normalizeTask(c, `${at}.tasks[${i}]`, fail, abilityTarget));
       tasks.forEach((c, i) => {
         if (!WAITS.has(c.type) && c.type !== 'Presentation')
           fail(`${at}.tasks[${i}].type`, `${c.type} is an instantaneous task, not a valid WaitAny child; the ability cannot be granted (§10.7)`);
@@ -218,7 +225,7 @@ export type AttemptId = number;
 /** The §8.3 check that refused an activation, in check order; `Commit` when the §8.4 transaction failed. */
 export type ActivationCheck =
   | 'Granted' | 'ConflictingActivation' | 'RequiredTags' | 'BlockedTags' | 'BlockedByAbility'
-  | 'Cooldown' | 'Cost' | 'Range' | 'Commit';
+  | 'Cooldown' | 'Cost' | 'Range' | 'Target' | 'Commit';
 
 export interface ActivationResult {
   /** True when the attempt committed and the ability became active, even if it has ended since. */
@@ -576,6 +583,8 @@ export class AbilitySystem {
     // that no longer exists has none (§10.8 rule 1).
     // A target on another clock (§9.3 rule 4) is treated as one that no longer exists.
     if (target && def.maxRange > 0 && (!reachable(gc, target) || !withinRange(gc, target, def.maxRange))) return 'Range';
+    // §8.3 check 9: affiliation only, never tags; a target that no longer exists matches none.
+    if (target && def.target && (!reachable(gc, target) || !passesFilter(gc, target, { affiliation: def.target }))) return 'Target';
     return undefined;
   }
 
