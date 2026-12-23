@@ -4,7 +4,7 @@ Which `@ugas/spec` version is pinned, what of it the runtime follows, and what i
 
 ## Spec status
 
-The pin is `@ugas/spec` `1.0.0-draft.34`. Nothing is vendored: the conformance corpora and the arena example come from the installed package. `games/arena/entities/` is a copy of the package's arena example files, unchanged, with its `DamageByLevel` curve.
+The pin is `@ugas/spec` `1.0.0-draft.35`. Nothing is vendored: the conformance corpora and the arena example come from the installed package. `games/arena/entities/` is a copy of the package's arena example files, unchanged, with its `DamageByLevel` curve.
 
 ## Released and not implemented yet
 

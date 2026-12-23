@@ -14,13 +14,13 @@ import { arenaFiles } from './helpers.ts';
 const yaml = (path: string, lines: string[]) => ({ path, text: [...lines, ''].join('\n') });
 const extra = [
   yaml('entities/extra_effects.yaml', [
-    '$schema: https://ugas.jbltx.com/v1.0.0-draft.34/schemas/gameplay_effect.json', 'name: Siphon', 'durationPolicy: Infinite',
+    '$schema: https://ugas.jbltx.com/v1.0.0-draft.35/schemas/gameplay_effect.json', 'name: Siphon', 'durationPolicy: Infinite',
     'modifiers:', '  - attribute: Armor', '    operation: Add', '    magnitude: { type: AttributeBased, backingAttribute: AttackPower }',
-    '---', '$schema: https://ugas.jbltx.com/v1.0.0-draft.34/schemas/gameplay_effect.json', 'name: Might', 'durationPolicy: Infinite',
+    '---', '$schema: https://ugas.jbltx.com/v1.0.0-draft.35/schemas/gameplay_effect.json', 'name: Might', 'durationPolicy: Infinite',
     'modifiers:', '  - attribute: AttackPower', '    operation: Add', '    magnitude: { type: ScalableFloat, value: 10 }',
-    '---', '$schema: https://ugas.jbltx.com/v1.0.0-draft.34/schemas/gameplay_effect.json', 'name: Chain', 'durationPolicy: HasDuration',
+    '---', '$schema: https://ugas.jbltx.com/v1.0.0-draft.35/schemas/gameplay_effect.json', 'name: Chain', 'durationPolicy: HasDuration',
     'duration: { type: ScalableFloat, value: 1 }', 'executionPolicy: RunInSequence',
-    '---', '$schema: https://ugas.jbltx.com/v1.0.0-draft.34/schemas/gameplay_effect.json', 'name: Brand', 'durationPolicy: Infinite',
+    '---', '$schema: https://ugas.jbltx.com/v1.0.0-draft.35/schemas/gameplay_effect.json', 'name: Brand', 'durationPolicy: Infinite',
     'modifiers:', '  - attribute: Armor', '    operation: Add', '    magnitude: { type: AttributeBased, backingAttribute: AttackPower, snapshot: true }',
   ]),
 ];

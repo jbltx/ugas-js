@@ -2,7 +2,9 @@ import { parseAllDocuments } from 'yaml';
 import { kindType } from './errors.ts';
 import { checkReferences, referenceNotes, schemaType } from '@ugas/spec/references';
 import { bareVersion, compareVersions, multiplyFactorSince } from '@ugas/spec/format';
+import spec from '@ugas/spec/package.json' with { type: 'json' };
 import { validateEntity } from './validate.ts';
+import { longForm } from './long-form.ts';
 import { checkYamlPortability } from './yaml-portability.ts';
 
 export interface SourceFile {
@@ -88,15 +90,32 @@ const holdsMultiply = (value: unknown): boolean => {
  */
 function multiplyNote(doc: Entity): string | undefined {
   if (typeof doc.$schema !== 'string') return undefined;
-  const version = /^https?:\/\/[^/]+\/(v?\d+\.\d+\.\d+[^/]*)\//.exec(doc.$schema)?.[1];
+  const version = schemaVersion(doc);
   const since = multiplyFactorSince;
   if (since === null || version === undefined || compareVersions(bareVersion(version), since) >= 0) return undefined;
   if (!holdsMultiply(doc)) return undefined;
   return `$schema names ${version}, before ${since} where a Multiply magnitude became a factor (1.5 is x1.5); the document is read as factors: convert it with "npx -p @ugas/spec ugas-migrate multiply --from ${version} <folder>"`;
 }
 
+/** The version a document's `$schema` URL names (`v1.0.0-draft.35`), or undefined when it names none. */
+function schemaVersion(doc: Entity): string | undefined {
+  if (typeof doc.$schema !== 'string') return undefined;
+  return /^https?:\/\/[^/]+\/(v?\d+\.\d+\.\d+[^/]*)\//.exec(doc.$schema)?.[1];
+}
+
 /**
- * Loads a game's files. `issues` refuse the load; `notes` never do: a `kind` whose `$schema` names
+ * An issue for a document whose `$schema` names a version newer than the installed @ugas/spec: the
+ * runtime would read short forms it does not know as something else, so it refuses the document.
+ */
+function newerSchemaIssue(doc: Entity): string | undefined {
+  const version = schemaVersion(doc);
+  if (version === undefined || compareVersions(bareVersion(version), bareVersion(spec.version)) <= 0) return undefined;
+  return `$schema names ${version}, newer than @ugas/spec ${spec.version} this runtime reads; upgrade @ugas/runtime to a release that supports ${version}`;
+}
+
+/**
+ * Loads a game's files. `issues` refuse the load (a document whose `$schema` names a version newer
+ * than the installed @ugas/spec is one); `notes` never do: a `kind` whose `$schema` names
  * another schema (§1.3), a `Multiply` in a document at an older `$schema` version, and the spec's
  * reference notes (`referenceNotes`, for example a static `Multiply` factor below 0, of 0 or of 1).
  */
@@ -122,19 +141,30 @@ export function loadGame(files: SourceFile[]): { game: Game; issues: Issue[]; no
         continue;
       }
       const e = entity as Entity;
+      const newer = newerSchemaIssue(e);
+      if (newer) {
+        issues.push({ path: file.path, message: newer });
+        continue;
+      }
       const note = kindNote(e);
       if (note) notes.push({ path: file.path, message: note });
       const factorNote = multiplyNote(e);
       if (factorNote) notes.push({ path: file.path, message: factorNote });
       entities.push({ path: file.path, entity: e });
-      const type = schemaType(e);
-      if (type && typeof e.name === 'string') (byType[type] ??= {})[e.name] = e;
     }
   }
 
   issues.push(...checkReferences(entities));
   notes.push(...referenceNotes(entities));
-  return { game: { entities, byType }, issues, notes };
+  // The game holds every document in its long form (the spec's own `longForm`): a `duration`
+  // group, a period's `seconds`, a `Set.Attribute` name and a root `description` read as written
+  // out. Checks and notes above read the documents as written, so they name the paths there.
+  const long = entities.map(({ path, entity }) => ({ path, entity: longForm(entity) }));
+  for (const { entity } of long) {
+    const type = schemaType(entity);
+    if (type && typeof entity.name === 'string') (byType[type] ??= {})[entity.name] = entity;
+  }
+  return { game: { entities: long, byType }, issues, notes };
 }
 
 /**

@@ -39,7 +39,7 @@ test('validate prints a note for a kind whose $schema names another type and sta
   cpSync(arena, dir, { recursive: true });
   const file = join(dir, 'entities/damage_effect.yaml');
   const text = readFileSync(file, 'utf8');
-  writeFileSync(file, text.replace(/^\$schema: .*$/m, '$schema: https://ugas.jbltx.com/1.0.0/schemas/gameplay_ability.json\nkind: GameplayEffect'));
+  writeFileSync(file, text.replace(/^\$schema: .*$/m, '$schema: https://ugas.jbltx.com/1.0.0-draft.35/schemas/gameplay_ability.json\nkind: GameplayEffect'));
   const r = run(['validate', dir]);
   expect(r.out.ok).toBe(true);
   expect(r.out.issues).toEqual([]);

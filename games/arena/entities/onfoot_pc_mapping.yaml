@@ -1,7 +1,7 @@
 # Example: OnFoot PC Mapping (Shooter)
 # Demonstrates keyboard+mouse bindings with WASD composition and modifier references
 
-$schema: https://ugas.jbltx.com/v1.0.0-draft.34/schemas/input_mapping.json
+$schema: https://ugas.jbltx.com/v1.0.0-draft.35/schemas/input_mapping.json
 actionSet: OnFoot
 platform: PC
 bindings:

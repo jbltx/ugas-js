@@ -1,6 +1,7 @@
 // Gameplay Effect definitions (§9), normalised from the entity-schema field names.
 import { UgasError, wrongKind, type RuntimeErrorCode } from '../errors.ts';
 import { longDurationPolicy, longPeriod } from '../game.ts';
+import { longForm } from '../long-form.ts';
 import type { Operation } from './attributes.ts';
 
 export type DurationPolicy = 'Instant' | 'HasDuration' | 'Infinite';
@@ -147,14 +148,17 @@ const isObj = (v: unknown): v is Raw => typeof v === 'object' && v !== null && !
  * cannot express (`SetByCaller`, `CustomCalculation`, ...) throws, naming
  * the effect and the field.
  */
-export function normalizeEffect(raw: unknown): EffectDefinition {
-  if (!isObj(raw)) throw new UgasError('data-refused', `effect must be an object, got ${JSON.stringify(raw)}`);
+export function normalizeEffect(input: unknown): EffectDefinition {
+  if (!isObj(input)) throw new UgasError('data-refused', `effect must be an object, got ${JSON.stringify(input)}`);
+  // Every short form of the pinned spec (a `duration` group, `seconds`, `Set.Attribute`, a root
+  // `description`) written out first, by the spec's own `longForm`.
+  const raw = longForm(input, 'gameplay_effect') as Raw;
   const name = raw.name;
   if (typeof name !== 'string' || !name) throw new UgasError('data-refused', `effect has no name: ${JSON.stringify(raw)}`);
   const fail = (field: string, why: string, code: RuntimeErrorCode = 'data-refused'): never => {
     throw new UgasError(code, `effect ${JSON.stringify(name)}: ${field}: ${why}`);
   };
-  const wrong = wrongKind(raw, 'gameplay_effect', 'an effect');
+  const wrong = wrongKind(input, 'gameplay_effect', 'an effect');
   if (wrong) fail('kind', wrong);
   for (const key of Object.keys(raw)) {
     if (!IGNORED.has(key) && !KNOWN.has(key)) fail(key, 'unknown field');
@@ -203,7 +207,7 @@ export function normalizeEffect(raw: unknown): EffectDefinition {
   };
 
   // §9.2: a period does not infer a policy; with neither duration nor policy the effect is refused.
-  if (raw.period !== undefined && raw.duration === undefined && raw.durationPolicy === undefined)
+  if (input.period !== undefined && input.duration === undefined && input.durationPolicy === undefined)
     fail('period', 'an effect with a period writes a duration or durationPolicy: Infinite (§9.2)');
   const durationPolicy = longDurationPolicy(raw) as DurationPolicy;
   if (!DURATION_POLICIES.has(durationPolicy)) fail('durationPolicy', `unknown value ${JSON.stringify(raw.durationPolicy)}`);
@@ -246,7 +250,8 @@ export function normalizeEffect(raw: unknown): EffectDefinition {
     const p = longPeriod(raw.period);
     if (!isObj(p)) return fail('period', 'must be a number or an object');
     // A number period names the path as written (§9.3).
-    const at = typeof raw.period === 'number' ? 'period' : 'period.period';
+    const at = typeof input.period === 'number' ? 'period'
+      : isObj(input.period) && input.period.period === undefined && input.period.seconds !== undefined ? 'period.seconds' : 'period.period';
     const period = scalar(p.period, at);
     if (period <= 0) fail(at, 'must be positive');
     const eoa = p.executeOnApplication ?? false;

@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import { createWorld, loadGame, type Game, type World } from '../src/index.ts';
 import { arenaFiles } from './helpers.ts';
 
-const S = 'https://ugas.jbltx.com/v1.0.0-draft.34/schemas';
+const S = 'https://ugas.jbltx.com/v1.0.0-draft.35/schemas';
 const effect = (body: string) => `---\n$schema: ${S}/gameplay_effect.json\n${body}`;
 const EFFECTS = [
   effect('name: BuffA\ndurationPolicy: Infinite\nmodifiers:\n  - attribute: AttackPower\n    operation: Add\n    magnitude: { type: ScalableFloat, value: 1 }\n'),
