@@ -1,5 +1,6 @@
 // The spec's normalization corpus (conformance/normalization/): each case's `input` loads, through
-// loadGame, to its `expected` long form. The corpus ships as `doc` resources, not a corpus kind of its own.
+// loadGame, to its `expected` long form. A `tolerated` case is schema-invalid as written: loadGame rewrites
+// it (formatSpelling) with at least one note; a `format` case gives no such note.
 import { readFileSync } from 'node:fs';
 import { fileUrl, files } from '@ugas/spec';
 import { describe, expect, test } from 'vitest';
@@ -9,23 +10,23 @@ import {
 
 interface Case { id: string; title: string; type: string; tier: 'format' | 'tolerated'; input: Entity; expected: Entity }
 
-const DIR = 'conformance/normalization/';
-const cases: Case[] = files({ kind: 'doc' })
-  .filter((r) => r.path.includes(DIR) && /\/[FTCL]\d{2}-[^/]+\.json$/.test(r.path))
+const cases: Case[] = files({ kind: 'normalization-conformance' })
   .map((r) => JSON.parse(readFileSync(fileUrl(r.path), 'utf8')) as Case)
   .sort((a, b) => a.id.localeCompare(b.id));
 
 /** The case's input as one document: a `$schema` for its type when it names neither `kind` nor `$schema`. */
-function load(c: Case): { entity: Entity | undefined; issues: string[] } {
+function load(c: Case): { entity: Entity | undefined; issues: string[]; notes: string[] } {
   const added = c.input.kind === undefined && c.input.$schema === undefined;
   const doc = added ? { $schema: `https://ugas.jbltx.com/v1.0.0-draft.37/schemas/${c.type}.json`, ...c.input } : c.input;
-  const { game, issues } = loadGame([{ path: `${c.id}.json`, text: JSON.stringify(doc, null, 2) }]);
-  const entity = game.entities[0]?.entity;
+  const loaded = loadGame([{ path: `${c.id}.json`, text: JSON.stringify(doc, null, 2) }]);
+  const issues = loaded.issues.map((i) => i.message);
+  const notes = loaded.notes.map((n) => n.message).filter((m) => m.includes('tolerated spelling'));
+  const entity = loaded.game.entities[0]?.entity;
   if (entity && added) {
     const { $schema: _, ...rest } = entity;
-    return { entity: rest, issues: issues.map((i) => i.message) };
+    return { entity: rest, issues, notes };
   }
-  return { entity, issues: issues.map((i) => i.message) };
+  return { entity, issues, notes };
 }
 
 test('the corpus is in the installed @ugas/spec', () => {
@@ -37,6 +38,14 @@ describe('loadGame stores the long form', () => {
     const { entity, issues } = load(c);
     // A schema issue drops the document; reference issues (an undefined attribute, ...) do not.
     expect(entity, issues.join('\n')).toEqual(c.expected);
+  });
+});
+
+describe('a tolerated spelling gives a note, the format none', () => {
+  test.each(cases.map((c) => [c.id, c] as const))('%s', (_id, c) => {
+    const { notes } = load(c);
+    if (c.tier === 'tolerated') expect(notes.length).toBeGreaterThan(0);
+    else expect(notes).toEqual([]);
   });
 });
 

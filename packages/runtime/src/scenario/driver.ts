@@ -526,27 +526,11 @@ function controllerState(gc: GameplayController, withGrants = false, withCues = 
 }
 
 /**
- * An inline world's effects with a root `id` written as `name`, its other spelling (§1.3), so the
- * timeline, costs and area checks find each effect by the one name.
- */
-function namedWorldEffects(s: CoreScenario): CoreScenario {
-  const effects = s.world?.effects;
-  if (!effects?.some((e) => (e as Entity | null)?.id !== undefined)) return s;
-  return { ...s, world: { ...s.world!, effects: effects.map((e) => {
-    const x = e as Entity | null;
-    if (!x || typeof x !== 'object' || x.id === undefined || x.name !== undefined) return e;
-    const { id, ...rest } = x;
-    return { name: id, ...rest } as Json;
-  }) } };
-}
-
-/**
  * Plays one core scenario and observes every `expect` entry. Throws a `ScenarioError` for a name
  * the data does not have, a coded `UgasError` for data the runtime refuses or does not implement,
  * and returns UNSUPPORTED for a part of the format this driver does not run.
  */
-export function playCoreScenario(asWritten: CoreScenario, options: PlayOptions = {}): Play | typeof UNSUPPORTED {
-  const scenario = namedWorldEffects(asWritten);
+export function playCoreScenario(scenario: CoreScenario, options: PlayOptions = {}): Play | typeof UNSUPPORTED {
   checkSeeds(scenario);
   if (unsupportedPart(scenario)) return UNSUPPORTED;
   const { scenario: s, calculations: inline } = inlineCalculations(scenario);

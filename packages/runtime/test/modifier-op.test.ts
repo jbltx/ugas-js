@@ -40,6 +40,7 @@ modifiers:
 `;
 
 const load = (text: string) => loadGame([{ path: 'g.yaml', text }]);
+const tolerated = (r: { notes: { message: string }[] }) => r.notes.filter((n) => n.message.includes('tolerated spelling'));
 const long = game('operation', ['Add', 'Multiply', 'AddPost']);
 
 describe('a modifier written with op', () => {
@@ -53,6 +54,8 @@ describe('a modifier written with op', () => {
     expect(a.issues).toEqual([]);
     expect(b.issues).toEqual([]);
     expect(b.game).toEqual(a.game);
+    expect(tolerated(a)).toEqual([]);
+    expect(tolerated(b).length).toBeGreaterThan(0);
     const c = controllerFromConfig(b.game as Game, 'Hero');
     for (const e of ['Late', 'Percent', 'Flat']) c.applyEffect(e);
     expect(c.currentValue('Power')).toBeCloseTo(187, 12);
@@ -74,7 +77,7 @@ describe('a modifier written with op', () => {
   test('a document at an older $schema with op: multiply gets the multiply note', () => {
     const doc = (op: string) => `$schema: https://ugas.jbltx.com/v1.0.0-draft.33/schemas/gameplay_effect.json\nname: GE_Haste\ndurationPolicy: Infinite\nmodifiers:\n  - attribute: Speed\n    op: ${op}\n    magnitude: 1.5\n`;
     for (const op of ['multiply', 'Multiply'])
-      expect(load(doc(op)).notes.map((n) => n.message)).toEqual([expect.stringContaining('where a Multiply magnitude became a factor')]);
-    expect(load(doc('add')).notes).toEqual([]);
+      expect(load(doc(op)).notes.map((n) => n.message).filter((m) => !m.includes('tolerated spelling'))).toEqual([expect.stringContaining('where a Multiply magnitude became a factor')]);
+    expect(load(doc('add')).notes.map((n) => n.message).filter((m) => !m.includes('tolerated spelling'))).toEqual([]);
   });
 });

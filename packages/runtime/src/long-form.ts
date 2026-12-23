@@ -1,4 +1,4 @@
-import { ENTITY_TYPES, longForm as specLongForm, type EntityType } from '@ugas/spec';
+import { ENTITY_TYPES, formatSpelling as specFormatSpelling, longForm as specLongForm, type EntityType } from '@ugas/spec';
 import { schemaType } from '@ugas/spec/references';
 import type { Entity } from './game.ts';
 
@@ -14,4 +14,16 @@ export function longForm(document: Entity, type?: string): Entity {
   const t = type ?? schemaType(document);
   if (t === null || !TYPES.has(t)) return document;
   return specLongForm(document, t as EntityType);
+}
+
+/**
+ * The format's own spelling of a UGAS document (the spec's `formatSpelling`): the tolerated
+ * spellings (a root `id`, `op`, a lower-case operation, ...) rewritten as the format writes them,
+ * with one note each at `path`. A document of no known type is returned as it is, with no note.
+ */
+export function formatSpelling(document: unknown, path?: string, type?: string): { document: unknown; notes: { path: string; message: string }[] } {
+  if (typeof document !== 'object' || document === null || Array.isArray(document)) return { document, notes: [] };
+  const t = type ?? schemaType(document as Entity);
+  if (t === null || !TYPES.has(t)) return { document, notes: [] };
+  return specFormatSpelling(document, t as EntityType, path);
 }
