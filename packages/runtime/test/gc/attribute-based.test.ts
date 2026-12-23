@@ -47,7 +47,7 @@ describe('GameplayController: AttributeBased', () => {
   test('a durational modifier is live: it follows the backing attribute (§6.4)', () => {
     const gc = new GameplayController({
       attributes: attrs(),
-      effects: [strength(10), { name: 'MainStat', durationPolicy: 'Infinite', modifiers: [mod('Damage', 'Multiply', ab('Strength', { coefficient: 0.01 }))] }],
+      effects: [strength(10), { name: 'MainStat', durationPolicy: 'Infinite', modifiers: [mod('Damage', 'Multiply', ab('Strength', { coefficient: 0.01, postMultiplyAdditive: 1 }))] }],
     });
     gc.applyEffect('MainStat');
     expect(gc.currentValue('Damage')).toBeCloseTo(15, 12);

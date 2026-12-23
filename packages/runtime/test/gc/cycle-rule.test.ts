@@ -72,7 +72,7 @@ describe('§9.1 test 4: an application that closes a dependency cycle fails', ()
   test('a periodic Multiply stays a Current-Value modifier and does count', () => {
     const gc = new GameplayController({
       attributes: [{ name: 'A', baseValue: 1 }],
-      effects: [{ name: 'Tick', durationPolicy: 'Infinite', period: { period: 1 }, modifiers: [mod('A', 'Multiply', ab('A'))] }],
+      effects: [{ name: 'Tick', durationPolicy: 'Infinite', period: { period: 1 }, modifiers: [mod('A', 'Multiply', ab('A', { postMultiplyAdditive: 1 }))] }],
     });
     expect(gc.applyEffect('Tick')).toEqual(rejected);
   });

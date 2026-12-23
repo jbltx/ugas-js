@@ -114,9 +114,11 @@ describe('§4.6: string entries in a controller configuration', () => {
 
 describe('§9.4.2: a number magnitude', () => {
   const sf = (value: number) => ({ type: 'ScalableFloat', value });
+  // The Multiply is a factor (§5.2): it gets m + 1, in the same spelling as m.
+  const factor = (m: unknown) => (typeof m === 'number' ? m + 1 : { ...(m as { value: number }), value: (m as { value: number }).value + 1 });
   const effect = (d: unknown, m: unknown, r: unknown) => ({
     name: 'GE_Haste', durationPolicy: 'HasDuration', duration: d,
-    modifiers: [{ attribute: 'Health', operation: 'Add', magnitude: m }, { attribute: 'Power', operation: 'Multiply', magnitude: m }],
+    modifiers: [{ attribute: 'Health', operation: 'Add', magnitude: m }, { attribute: 'Power', operation: 'Multiply', magnitude: factor(m) }],
     ...(r !== undefined && { area: { shape: 'Sphere', radius: r } }),
   });
 
@@ -158,7 +160,7 @@ describe('§9.4.2: a number magnitude', () => {
 });
 
 describe('through a game directory: loadGame validates with the pinned schema', () => {
-  const V = 'https://ugas.jbltx.com/v1.0.0-draft.33/schemas';
+  const V = 'https://ugas.jbltx.com/v1.0.0-draft.34/schemas';
   const doc = (type: string, body: string) => `$schema: ${V}/${type}.json\n${body}`;
   // The same additions to the arena game, written with every short form and with none.
   const written = (shortForms: boolean): Game => {

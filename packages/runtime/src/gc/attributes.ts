@@ -72,14 +72,15 @@ export function applyBounds(value: number, min: number | undefined, max: number 
 export function pipeline(base: number, modifiers: readonly PipelineModifier[]): number {
   let value = base;
   for (const m of modifiers) if (m.operation === 'Add') value += m.magnitude;
-  // A Multiply with no Channel is its own singleton channel.
+  // A Multiply magnitude is a factor. One with no Channel is its own channel and its factor is
+  // exactly f; a named channel's factor is 1 + sum(f - 1). Channels multiply in first-appearance order.
   const channels = new Map<string | PipelineModifier, number>();
   for (const m of modifiers) {
     if (m.operation !== 'Multiply') continue;
-    const key = m.channel ?? m;
-    channels.set(key, (channels.get(key) ?? 0) + m.magnitude);
+    if (m.channel === undefined) { channels.set(m, m.magnitude); continue; }
+    channels.set(m.channel, (channels.get(m.channel) ?? 1) + (m.magnitude - 1));
   }
-  for (const sum of channels.values()) value *= 1 + sum;
+  for (const factor of channels.values()) value *= factor;
   for (const m of modifiers) if (m.operation === 'AddPost') value += m.magnitude;
   // Override: highest Priority wins, the last applied wins a tie.
   let winner: PipelineModifier | undefined;
@@ -237,7 +238,7 @@ export class Attributes {
 
   /**
    * One Base Value write (§5.2): re-clamp each target, operate in authored order, clamp.
-   * An Instant `Multiply` scales by (1 + m) with no channel grouping; `Override` sets.
+   * An Instant `Multiply` multiplies by its factor f with no channel grouping; `Override` sets.
    */
   write(modifiers: readonly ResolvedModifier[]): void {
     const targets = [...new Set(modifiers.map((m) => m.attribute))];
@@ -246,7 +247,7 @@ export class Attributes {
       const s = this.get(m.attribute);
       switch (m.operation) {
         case 'Add': case 'AddPost': s.base += m.magnitude; break;
-        case 'Multiply': s.base *= 1 + m.magnitude; break;
+        case 'Multiply': s.base *= m.magnitude; break;
         case 'Override': s.base = m.magnitude; break;
       }
     }

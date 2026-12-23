@@ -1,4 +1,4 @@
-export { loadGame, longDurationPolicy, longEntry, longMagnitude, longPeriod, type Entity, type Game, type Issue, type SourceFile } from './game.ts';
+export { loadGame, MULTIPLY_FACTOR_SINCE, longDurationPolicy, longEntry, longMagnitude, longPeriod, type Entity, type Game, type Issue, type SourceFile } from './game.ts';
 export { longForm } from './long-form.ts';
 export { validateEntity } from './validate.ts';
 export { checkYamlPortability, portabilityProblem } from './yaml-portability.ts';

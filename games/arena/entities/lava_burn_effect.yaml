@@ -3,7 +3,7 @@
 # the modifier a periodic execution that writes the Base Value (§9.3); the granted tag lasts as
 # long as the effect does.
 
-$schema: https://ugas.jbltx.com/v1.0.0-draft.33/schemas/gameplay_effect.json
+$schema: https://ugas.jbltx.com/v1.0.0-draft.34/schemas/gameplay_effect.json
 name: LavaBurnEffect
 durationPolicy: Infinite
 period:

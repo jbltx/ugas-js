@@ -113,7 +113,7 @@ describe('rule 1: expiry only', () => {
 describe('rule 2: when', () => {
   test('the execution due at the expiry, the expiry, then the applications', () => {
     const poison = { name: 'Poison', durationPolicy: 'HasDuration', duration: 2, period: { period: 1 }, modifiers: [mod('Health', -5)], expirationEffects: ['Half'] };
-    const half = { name: 'Half', durationPolicy: 'Instant', modifiers: [mod('Health', -0.5, 'Multiply')] };
+    const half = { name: 'Half', durationPolicy: 'Instant', modifiers: [mod('Health', 0.5, 'Multiply')] };
     const gc = make([poison, half]);
     gc.applyEffect('Poison');
     gc.advance(2);

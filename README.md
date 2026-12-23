@@ -18,7 +18,7 @@ UGAS describes attributes, gameplay tags, effects, abilities, input and spatial 
 - **Headless runtime.** `@ugas/runtime` is pure TypeScript with no three.js and no React. It runs in Node and in the browser.
 - **Data-only games.** A game is UGAS YAML under `games/<name>/entities/`. There is no code per game.
 - **Deterministic playtests.** Scripts of inputs and observations run the same way for people and for automated agents, headless or in the browser.
-- **Conformance.** It passes all 240 core scenarios of the spec's corpora, all 125 engine scenarios, all 108 behaviour fixtures, and the full schema corpus.
+- **Conformance.** It passes all 243 core scenarios of the spec's corpora, all 126 engine scenarios, all 108 behaviour fixtures, and the full schema corpus.
 - **Grading API.** It grades UGAS data written by someone else against a scenario, with a replayable, byte-stable result.
 - **Fixed viewer.** `@ugas/viewer` (three.js, react-three-fiber, Rapier) only reads the runtime's state and writes through two seams: anchors and raw input.
 
@@ -103,7 +103,7 @@ Add `&paused=1` to step physics only from `window.ugas.advance()`. See [docs/con
 A game is a folder under `games/` with UGAS entity files in `entities/`. The viewer and runtime supply the rest by convention: a capsule per placement, physics, a mover driven by the `Move` action, and input routed to abilities by `inputId`. Validate the data with `pnpm -s validate games/<name>` and check its behaviour with a playtest script. This is the duel's only ability:
 
 ```yaml
-$schema: https://ugas.jbltx.com/v1.0.0-draft.33/schemas/gameplay_ability.json
+$schema: https://ugas.jbltx.com/v1.0.0-draft.34/schemas/gameplay_ability.json
 name: StrikeAbility
 cost: StrikeManaCost
 cooldown: StrikeCooldown
@@ -124,15 +124,19 @@ The formats are in the [UGAS spec](https://ugas.jbltx.com). What the engine adds
 
 Since `@ugas/spec` 1.0.0-draft.32, every document key is lowerCamelCase, and the runtime reads only that format. Convert a folder of YAML and JSON data in place with `npx -p @ugas/spec ugas-migrate <folder>`; `loadGame` (and `validate`) refuses a document with PascalCase root keys with one issue that says so. A save load refuses an old save as `malformed`, with a message that names the converter. Convert a save with `convertDocument(save, 'gc_snapshot')` or `convertDocument(save, 'world_save')` from `@ugas/spec/format`. Exported types that mirror a document (`GCSnapshot`, `WorldSave`, attribute definitions) use the new names too. Convert an old save with `convertDocument(document, 'gc_snapshot')` or `convertDocument(document, 'world_save')` from `@ugas/spec/format`. The runtime API follows the new names: an attribute definition is `{ name, baseValue, min?, max? }`, and `GCSnapshot`, `ActiveEffectRecord` and `WorldSave` use the document's keys.
 
+### Migrating from 0.12
+
+Since `@ugas/spec` 1.0.0-draft.34, a `Multiply` magnitude is the factor itself: `1.5` is x1.5, where it used to be `0.5`. Check your data with `npx -p @ugas/spec ugas-migrate multiply --from v1.0.0-draft.33 --check <folders>`, then convert it by running the same command without `--check`. Convert host code by hand: an Execution Calculation that returns `operation: 'Multiply'`, a `CustomCalculation` or a `SetByCaller` value that feeds a `Multiply` must now give the old value + 1. `loadGame` and `validate` add a note for a document left at an older `$schema` version that holds a `Multiply`. Results are equal to before up to floating-point rounding.
+
 ## Conformance
 
-`pnpm -s conformance` runs the corpora shipped in `@ugas/spec` 1.0.0-draft.33:
+`pnpm -s conformance` runs the corpora shipped in `@ugas/spec` 1.0.0-draft.34:
 
 | Corpus | Result |
 | --- | --- |
-| Schema | 43/43 valid accepted, 117/117 invalid rejected |
-| Core | 240 of 240 pass |
-| Engine | 125 of 125 pass |
+| Schema | 44/44 valid accepted, 117/117 invalid rejected |
+| Core | 243 of 243 pass |
+| Engine | 126 of 126 pass |
 | Behaviour | 108 of 108 pass (the random generator, asynchronous activation and the owning client's prediction) |
 
 Prediction covers the owning client of one controller; the authority side and the wire format are not implemented. State persistence (§14) saves and loads a controller or a whole world as JSON, and advances a save by offline time before a load (§14.5); see [docs/persistence.md](docs/persistence.md). An effect's `grantedAbilities` grants while its instance runs (series H). A host destroys a GC with `gc.destroy()` or `world.destroy(id)` (§4.3), and a playtest with a `destroy` step; `world.unload()` unloads the scene (§18.3), `world.detach(id)` keeps a placed instance through it and `world.subscribeUnload` tells a deferred unload's completion, and a playtest does it with an `unload` step; see [docs/runtime-notes.md](docs/runtime-notes.md#destruction). Execution Calculations (§9.5) are code a host registers by `calculatorClass`; every GC holds a controller stream, and each application of an effect with `executions` draws its own effect stream (see [docs/runtime-notes.md](docs/runtime-notes.md)). See [docs/conformance.md](docs/conformance.md).

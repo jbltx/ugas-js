@@ -1935,7 +1935,7 @@ export class GameplayController {
     for (const m of bound.map((x) => this.resolve(x))) {
       let v = scratch.get(m.attribute) ?? this.attributes.base(m.attribute);
       if (m.operation === 'Add' || m.operation === 'AddPost') v += m.magnitude;
-      else if (m.operation === 'Multiply') v *= 1 + m.magnitude;
+      else if (m.operation === 'Multiply') v *= m.magnitude;
       else v = m.magnitude;
       scratch.set(m.attribute, v);
     }
