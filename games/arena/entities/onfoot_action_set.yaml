@@ -1,7 +1,7 @@
 # Example: OnFoot Action Set (Shooter)
 # Demonstrates tag-driven activation with input buffering
 
-$schema: https://ugas.jbltx.com/v1.0.0-draft.32/schemas/input_action_set.json
+$schema: https://ugas.jbltx.com/v1.0.0-draft.33/schemas/input_action_set.json
 name: OnFoot
 actions:
   - Move

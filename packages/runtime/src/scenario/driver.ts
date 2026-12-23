@@ -2,7 +2,7 @@
 // entries ask about. Expectations are read only for what to observe (which moment, names, effect,
 // id), never for a value; comparing is compare.ts's job.
 import { InvalidSavedStateError, SceneRefusedError, UgasError, type SaveRefusalReason } from '../errors.ts';
-import { gameCurves, longEntry, type Entity, type Game } from '../game.ts';
+import { gameCurves, longDurationPolicy, longEntry, type Entity, type Game } from '../game.ts';
 import { createWorld, regionTagsEffect, STARTUP_TAGS_EFFECT, type World } from '../world.ts';
 import type { ActivationResult, AbilityHandle, GrantedAbility } from '../gc/abilities.ts';
 import type { AttributeDefinition } from '../gc/attributes.ts';
@@ -212,7 +212,7 @@ function inlineCalculations(s: CoreScenario): { scenario: CoreScenario; calculat
     const x = e as Entity;
     if (!x || typeof x !== 'object' || !Array.isArray(x.executions)) return e;
     rolls = rolls || x.executions.length > 0;
-    if (x.durationPolicy !== 'Instant' && x.period === undefined)
+    if (longDurationPolicy(x) !== 'Instant' && x.period === undefined)
       bad(`effect ${JSON.stringify(x.name)}: executions on an effect neither Instant nor periodic`);
     return { ...x, executions: x.executions.map((entry: Entity, i: number) => {
       const r = entry?.roll as RollSpec | undefined;
