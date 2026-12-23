@@ -438,7 +438,7 @@ export function checkSnapshot(data: unknown, where = 'snapshot'): asserts data i
       if (!isObj(c) || Object.keys(c).some((k) => k !== 'source' && k !== 'target') || !Object.values(c).every(isNumMap))
         malformed(at, 'CapturedAttributes must be { source?, target? }, each mapping names to numbers');
     }
-    for (const k of ['sourceLastValues', 'setByCallerMagnitudes'] as const)
+    for (const k of ['sourceLastValues', 'setByCallerMagnitudes', 'customMagnitudes'] as const)
       if (r[k] !== undefined && !isNumMap(r[k])) malformed(at, `${k} must map names to numbers`);
     if (r.grantHandles !== undefined && !(Array.isArray(r.grantHandles) && r.grantHandles.length > 0 && r.grantHandles.every((h) => typeof h === 'string' && HANDLE.test(h))))
       malformed(at, 'grantHandles must be a non-empty list of positive integer handles');
@@ -515,7 +515,7 @@ export function checkSnapshot(data: unknown, where = 'snapshot'): asserts data i
 const SNAPSHOT_KEYS = ['$schema', 'kind', 'version', 'ownerActorId', 'captureTimestamp', 'attributeSets', 'activeEffects', 'lastEffectHandle', 'grantedAbilities', 'lastGrantHandle', 'regions', 'stream'];
 /** The fields of an ActiveEffectRecord. */
 const RECORD_KEYS = ['handle', 'effectClass', 'durationPolicy', 'level', 'instigatorGC', 'sourceAbility', 'remainingDuration', 'periodicState', 'executionPolicyState',
-  'activationOrder', 'capturedAttributes', 'sourceLastValues', 'setByCallerMagnitudes', 'stream', 'grantHandles'];
+  'activationOrder', 'capturedAttributes', 'sourceLastValues', 'setByCallerMagnitudes', 'customMagnitudes', 'stream', 'grantHandles'];
 
 /** @internal Refuses (`malformed`) a field `o` should not have. */
 export function only(o: Record<string, unknown>, where: string, keys: readonly string[]): void {

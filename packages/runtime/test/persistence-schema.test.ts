@@ -131,8 +131,8 @@ const shape = (name: string, doc: unknown): string | null => {
 const schemaOf = (name: string) => (name.startsWith('world_save') ? worldSchema : gcSchema);
 
 describe("the package's save fixtures: the schemas and the loader's shape check agree", () => {
-  test('there are 5 valid and 37 invalid fixtures', () => {
-    expect([fixtures('valid').length, fixtures('invalid').length]).toEqual([5, 37]);
+  test('there are 6 valid and 41 invalid fixtures', () => {
+    expect([fixtures('valid').length, fixtures('invalid').length]).toEqual([6, 41]);
   });
   test.each(fixtures('valid').filter(([n]) => n.startsWith('world_save')))('valid %s names scene SchemaFixture: the arena refuses it as unknown-reference', (_name, doc) => {
     const w = createWorld(loadGame(arenaFiles()).game);
