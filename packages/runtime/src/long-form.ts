@@ -22,8 +22,5 @@ export function longForm(document: Entity, type?: string): Entity {
  * with one note each at `path`. A document of no known type is returned as it is, with no note.
  */
 export function formatSpelling(document: unknown, path?: string, type?: string): { document: unknown; notes: { path: string; message: string }[] } {
-  if (typeof document !== 'object' || document === null || Array.isArray(document)) return { document, notes: [] };
-  const t = type ?? schemaType(document as Entity);
-  if (t === null || !TYPES.has(t)) return { document, notes: [] };
-  return specFormatSpelling(document, t as EntityType, path);
+  return specFormatSpelling(document, type as EntityType | undefined, path);
 }

@@ -8,7 +8,7 @@ import {
   loadGame, longDurationPolicy, longEntry, longMagnitude, longPeriod, normalizeAbility, normalizeEffect, type Entity,
 } from '../src/index.ts';
 
-interface Case { id: string; title: string; type: string; tier: 'format' | 'tolerated'; input: Entity; expected: Entity }
+interface Case { id: string; title: string; type: string; tier: 'format' | 'tolerated'; input: Entity; expected?: Entity; refused?: boolean }
 
 const cases: Case[] = files({ kind: 'normalization-conformance' })
   .map((r) => JSON.parse(readFileSync(fileUrl(r.path), 'utf8')) as Case)
@@ -36,6 +36,8 @@ test('the corpus is in the installed @ugas/spec', () => {
 describe('loadGame stores the long form', () => {
   test.each(cases.map((c) => [c.id, c] as const))('%s', (_id, c) => {
     const { entity, issues } = load(c);
+    // A refused case (both spellings written) stays schema-invalid after formatSpelling.
+    if (c.refused) return void expect(issues.length).toBeGreaterThan(0);
     // A schema issue drops the document; reference issues (an undefined attribute, ...) do not.
     expect(entity, issues.join('\n')).toEqual(c.expected);
   });
@@ -43,6 +45,7 @@ describe('loadGame stores the long form', () => {
 
 describe('a tolerated spelling gives a note, the format none', () => {
   test.each(cases.map((c) => [c.id, c] as const))('%s', (_id, c) => {
+    if (c.refused) return;
     const { notes } = load(c);
     if (c.tier === 'tolerated') expect(notes.length).toBeGreaterThan(0);
     else expect(notes).toEqual([]);
@@ -50,9 +53,10 @@ describe('a tolerated spelling gives a note, the format none', () => {
 });
 
 describe('the long-form helpers agree with expected on the fields they cover', () => {
-  const effects = cases.filter((c) => c.type === 'gameplay_effect' && c.tier === 'format');
+  const effects = cases.filter((c) => c.type === 'gameplay_effect' && c.tier === 'format' && !c.refused);
   test.each(effects.map((c) => [c.id, c] as const))('%s effect', (_id, c) => {
-    const { input: i, expected: e } = c;
+    const { input: i } = c;
+    const e = c.expected!;
     expect(longDurationPolicy(i)).toEqual(e.durationPolicy);
     if (i.duration !== undefined) expect(longMagnitude(i.duration)).toEqual(e.duration);
     if (i.period !== undefined) expect(longPeriod(i.period)).toEqual(e.period);
@@ -61,24 +65,24 @@ describe('the long-form helpers agree with expected on the fields they cover', (
       if (typeof m.magnitude === 'number') expect(longMagnitude(m.magnitude)).toEqual(e.modifiers[k].magnitude);
     });
   });
-  const controllers = cases.filter((c) => c.type === 'gameplay_controller' && c.tier === 'format');
+  const controllers = cases.filter((c) => c.type === 'gameplay_controller' && c.tier === 'format' && !c.refused);
   test.each(controllers.map((c) => [c.id, c] as const))('%s controller', (_id, c) => {
     const keys = { attributeSets: 'name', abilities: 'abilityClass', startupEffects: 'effectClass' } as const;
     for (const [field, key] of Object.entries(keys)) {
       if (!Array.isArray(c.input[field])) continue;
       // longEntry covers a string entry; an object entry's inside is longForm's.
       c.input[field].forEach((x: unknown, k: number) => {
-        if (typeof x === 'string') expect(longEntry(x, key)).toEqual(c.expected[field][k]);
+        if (typeof x === 'string') expect(longEntry(x, key)).toEqual(c.expected![field][k]);
       });
     }
   });
-  const abilities = cases.filter((c) => c.type === 'gameplay_ability');
+  const abilities = cases.filter((c) => c.type === 'gameplay_ability' && !c.refused);
   // normalizeAbility reads a long-form document (a root `id` or `description` is refused there), so
   // it is given what loadGame stored; its `effects` short form must give the tasks `expected` writes.
   test.each(abilities.map((c) => [c.id, c] as const))('%s ability definition', (_id, c) => {
     expect(normalizeAbility(load(c).entity)).toEqual(normalizeAbility(c.expected));
   });
-  const allEffects = cases.filter((c) => c.type === 'gameplay_effect');
+  const allEffects = cases.filter((c) => c.type === 'gameplay_effect' && !c.refused);
   test.each(allEffects.map((c) => [c.id, c] as const))('%s effect definition', (_id, c) => {
     expect(normalizeEffect(load(c).entity)).toEqual(normalizeEffect(c.expected));
   });
