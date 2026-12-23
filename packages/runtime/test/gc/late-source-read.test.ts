@@ -157,7 +157,7 @@ describe('§14.3.2 a record instigated by another GC holds every Attribute its l
   });
 
   test('a world save lacking one is refused, the instigator present or absent', () => {
-    const siphon = { path: 'entities/extra_effects.yaml', text: ['$schema: https://ugas.jbltx.com/v1.0.0-draft.35/schemas/gameplay_effect.json', 'name: Siphon', 'durationPolicy: Infinite',
+    const siphon = { path: 'entities/extra_effects.yaml', text: ['$schema: https://ugas.jbltx.com/v1.0.0-draft.36/schemas/gameplay_effect.json', 'name: Siphon', 'durationPolicy: Infinite',
       'modifiers:', '  - attribute: Armor', '    operation: Add', '    magnitude: { type: AttributeBased, backingAttribute: AttackPower }', ''].join('\n') };
     const g = loadGame([...arenaFiles(), siphon]).game;
     const w = createWorld(g, 'Arena');

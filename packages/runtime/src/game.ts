@@ -97,7 +97,7 @@ function multiplyNote(doc: Entity): string | undefined {
   return `$schema names ${version}, before ${since} where a Multiply magnitude became a factor (1.5 is x1.5); the document is read as factors: convert it with "npx -p @ugas/spec ugas-migrate multiply --from ${version} <folder>"`;
 }
 
-/** The version a document's `$schema` URL names (`v1.0.0-draft.35`), or undefined when it names none. */
+/** The version a document's `$schema` URL names (`v1.0.0-draft.36`), or undefined when it names none. */
 function schemaVersion(doc: Entity): string | undefined {
   if (typeof doc.$schema !== 'string') return undefined;
   return /^https?:\/\/[^/]+\/(v?\d+\.\d+\.\d+[^/]*)\//.exec(doc.$schema)?.[1];

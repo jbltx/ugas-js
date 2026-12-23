@@ -3,7 +3,7 @@
 # curve reads as damage: 25 at level 1, 60 at level 5, 42.5 at level 3 (halfway between the two
 # points around it) and 90 from level 10 up.
 
-$schema: https://ugas.jbltx.com/v1.0.0-draft.35/schemas/curve.json
+$schema: https://ugas.jbltx.com/v1.0.0-draft.36/schemas/curve.json
 name: DamageByLevel
 points:
   - { in: 1, out: 25 }
