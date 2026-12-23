@@ -1,7 +1,7 @@
 import { parseAllDocuments } from 'yaml';
 import { kindType } from './errors.ts';
 import { checkReferences, referenceNotes, schemaType } from '@ugas/spec/references';
-import { bareVersion, compareVersions } from '@ugas/spec/format';
+import { bareVersion, compareVersions, multiplyFactorSince } from '@ugas/spec/format';
 import { validateEntity } from './validate.ts';
 import { checkYamlPortability } from './yaml-portability.ts';
 
@@ -73,9 +73,6 @@ function kindNote(doc: Entity): string | undefined {
   return `$schema ${JSON.stringify(doc.$schema)} is not the schema of kind ${JSON.stringify(doc.kind)} (https://ugas.jbltx.com/<version>/schemas/${type}.json); the document is read as its kind`;
 }
 
-/** The first @ugas/spec release in which a `Multiply` magnitude is a factor (§5.2): 1.5 is x1.5. */
-export const MULTIPLY_FACTOR_SINCE = '1.0.0-draft.34';
-
 /** Any object below `value` with `operation: Multiply`. */
 const holdsMultiply = (value: unknown): boolean => {
   if (Array.isArray(value)) return value.some(holdsMultiply);
@@ -85,15 +82,17 @@ const holdsMultiply = (value: unknown): boolean => {
 };
 
 /**
- * A note for a document whose `$schema` names a version before `MULTIPLY_FACTOR_SINCE` and that
+ * A note for a document whose `$schema` names a version before `multiplyFactorSince` (the first
+ * @ugas/spec release in which a `Multiply` magnitude is a factor, §5.2; null in an unreleased build) and that
  * holds a `Multiply`: its magnitudes are read as factors, and the migrator converts the old bonuses.
  */
 function multiplyNote(doc: Entity): string | undefined {
   if (typeof doc.$schema !== 'string') return undefined;
   const version = /^https?:\/\/[^/]+\/(v?\d+\.\d+\.\d+[^/]*)\//.exec(doc.$schema)?.[1];
-  if (version === undefined || compareVersions(bareVersion(version), MULTIPLY_FACTOR_SINCE) >= 0) return undefined;
+  const since = multiplyFactorSince;
+  if (since === null || version === undefined || compareVersions(bareVersion(version), since) >= 0) return undefined;
   if (!holdsMultiply(doc)) return undefined;
-  return `$schema names ${version}, before ${MULTIPLY_FACTOR_SINCE} where a Multiply magnitude became a factor (1.5 is x1.5); the document is read as factors: convert it with "npx -p @ugas/spec ugas-migrate multiply --from ${version} <folder>"`;
+  return `$schema names ${version}, before ${since} where a Multiply magnitude became a factor (1.5 is x1.5); the document is read as factors: convert it with "npx -p @ugas/spec ugas-migrate multiply --from ${version} <folder>"`;
 }
 
 /**

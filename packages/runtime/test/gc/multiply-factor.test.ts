@@ -4,7 +4,8 @@ import { describe, expect, test } from 'vitest';
 import { Attributes, pipeline } from '../../src/gc/attributes.ts';
 import { ControllerGroup, GameplayController } from '../../src/gc/controller.ts';
 import type { ExecutionCalculation } from '../../src/gc/executions.ts';
-import { loadGame, MULTIPLY_FACTOR_SINCE } from '../../src/index.ts';
+import { multiplyFactorSince } from '@ugas/spec/format';
+import { loadGame } from '../../src/index.ts';
 
 const mul = (magnitude: number, channel?: string) =>
   ({ attribute: 'X', operation: 'Multiply' as const, magnitude, priority: 0, ...(channel ? { channel } : {}) });
@@ -103,7 +104,7 @@ describe('loadGame: a note for a Multiply in a document before draft.34', () => 
     // The only issue is the unknown attribute, the same as at draft.34.
     expect(issues).toEqual(load(doc(at('v1.0.0-draft.34'), 'Multiply')).issues);
     expect(notes).toEqual([{ path: 'e.yaml', message: '$schema names v1.0.0-draft.33, before 1.0.0-draft.34 where a Multiply magnitude became a factor (1.5 is x1.5); the document is read as factors: convert it with "npx -p @ugas/spec ugas-migrate multiply --from v1.0.0-draft.33 <folder>"' }]);
-    expect(MULTIPLY_FACTOR_SINCE).toBe('1.0.0-draft.34');
+    expect(multiplyFactorSince).toBe('1.0.0-draft.34');
   });
 
   test('no note at draft.34, without a Multiply, or with kind only', () => {
