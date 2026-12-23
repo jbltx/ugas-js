@@ -112,3 +112,29 @@ describe('loadGame: a note for a Multiply in a document before draft.34', () => 
     expect(load(doc('kind: GameplayEffect\n', 'Multiply')).notes).toEqual([]);
   });
 });
+
+describe('pipeline: a channel that holds one modifier', () => {
+  test('a named channel with one Multiply uses its factor as written', () => {
+    expect(pipeline(1, [mul(0.3, 'G')])).toBe(0.3);
+  });
+
+  test('a named channel with two members uses 1 + sum(f - 1)', () => {
+    expect(pipeline(1, [mul(0.3, 'G'), mul(1, 'G')])).toBe(1 + (0.3 - 1) + (1 - 1));
+  });
+});
+
+describe('loadGame: the spec reference notes on a static Multiply factor', () => {
+  const set = '$schema: https://ugas.jbltx.com/v1.0.0-draft.34/schemas/attribute_set.json\nname: S\nattributes:\n  - name: Speed\n    defaultBaseValue: 1.0\n';
+  const effect = '$schema: https://ugas.jbltx.com/v1.0.0-draft.34/schemas/gameplay_effect.json\nname: GE_F\ndurationPolicy: Infinite\nmodifiers:\n'
+    + [-0.25, 0, 1, 1.5].map((f) => `  - attribute: Speed\n    operation: Multiply\n    magnitude: ${f}\n`).join('');
+
+  test('factors below 0, of 0 and of 1 give one note each, and no issue', () => {
+    const { issues, notes } = loadGame([{ path: 'set.yaml', text: set }, { path: 'e.yaml', text: effect }]);
+    expect(issues).toEqual([]);
+    expect(notes).toHaveLength(3);
+    for (const n of notes) expect(n.path).toBe('e.yaml');
+    expect(notes[0]!.message).toContain('negative factor');
+    expect(notes[1]!.message).toContain('factor 0');
+    expect(notes[2]!.message).toContain('factor 1');
+  });
+});

@@ -72,13 +72,22 @@ export function applyBounds(value: number, min: number | undefined, max: number 
 export function pipeline(base: number, modifiers: readonly PipelineModifier[]): number {
   let value = base;
   for (const m of modifiers) if (m.operation === 'Add') value += m.magnitude;
-  // A Multiply magnitude is a factor. One with no Channel is its own channel and its factor is
-  // exactly f; a named channel's factor is 1 + sum(f - 1). Channels multiply in first-appearance order.
-  const channels = new Map<string | PipelineModifier, number>();
+  // A Multiply magnitude is a factor. A channel that holds one modifier (a Multiply with no Channel
+  // is its own channel) multiplies by its f as written; a named channel shared by two or more
+  // multiplies by 1 + sum(f - 1), summed in modifier order. Channels multiply in first-appearance order.
+  const groups = new Map<string | PipelineModifier, number[]>();
   for (const m of modifiers) {
     if (m.operation !== 'Multiply') continue;
-    if (m.channel === undefined) { channels.set(m, m.magnitude); continue; }
-    channels.set(m.channel, (channels.get(m.channel) ?? 1) + (m.magnitude - 1));
+    const key = m.channel === undefined ? m : m.channel;
+    const g = groups.get(key);
+    if (g) g.push(m.magnitude); else groups.set(key, [m.magnitude]);
+  }
+  const channels = new Map<string | PipelineModifier, number>();
+  for (const [key, fs] of groups) {
+    if (fs.length === 1) { channels.set(key, fs[0]!); continue; }
+    let factor = 1;
+    for (const f of fs) factor += f - 1;
+    channels.set(key, factor);
   }
   for (const factor of channels.values()) value *= factor;
   for (const m of modifiers) if (m.operation === 'AddPost') value += m.magnitude;

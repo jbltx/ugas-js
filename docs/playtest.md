@@ -4,7 +4,7 @@ How to validate a game and run playtest scripts, headless or in the browser, and
 
 ## Agent playtest
 
-Validate a game. Prints `{ ok, issues: [{ path, message }], notes: [{ path, message }] }`, exit 1 when any issue. A note is a document whose `kind` and `$schema` disagree (§1.3); it never fails the run:
+Validate a game. Prints `{ ok, issues: [{ path, message }], notes: [{ path, message }] }`, exit 1 when any issue. A note is a document whose `kind` and `$schema` disagree (§1.3) or one of the spec's reference notes (such as a static `Multiply` factor below 0, of 0 or of 1); it never fails the run:
 
 ```sh
 pnpm -s validate games/arena

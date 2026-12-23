@@ -1,6 +1,6 @@
 import { parseAllDocuments } from 'yaml';
 import { kindType } from './errors.ts';
-import { checkReferences, schemaType } from '@ugas/spec/references';
+import { checkReferences, referenceNotes, schemaType } from '@ugas/spec/references';
 import { bareVersion, compareVersions } from '@ugas/spec/format';
 import { validateEntity } from './validate.ts';
 import { checkYamlPortability } from './yaml-portability.ts';
@@ -97,8 +97,9 @@ function multiplyNote(doc: Entity): string | undefined {
 }
 
 /**
- * Loads a game's files. `issues` refuse the load; `notes` (a `kind` whose `$schema` names another
- * schema, §1.3) never do.
+ * Loads a game's files. `issues` refuse the load; `notes` never do: a `kind` whose `$schema` names
+ * another schema (§1.3), a `Multiply` in a document at an older `$schema` version, and the spec's
+ * reference notes (`referenceNotes`, for example a static `Multiply` factor below 0, of 0 or of 1).
  */
 export function loadGame(files: SourceFile[]): { game: Game; issues: Issue[]; notes: Issue[] } {
   const issues: Issue[] = [];
@@ -133,6 +134,7 @@ export function loadGame(files: SourceFile[]): { game: Game; issues: Issue[]; no
   }
 
   issues.push(...checkReferences(entities));
+  notes.push(...referenceNotes(entities));
   return { game: { entities, byType }, issues, notes };
 }
 

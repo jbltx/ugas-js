@@ -80,7 +80,7 @@ npx ugas-play validate games/duel
 npx ugas-play play games/duel games/duel/playtests/strike.json
 ```
 
-`validate` prints `{ ok, issues, notes }` and exits 1 on any issue. A note (a `kind` whose `$schema` is not that kind's schema, §1.3) never makes it fail. `play` prints the observations as JSON. See [docs/playtest.md](docs/playtest.md) for the script format and [docs/grading.md](docs/grading.md) for the result shape.
+`validate` prints `{ ok, issues, notes }` and exits 1 on any issue. A note (a `kind` whose `$schema` is not that kind's schema, §1.3, or one of the spec's reference notes, such as a static `Multiply` factor below 0, of 0 or of 1) never makes it fail. `play` prints the observations as JSON. See [docs/playtest.md](docs/playtest.md) for the script format and [docs/grading.md](docs/grading.md) for the result shape.
 
 ## Try the viewer
 
