@@ -75,11 +75,15 @@ function kindNote(doc: Entity): string | undefined {
   return `$schema ${JSON.stringify(doc.$schema)} is not the schema of kind ${JSON.stringify(doc.kind)} (https://ugas.jbltx.com/<version>/schemas/${type}.json); the document is read as its kind`;
 }
 
-/** Any object below `value` with `operation: Multiply`. */
+/**
+ * Any object below `value` with `operation: Multiply`, or written with `op` (§9.4), its other
+ * spelling, as `Multiply` or `multiply`. The document is read as written, before its long form.
+ */
 const holdsMultiply = (value: unknown): boolean => {
   if (Array.isArray(value)) return value.some(holdsMultiply);
   if (typeof value !== 'object' || value === null) return false;
-  if ((value as Entity).operation === 'Multiply') return true;
+  const { operation, op } = value as Entity;
+  if (operation === 'Multiply' || (operation === undefined && (op === 'Multiply' || op === 'multiply'))) return true;
   return Object.values(value).some(holdsMultiply);
 };
 
@@ -97,7 +101,7 @@ function multiplyNote(doc: Entity): string | undefined {
   return `$schema names ${version}, before ${since} where a Multiply magnitude became a factor (1.5 is x1.5); the document is read as factors: convert it with "npx -p @ugas/spec ugas-migrate multiply --from ${version} <folder>"`;
 }
 
-/** The version a document's `$schema` URL names (`v1.0.0-draft.35`), or undefined when it names none. */
+/** The version a document's `$schema` URL names (`v1.0.0-draft.36`), or undefined when it names none. */
 function schemaVersion(doc: Entity): string | undefined {
   if (typeof doc.$schema !== 'string') return undefined;
   return /^https?:\/\/[^/]+\/(v?\d+\.\d+\.\d+[^/]*)\//.exec(doc.$schema)?.[1];

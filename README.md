@@ -18,7 +18,7 @@ UGAS describes attributes, gameplay tags, effects, abilities, input and spatial 
 - **Headless runtime.** `@ugas/runtime` is pure TypeScript with no three.js and no React. It runs in Node and in the browser.
 - **Data-only games.** A game is UGAS YAML under `games/<name>/entities/`. There is no code per game.
 - **Deterministic playtests.** Scripts of inputs and observations run the same way for people and for automated agents, headless or in the browser.
-- **Conformance.** It passes all 245 core scenarios of the spec's corpora, all 126 engine scenarios, all 108 behaviour fixtures, and the full schema corpus.
+- **Conformance.** It passes all 247 core scenarios of the spec's corpora, all 126 engine scenarios, all 108 behaviour fixtures, and the full schema corpus.
 - **Grading API.** It grades UGAS data written by someone else against a scenario, with a replayable, byte-stable result.
 - **Fixed viewer.** `@ugas/viewer` (three.js, react-three-fiber, Rapier) only reads the runtime's state and writes through two seams: anchors and raw input.
 
@@ -103,7 +103,7 @@ Add `&paused=1` to step physics only from `window.ugas.advance()`. See [docs/con
 A game is a folder under `games/` with UGAS entity files in `entities/`. The viewer and runtime supply the rest by convention: a capsule per placement, physics, a mover driven by the `Move` action, and input routed to abilities by `inputId`. Validate the data with `pnpm -s validate games/<name>` and check its behaviour with a playtest script. This is the duel's only ability:
 
 ```yaml
-$schema: https://ugas.jbltx.com/v1.0.0-draft.35/schemas/gameplay_ability.json
+$schema: https://ugas.jbltx.com/v1.0.0-draft.36/schemas/gameplay_ability.json
 name: StrikeAbility
 cost: StrikeManaCost
 cooldown: StrikeCooldown
@@ -130,12 +130,12 @@ Since `@ugas/spec` 1.0.0-draft.34, a `Multiply` magnitude is the factor itself: 
 
 ## Conformance
 
-`pnpm -s conformance` runs the corpora shipped in `@ugas/spec` 1.0.0-draft.35:
+`pnpm -s conformance` runs the corpora shipped in `@ugas/spec` 1.0.0-draft.36:
 
 | Corpus | Result |
 | --- | --- |
 | Schema | 44/44 valid accepted, 117/117 invalid rejected |
-| Core | 245 of 245 pass |
+| Core | 247 of 247 pass |
 | Engine | 126 of 126 pass |
 | Behaviour | 108 of 108 pass (the random generator, asynchronous activation and the owning client's prediction) |
 
