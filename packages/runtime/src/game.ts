@@ -75,11 +75,15 @@ function kindNote(doc: Entity): string | undefined {
   return `$schema ${JSON.stringify(doc.$schema)} is not the schema of kind ${JSON.stringify(doc.kind)} (https://ugas.jbltx.com/<version>/schemas/${type}.json); the document is read as its kind`;
 }
 
-/** Any object below `value` with `operation: Multiply`. */
+/**
+ * Any object below `value` with `operation: Multiply`, or written with `op` (§9.4), its other
+ * spelling, as `Multiply` or `multiply`. The document is read as written, before its long form.
+ */
 const holdsMultiply = (value: unknown): boolean => {
   if (Array.isArray(value)) return value.some(holdsMultiply);
   if (typeof value !== 'object' || value === null) return false;
-  if ((value as Entity).operation === 'Multiply') return true;
+  const { operation, op } = value as Entity;
+  if (operation === 'Multiply' || (operation === undefined && (op === 'Multiply' || op === 'multiply'))) return true;
   return Object.values(value).some(holdsMultiply);
 };
 
