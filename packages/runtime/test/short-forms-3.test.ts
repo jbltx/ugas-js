@@ -120,6 +120,13 @@ describe('a game written with every draft.35 short form', () => {
     expect(strip(short)).toEqual(strip(long));
   });
 
+  test('the duration group loads with a note, the long form with none', () => {
+    const notes = (qualified: boolean) => loadGame([{ path: 'g.yaml', text: yaml(qualified) }]).notes
+      .filter((n) => n.message.includes('tolerated spelling')).map((n) => n.message);
+    expect(notes(false)).toEqual([]);
+    expect(notes(true)).toEqual([expect.stringContaining('duration')]);
+  });
+
   test('a description is display only', () => {
     expect(normalizeAbility(load(true).byType.gameplay_ability!.Strike))
       .toEqual(normalizeAbility(load(false).byType.gameplay_ability!.Strike));

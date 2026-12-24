@@ -3,7 +3,7 @@
 # These are configurations, not snapshots: no handles, no current values. ownedTags are tags the
 # controller always has; they are granted through a runtime-generated Infinite effect (§4.3).
 
-$schema: https://ugas.jbltx.com/v1.0.0-draft.36/schemas/gameplay_controller.json
+$schema: https://ugas.jbltx.com/v1.0.0-draft.37/schemas/gameplay_controller.json
 name: PlayerCharacter
 ownerActor:
   actorType: PlayerState
@@ -27,7 +27,7 @@ replicationMode: Mixed
 metadata:
   displayName: Player Character
 ---
-$schema: https://ugas.jbltx.com/v1.0.0-draft.36/schemas/gameplay_controller.json
+$schema: https://ugas.jbltx.com/v1.0.0-draft.37/schemas/gameplay_controller.json
 name: Goblin
 ownerActor:
   actorType: Enemy

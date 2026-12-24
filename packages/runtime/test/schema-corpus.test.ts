@@ -7,7 +7,7 @@ import { validateEntity } from '../src/index.ts';
 const MANIFEST = 'conformance/invalid/expected.json';
 const corpus = files({ kind: 'conformance' }).filter((r) => r.path !== MANIFEST);
 /** Each invalid fixture's file name maps to the keyword and instance path it must be rejected for. */
-const expected = JSON.parse(readFileSync(fileUrl(MANIFEST), 'utf8')) as Record<string, { keyword: string; path: string }>;
+const expected = JSON.parse(readFileSync(fileUrl(MANIFEST), 'utf8')) as Record<string, { keyword: string; path: string; tolerated?: boolean }>;
 
 test('the conformance corpus is packaged', () => {
   expect(corpus.filter((r) => r.path.startsWith('conformance/valid/')).length).toBeGreaterThan(0);
@@ -24,7 +24,8 @@ describe('schema corpus', () => {
       const want = expected[r.path.slice('conformance/invalid/'.length)];
       expect(want, 'listed in expected.json').toBeDefined();
       const got = (validateEntity.errors ?? []).map((e) => ({ keyword: e.keyword, path: e.instancePath.slice(1) }));
-      expect(got, JSON.stringify(got)).toContainEqual(want);
+      // `tolerated` marks a spelling loadGame rewrites first (formatSpelling); the schema still refuses it.
+      expect(got, JSON.stringify(got)).toContainEqual({ keyword: want.keyword, path: want.path });
     });
   }
 });

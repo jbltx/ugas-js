@@ -4,7 +4,7 @@ import { checkReferences, referenceNotes, schemaType } from '@ugas/spec/referenc
 import { bareVersion, compareVersions, multiplyFactorSince } from '@ugas/spec/format';
 import spec from '@ugas/spec/package.json' with { type: 'json' };
 import { validateEntity } from './validate.ts';
-import { longForm } from './long-form.ts';
+import { formatSpelling, longForm } from './long-form.ts';
 import { checkYamlPortability } from './yaml-portability.ts';
 
 export interface SourceFile {
@@ -76,14 +76,13 @@ function kindNote(doc: Entity): string | undefined {
 }
 
 /**
- * Any object below `value` with `operation: Multiply`, or written with `op` (§9.4), its other
- * spelling, as `Multiply` or `multiply`. The document is read as written, before its long form.
+ * Any object below `value` with `operation: Multiply`. The document is read in the format's
+ * spelling (`formatSpelling` has already rewritten `op` and a lower-case operation).
  */
 const holdsMultiply = (value: unknown): boolean => {
   if (Array.isArray(value)) return value.some(holdsMultiply);
   if (typeof value !== 'object' || value === null) return false;
-  const { operation, op } = value as Entity;
-  if (operation === 'Multiply' || (operation === undefined && (op === 'Multiply' || op === 'multiply'))) return true;
+  if ((value as Entity).operation === 'Multiply') return true;
   return Object.values(value).some(holdsMultiply);
 };
 
@@ -101,7 +100,7 @@ function multiplyNote(doc: Entity): string | undefined {
   return `$schema names ${version}, before ${since} where a Multiply magnitude became a factor (1.5 is x1.5); the document is read as factors: convert it with "npx -p @ugas/spec ugas-migrate multiply --from ${version} <folder>"`;
 }
 
-/** The version a document's `$schema` URL names (`v1.0.0-draft.36`), or undefined when it names none. */
+/** The version a document's `$schema` URL names (`v1.0.0-draft.37`), or undefined when it names none. */
 function schemaVersion(doc: Entity): string | undefined {
   if (typeof doc.$schema !== 'string') return undefined;
   return /^https?:\/\/[^/]+\/(v?\d+\.\d+\.\d+[^/]*)\//.exec(doc.$schema)?.[1];
@@ -119,7 +118,8 @@ function newerSchemaIssue(doc: Entity): string | undefined {
 
 /**
  * Loads a game's files. `issues` refuse the load (a document whose `$schema` names a version newer
- * than the installed @ugas/spec is one); `notes` never do: a `kind` whose `$schema` names
+ * than the installed @ugas/spec is one); `notes` never do: a tolerated spelling (a root `id`, `op`,
+ * ..., rewritten by the spec's `formatSpelling` before validation), a `kind` whose `$schema` names
  * another schema (§1.3), a `Multiply` in a document at an older `$schema` version, and the spec's
  * reference notes (`referenceNotes`, for example a static `Multiply` factor below 0, of 0 or of 1).
  */
@@ -135,8 +135,13 @@ export function loadGame(files: SourceFile[]): { game: Game; issues: Issue[]; no
     const docs = parseAllDocuments(file.text, { version: '1.1' });
     for (const doc of Array.isArray(docs) ? docs : [docs]) {
       for (const err of doc.errors) issues.push({ path: file.path, message: err.message });
-      const entity = doc.toJS() as unknown;
-      if (entity == null) continue; // empty document
+      const written = doc.toJS() as unknown;
+      if (written == null) continue; // empty document
+      // The tolerated spellings (a root `id`, `op`, a lower-case operation, ...) are not the
+      // format: they are rewritten as the format writes them, each with a note, before validation.
+      const spelled = formatSpelling(written, file.path);
+      const entity = spelled.document;
+      notes.push(...spelled.notes);
       if (!validateEntity(entity)) {
         if (isOldFormat(entity)) issues.push({ path: file.path, message: OLD_FORMAT_ISSUE });
         for (const err of validateEntity.errors ?? []) {
@@ -162,7 +167,7 @@ export function loadGame(files: SourceFile[]): { game: Game; issues: Issue[]; no
   notes.push(...referenceNotes(entities));
   // The game holds every document in its long form (the spec's own `longForm`): a `duration`
   // group, a period's `seconds`, a `Set.Attribute` name and a root `description` read as written
-  // out. Checks and notes above read the documents as written, so they name the paths there.
+  // out. Checks and notes above read the documents in the format's spelling (after formatSpelling).
   const long = entities.map(({ path, entity }) => ({ path, entity: longForm(entity) }));
   for (const { entity } of long) {
     const type = schemaType(entity);

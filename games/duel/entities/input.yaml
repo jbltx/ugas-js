@@ -1,16 +1,16 @@
 # Input: Move on WASD and Attack on Space, in one set active while alive.
 
-$schema: https://ugas.jbltx.com/v1.0.0-draft.36/schemas/input_action.json
+$schema: https://ugas.jbltx.com/v1.0.0-draft.37/schemas/input_action.json
 name: Move
 valueType: Axis2D
 triggerBehavior: WhileHeld
 ---
-$schema: https://ugas.jbltx.com/v1.0.0-draft.36/schemas/input_action.json
+$schema: https://ugas.jbltx.com/v1.0.0-draft.37/schemas/input_action.json
 name: Attack
 valueType: Digital
 triggerBehavior: OnPressed
 ---
-$schema: https://ugas.jbltx.com/v1.0.0-draft.36/schemas/input_action_set.json
+$schema: https://ugas.jbltx.com/v1.0.0-draft.37/schemas/input_action_set.json
 name: Combat
 actions:
   - Move
@@ -20,7 +20,7 @@ activationTags:
   requiredTags:
     - State.Alive
 ---
-$schema: https://ugas.jbltx.com/v1.0.0-draft.36/schemas/input_mapping.json
+$schema: https://ugas.jbltx.com/v1.0.0-draft.37/schemas/input_mapping.json
 actionSet: Combat
 platform: PC
 bindings:

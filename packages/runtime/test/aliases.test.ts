@@ -3,9 +3,6 @@
 // the same as its long form.
 import { describe, expect, test } from 'vitest';
 import { controllerFromConfig, loadGame, normalizeEffect, type Game } from '../src/index.ts';
-import { runCoreScenario, UNSUPPORTED } from '../conformance/adapter.ts';
-import { compareCore } from '../conformance/compare.ts';
-import { loadCore } from '../conformance/run.ts';
 
 const game = (key: 'name' | 'id', base: string): string => `kind: TagRegistry
 ${key}: Tags
@@ -36,6 +33,7 @@ attributeSets:
 `;
 
 const load = (text: string) => loadGame([{ path: 'g.yaml', text }]);
+const tolerated = (r: { notes: { message: string }[] }) => r.notes.filter((n) => n.message.includes('tolerated spelling'));
 
 describe('a root id', () => {
   test('a game written with id reads as the same game written with name', () => {
@@ -43,6 +41,8 @@ describe('a root id', () => {
     const short = load(game('id', 'defaultBaseValue'));
     expect(short.issues).toEqual([]);
     expect(short.game).toEqual(long.game);
+    expect(tolerated(long)).toEqual([]);
+    expect(tolerated(short).length).toBeGreaterThan(0);
     expect(Object.keys(short.game.byType.gameplay_effect ?? {})).toEqual(['Hit']);
   });
 
@@ -70,17 +70,13 @@ describe('an attribute default', () => {
     const short = load(game('name', key));
     expect(short.issues).toEqual([]);
     expect(short.game).toEqual(long.game);
+    const notes = tolerated(short).map((n) => n.message);
+    expect(notes.length).toBeGreaterThan(0);
+    for (const n of notes) expect(n).toContain(`'${key}'`);
   });
 
   test('two spellings on one attribute are refused', () => {
     const { issues } = load('kind: AttributeSet\nname: S\nattributes:\n  - name: A\n    default: 1\n    base: 1\n');
     expect(issues.length).toBeGreaterThan(0);
   });
-});
-
-test('core C19: a world effect named by id is applied by that name', () => {
-  const s = loadCore().find((x) => x.id === 'C19-an-effect-named-by-id')!;
-  const observed = runCoreScenario(s);
-  if (observed === UNSUPPORTED) throw new Error('C19 is unsupported');
-  expect(compareCore(s, observed)).toEqual([]);
 });

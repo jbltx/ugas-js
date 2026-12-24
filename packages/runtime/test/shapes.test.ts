@@ -65,6 +65,8 @@ describe('the draft.36 shapes', () => {
     expect(a.issues).toEqual([]);
     expect(b.issues).toEqual([]);
     expect(b.game).toEqual(a.game);
+    expect(a.notes.filter((n) => n.message.includes('tolerated spelling'))).toEqual([]);
+    expect(b.notes.filter((n) => n.message.includes('tolerated spelling')).length).toBeGreaterThan(0);
   });
 
   test('a controller of the new shapes holds its initial values in written order', () => {
@@ -76,8 +78,9 @@ describe('the draft.36 shapes', () => {
   });
 
   test('an attribute not in the set, named by initial, is refused', () => {
+    // `initial` is rewritten as `attributes` before the checks, so the issue names the long form.
     const { issues } = load(short('Mana'));
-    expect(issues.some((i) => i.message.includes("attributeSets.initial 'Mana'"))).toBe(true);
+    expect(issues.some((i) => i.message.includes("attributeSets.attributes.name 'Mana' names no attribute"))).toBe(true);
   });
 
   test('a tag named only by name is registered', () => {

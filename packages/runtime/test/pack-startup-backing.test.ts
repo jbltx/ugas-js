@@ -7,7 +7,7 @@ import { playCoreScenario } from '../src/scenario/driver.ts';
 import { packController } from '../src/scenario/pack.ts';
 import type { CoreScenario } from '../src/scenario/types.ts';
 
-const S = 'https://ugas.jbltx.com/v1.0.0-draft.36/schemas';
+const S = 'https://ugas.jbltx.com/v1.0.0-draft.37/schemas';
 const set = (regen: number) => ({ $schema: `${S}/attribute_set.json`, name: 'Vitals', attributes: [
   { name: 'Health', defaultBaseValue: 100 }, { name: 'HealthRegen', defaultBaseValue: regen }] });
 const baseline = (extra: object = {}) => ({ $schema: `${S}/gameplay_effect.json`, name: 'GE_Baseline', durationPolicy: 'Instant',

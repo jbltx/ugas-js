@@ -396,7 +396,7 @@ describe('a region cannot make an area application (§17.4, §18.2)', () => {
 // the anchor of its `target` as the origin. Only a pack effect can carry one: the inline effect
 // shape has no `area`, and nothing in the format writes a WorldOrigin or an orientation.
 describe('scenario driver', () => {
-  const v = 'https://ugas.jbltx.com/v1.0.0-draft.36/schemas';
+  const v = 'https://ugas.jbltx.com/v1.0.0-draft.37/schemas';
   const text = `$schema: ${v}/attribute_set.json
 name: Vitals
 attributes:

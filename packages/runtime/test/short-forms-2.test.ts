@@ -181,7 +181,7 @@ describe('§1.3: the short kind values', () => {
 
   test('loadGame notes a short kind whose $schema is another schema, and not one whose $schema is its own', () => {
     const notes = (head: string) => loadGame([{ path: 'e.yaml', text: `${head}\nname: E\n` }]);
-    const V = 'https://ugas.jbltx.com/v1.0.0-draft.36/schemas';
+    const V = 'https://ugas.jbltx.com/v1.0.0-draft.37/schemas';
     const other = notes(`kind: Effect\n$schema: ${V}/gameplay_ability.json`);
     expect(other.issues).toEqual([]);
     expect(other.notes).toHaveLength(1);
@@ -195,7 +195,7 @@ describe('§1.3: the short kind values', () => {
 });
 
 describe('through a game directory written with the four short forms', () => {
-  const V = 'https://ugas.jbltx.com/v1.0.0-draft.36/schemas';
+  const V = 'https://ugas.jbltx.com/v1.0.0-draft.37/schemas';
   const written = (s: boolean): Game => {
     const doc = (type: string, kind: string, body: string) => `$schema: ${V}/${type}.json\nkind: ${kind}\n${body}`;
     const text = [
