@@ -1,5 +1,20 @@
 # @ugas/viewer
 
+## 0.16.0
+
+### Minor Changes
+
+- 707290f: [Added] An ability's root `target` (§8.7): `ApplyEffectToTarget` and `ApplyEffectToActorsInRadius` take it as their affiliation when they set none (else `ExcludeSelf`), and an activation that names a target outside it fails the new §8.3 check 9 with the reason `Target`, paying nothing. An effect's `area.affiliation` does not fall back to it. Engine scenarios E127 to E132 (132 engine).
+- 707290f: [Changed] The tolerated spellings (a root `id`; an attribute's `default`, `base` or `initial`; a modifier's `op` and a lower-case operation; an attribute set's `attributes` mapping; a controller entry's `set` and `initial`; a tag entry's `name`; a `duration` group; a period's `seconds`) still load, but each now gives a load note: `loadGame` rewrites them with the spec's `formatSpelling` before schema validation, so issues name the rewritten paths. Core scenarios C19, C20, F08 and P18 left the spec corpus (243 core).
+- 0fbe9b1: [Changed] A core pack scenario no longer refuses an `AttributeBased` magnitude whose backing attribute only the controller's startup effects write, when that value is fixed from tick 0: each writer is Instant or an Infinite effect nothing can end, has static magnitudes, and nothing else applies it.
+
+### Patch Changes
+
+- Updated dependencies [707290f]
+- Updated dependencies [707290f]
+- Updated dependencies [0fbe9b1]
+  - @ugas/runtime@0.16.0
+
 ## 0.15.0
 
 ### Minor Changes
